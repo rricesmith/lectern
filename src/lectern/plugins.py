@@ -63,7 +63,8 @@ def read_options(options: dict, schema: dict, where: str) -> dict:
 
 def _builtin_classes() -> list:
     """Built-in readers and modules. Imported here, not at module level, to avoid cycles."""
-    return []
+    from .modules.reviewer.documents import MarkdownDocuments
+    return [MarkdownDocuments]
 
 
 class Registry:
