@@ -1,0 +1,15 @@
+# lectern
+
+A local web workspace for a research project run by one human with one or more AI agents. The
+human reads the project's documents in a browser and comments on them; agents read and answer the
+same threads through the CLI, the HTTP API or the files.
+
+## Quick start
+
+    pip install -e <path-to-lectern>
+    cd <your project>
+    python -m lectern init        # writes lectern.toml and LECTERN.md (never overwrites)
+    python -m lectern check       # validates the config, readers and paths
+    python -m lectern serve --open
+
+Everything lectern knows is in plain files under your project. It binds 127.0.0.1 only.
