@@ -19,9 +19,15 @@ def _has_glob(pattern: str) -> bool:
 def _placeholders(pattern: str, where: str) -> set:
     names = set()
     try:
-        for _text, field, _spec, _conv in string.Formatter().parse(pattern):
-            if field is not None:
-                names.add(field)
+        for _text, field, spec, conv in string.Formatter().parse(pattern):
+            if field is None:
+                continue
+            if spec or conv:
+                raise ConfigError(f"{where}: placeholders take no format spec or conversion "
+                                  f"(found {{{field}"
+                                  f"{':' + spec if spec else ''}"
+                                  f"{'!' + conv if conv else ''}}})")
+            names.add(field)
     except ValueError as exc:
         raise ConfigError(f"{where}: {exc}") from None
     unknown = names - set(PLACEHOLDERS)

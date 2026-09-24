@@ -61,6 +61,8 @@ def test_glob_live_without_create_cannot_create(tmp_path):
     ({"live": "C:/abs/{item}.md"}, "inside the project"),
     ({"live": "r/{item}.md", "create": "r/{item}-*.md"}, "glob"),
     ({"colour": "red"}, "unknown key"),
+    ({"live": "notes/{item:02d}-review.md"}, "format spec or conversion"),
+    ({"live": "notes/{item!s}.md"}, "format spec or conversion"),
 ])
 def test_invalid_store_options(tmp_path, options, fragment):
     with pytest.raises(ConfigError, match=fragment):
