@@ -7,6 +7,7 @@ from pathlib import Path
 from .config import Config, find_config, load_config
 from .errors import ConfigError, NotFound
 from .plugins import Registry, load_plugins
+from .threads.service import ThreadService
 
 
 @dataclass
@@ -44,6 +45,7 @@ def load_context(start=None, *, roots_override=None) -> Context:
     roots = dict(config.roots)
     roots.update({name: Path(path) for name, path in (roots_override or {}).items()})
     ctx = Context(config=config, registry=registry, roots=roots)
+    ctx.threads = ThreadService(ctx)
     for name, module_config in config.modules.items():
         klass = registry.module(name)
         enabled = klass.default_enabled if module_config.enabled is None else module_config.enabled
