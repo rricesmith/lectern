@@ -1,0 +1,139 @@
+"""Core routes (spec §9). Module routes are tried after these."""
+from __future__ import annotations
+
+import re
+import urllib.parse
+from pathlib import Path
+
+from .. import NAME
+from ..address import valid_item_id, valid_module_name
+from ..errors import BadRequest, NotFound
+from ..files import resolve_in_root
+from .server import WEB_DIR, file_response, json_response
+
+MODULE_STATIC_RE = re.compile(r"/modules/([^/]+)/(.+)")
+FILES_RE = re.compile(r"/files/([^/]+)/(.+)")
+ITEMS_RE = re.compile(r"/api/([^/]+)/items")
+ITEM_RE = re.compile(r"/api/([^/]+)/items/([^/]+)")
+
+
+def _static(base: Path, rel: str):
+    target = resolve_in_root(base, urllib.parse.unquote(rel))
+    if target is None or not target.is_file():
+        raise NotFound("not found")
+    return file_response(target)
+
+
+def _module(ctx, name: str):
+    if not valid_module_name(name):
+        raise NotFound(f"no module named {name!r} is enabled")
+    return ctx.module(name)
+
+
+def _project(ctx):
+    return json_response({
+        "name": NAME,
+        "title": ctx.config.title,
+        "reviewer": ctx.config.reviewer.key,
+        "people": [p.to_json() for p in ctx.people.values()],
+        "modules": [{"name": m.name, "title": m.title} for m in ctx.modules.values()],
+    })
+
+
+def _one(query: dict, key: str):
+    values = query.get(key)
+    return values[-1] if values else None
+
+
+def _author(ctx, body: dict) -> str:
+    author = body.get("author")
+    if author is None:
+        return ctx.config.reviewer.key
+    if author not in ctx.people:
+        raise BadRequest(f"author: {author!r} is not in [people]")
+    return author
+
+
+def _require_sha(body: dict) -> str:
+    sha = body.get("sha")
+    if not isinstance(sha, str):
+        raise BadRequest('sha: required (use "" when the thread file does not exist yet)')
+    return sha
+
+
+def _string(body: dict, key: str, required: bool) -> str | None:
+    value = body.get(key)
+    if value is None:
+        if required:
+            raise BadRequest(f"{key}: required")
+        return None
+    if not isinstance(value, str):
+        raise BadRequest(f"{key}: must be a string")
+    return value
+
+
+def _get(req):
+    ctx, p = req.ctx, req.path
+    if p in ("/", "/index.html"):
+        return file_response(WEB_DIR / "index.html")
+    if p.startswith("/web/"):
+        return _static(WEB_DIR, p[len("/web/"):])
+    m = MODULE_STATIC_RE.fullmatch(p)
+    if m:
+        module = _module(ctx, m.group(1))
+        if module.static_dir is None:
+            raise NotFound("not found")
+        return _static(Path(module.static_dir), m.group(2))
+    m = FILES_RE.fullmatch(p)
+    if m:
+        root = ctx.roots.get(urllib.parse.unquote(m.group(1)))
+        if root is None:
+            raise NotFound("no such file root")
+        return _static(root, m.group(2))
+    if p == "/api/project":
+        return _project(ctx)
+    if p == "/api/threads":
+        q = req.query
+        return json_response(ctx.threads.list_threads(
+            targets=q.get("target") or None, waiting_on=_one(q, "waiting_on"),
+            state=_one(q, "state") or "all"))
+    m = ITEMS_RE.fullmatch(p)
+    if m:
+        return json_response(_module(ctx, m.group(1)).items())
+    m = ITEM_RE.fullmatch(p)
+    if m:
+        module = _module(ctx, m.group(1))
+        item_id = urllib.parse.unquote(m.group(2))
+        if not valid_item_id(item_id):
+            raise BadRequest(f"invalid item id {item_id!r}")
+        return json_response(module.item(item_id))
+    return None
+
+
+def _post(req):
+    ctx, p, body = req.ctx, req.path, req.body
+    if p == "/api/threads":
+        return json_response(ctx.threads.create(
+            _string(body, "target", True), text=_string(body, "text", True),
+            author=_author(ctx, body), sha=_require_sha(body), anchor=body.get("anchor"),
+            header=_string(body, "header", False)))
+    if p == "/api/threads/entries":
+        return json_response(ctx.threads.reply(
+            _string(body, "thread_id", True), author=_author(ctx, body),
+            sha=_require_sha(body), text=_string(body, "text", False) or "",
+            verdict=_string(body, "verdict", False)))
+    return None
+
+
+def dispatch(req):
+    response = _get(req) if req.method == "GET" else _post(req)
+    if response is not None:
+        return response
+    for module in req.ctx.modules.values():
+        for route in module.routes():
+            if route.method != req.method:
+                continue
+            m = re.fullmatch(route.pattern, req.path)
+            if m:
+                return route.handler(req, m)
+    raise NotFound(f"no route for {req.method} {req.path}")
