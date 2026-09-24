@@ -1,0 +1,197 @@
+"""Figure slots: parse a document's figure list and resolve each entry to files.
+
+The list is the body of one '## ' section (the reader's `figure_list_heading`). Five entry
+syntaxes are recognised, tried in this order:
+
+  - **Figure some_id** (`a.png`, `b.png`) -- caption         (also **Table id**)
+  - **[FIG: Label]** -- caption                               (also **[TAB: Label]**)
+  - [Fig: name.pdf -- caption] `path/`                        caption inside the brackets
+  - [FIG: Label] -- caption ... (name.png, other.png)         caption after the brackets,
+                                                               bare filenames in parentheses
+  - **Free-text label.** caption with `path` refs              loosest, so tried last
+
+An entry matching none of them is kept with parsed=False so the page shows it instead of
+losing it. Continuation lines join the previous entry's caption. Lines inside an HTML comment
+are skipped. Slugs are de-duplicated (-2, -3, ...) because a slug is used as an id.
+
+Paths are tried against each configured root in order; a path may use one shell-style
+{a,b} alternation; a path naming a directory resolves to every PNG in it (a gallery of
+candidates), accumulated across all alternations.
+"""
+from __future__ import annotations
+
+import html
+import re
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from ...files import file_url, resolve_in_root
+from .protect import protect, restore
+
+DASH = r"[—–-]"
+RE_NAMED = re.compile(
+    r"^\s*-\s+\*\*(?:Figure|Table)\s+([A-Za-z0-9_.:-]+)\*\*\s*(\([^)]*\))?\s*"
+    + DASH + r"?\s*(.*)$")
+RE_BRACKET_BOLD = re.compile(
+    r"^\s*-\s+\*\*\[(FIG|TAB):\s*(.+?)\]\*\*\s*" + DASH + r"?\s*(.*)$")
+RE_BRACKET_PLAIN = re.compile(
+    r"^\s*-\s+\[(?:Fig|Table):\s*(.+?)\]\s*(.*)$", re.IGNORECASE)
+RE_BOLD_LABEL = re.compile(r"^\s*-\s+\*\*([^*]+?)\.\*\*\s*(.*)$")
+# A label/caption separator dash inside [...] always has whitespace on both sides; a hyphen
+# inside a filename or compound word (sweep-rates.pdf, SNR-chi) does not.
+DASH_SEP = re.compile(r"\s+" + DASH + r"\s+")
+LEADING_DASH_RE = re.compile(r"^\s*" + DASH + r"\s*")
+RE_PATH = re.compile(r"`([^`]+)`")
+# Only a parenthesised group containing a figure/table file extension counts as paths.
+RE_PAREN_GROUP = re.compile(r"\(([^)]*)\)")
+FIGURE_EXT_RE = re.compile(r"\.(?:png|pdf|jpg|jpeg|svg)\b", re.IGNORECASE)
+RE_BRACE = re.compile(r"\{([^{}]+)\}")
+
+
+@dataclass
+class Figure:
+    fid: str
+    caption: str
+    paths: list = field(default_factory=list)
+    raw: str = ""
+    parsed: bool = True
+
+
+def _slug(label: str) -> str:
+    s = re.sub(r"\.(png|pdf|jpg|svg)$", "", label.strip(), flags=re.IGNORECASE)
+    s = re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-").lower()
+    return s or "figure"
+
+
+def _extract_paths(text: str) -> list:
+    paths = RE_PATH.findall(text)
+    for group in RE_PAREN_GROUP.findall(text):
+        if FIGURE_EXT_RE.search(group):
+            paths.extend(part.strip() for part in group.split(",") if part.strip())
+    return paths
+
+
+def parse_figure_list(block: str) -> list:
+    figs = []
+    in_comment = False
+    seen = {}
+
+    def uniq(label):
+        base = _slug(label)
+        seen[base] = seen.get(base, 0) + 1
+        return base if seen[base] == 1 else f"{base}-{seen[base]}"
+
+    for raw in block.splitlines():
+        stripped = raw.strip()
+        if in_comment:
+            if "-->" in raw:
+                in_comment = False
+            continue
+        if stripped.startswith("<!--"):
+            if "-->" not in raw:
+                in_comment = True
+            continue
+        if not stripped:
+            continue
+        if not raw.lstrip().startswith("- "):
+            if figs:  # continuation of the previous entry
+                figs[-1].caption = (figs[-1].caption + " " + raw.strip()).strip()
+                figs[-1].raw += "\n" + raw
+            continue
+
+        m = RE_NAMED.match(raw)
+        if m:
+            fid, parens, caption = m.group(1), m.group(2) or "", m.group(3)
+            figs.append(Figure(uniq(fid), caption.strip(), RE_PATH.findall(parens), raw))
+            continue
+        m = RE_BRACKET_BOLD.match(raw)
+        if m:
+            figs.append(Figure(uniq(m.group(2)), m.group(3).strip(), RE_PATH.findall(raw), raw))
+            continue
+        m = RE_BRACKET_PLAIN.match(raw)
+        if m:
+            inner, tail = m.group(1), m.group(2)
+            parts = DASH_SEP.split(inner, maxsplit=1)
+            if len(parts) > 1:
+                label, caption = parts[0], parts[1].strip()
+            else:
+                label = parts[0]
+                caption = LEADING_DASH_RE.sub("", tail, count=1).strip()
+            figs.append(Figure(uniq(label), caption, _extract_paths(tail), raw))
+            continue
+        m = RE_BOLD_LABEL.match(raw)
+        if m:
+            label, caption = m.group(1), m.group(2)
+            figs.append(Figure(uniq(label), caption.strip(), RE_PATH.findall(caption), raw))
+            continue
+        figs.append(Figure(uniq(raw[:40]), raw.strip(), [], raw, parsed=False))
+    return figs
+
+
+def expand_braces(path: str) -> list:
+    """Expand one shell-style {a,b,c} alternation, in written order."""
+    m = RE_BRACE.search(path)
+    if not m:
+        return [path]
+    return [path[:m.start()] + alt.strip() + path[m.end():] for alt in m.group(1).split(",")]
+
+
+def _images_in_dir(d: Path) -> list:
+    return sorted(d.glob("*.png"))
+
+
+def resolve_kind(p: str, roots) -> tuple:
+    """A file hit wins at once. A directory hit (with at least one PNG) is accumulated across
+    every brace alternative, because alternatives can name different, equally wanted
+    directories. Within one alternative the first root that resolves wins."""
+    cleaned = p.strip().strip("`").lstrip("/")
+    if "*" in cleaned:
+        return None, None  # glob shorthand, not a real path
+    dir_hits = []
+    for candidate in expand_braces(cleaned):
+        if "{" in candidate:
+            continue  # nested or unbalanced braces
+        for root_name, root in roots:
+            found = resolve_in_root(root, candidate)
+            if found is None:
+                continue
+            if found.is_file():
+                return "file", (root_name, PurePosixPath(candidate).as_posix())
+            images = _images_in_dir(found) if found.is_dir() else []
+            if images:
+                base = PurePosixPath(candidate.rstrip("/"))
+                dir_hits.extend((root_name, (base / im.name).as_posix()) for im in images)
+                break
+    if dir_hits:
+        return "dir", dir_hits
+    return None, None
+
+
+def caption_html(text: str) -> str:
+    protected, store = protect(text)
+    return restore(html.escape(protected), store)
+
+
+def slot(fig: Figure, number: int, roots, after_pid=None) -> dict:
+    kind, result = None, None
+    for p in fig.paths:
+        kind, result = resolve_kind(p, roots)
+        if kind:
+            break
+    out = {
+        "fid": fig.fid,
+        "number": number,
+        "caption_html": caption_html(fig.caption),
+        "parsed": fig.parsed,
+        "wanted": ", ".join(fig.paths) or "no path given in the document",
+        "after_pid": after_pid,
+    }
+    if kind == "file":
+        out.update(kind="file", src=file_url(*result))
+    elif kind == "dir":
+        out.update(kind="gallery", images=[{"name": PurePosixPath(rel).name,
+                                            "src": file_url(name, rel)}
+                                           for name, rel in result])
+    else:
+        out["kind"] = "placeholder"
+    return out
