@@ -78,8 +78,8 @@ lectern/
       routes.py                  core routes
     cli.py                       argparse subcommands
     templates/
-      AGENTS.lectern.md          project agent guide installed by `lectern init`
-      lectern.toml               starter config written by `lectern init`
+      agent-guide.md             project agent guide installed by `lectern init` (as <NAME upper>.md)
+      config.toml                starter config written by `lectern init` (as <NAME>.toml)
     modules/
       base.py                    Module base class (the Python half of the module contract)
       reviewer/                  P1
@@ -109,6 +109,10 @@ directory containing it; every path in it is relative to that root.
 ```toml
 [project]
 title = "Example project"
+# Project-local plugins: every *.py file here is imported at startup and may register
+# readers or whole modules. Optional. (Must sit under [project]: a bare key after a
+# [people.X] table would belong to that person.)
+plugins = ".lectern/plugins"
 
 # People and roles. Keys are the speaker labels used in thread files.
 # Exactly one person has role "reviewer" and is the author of browser writes in v1.
@@ -118,10 +122,6 @@ role = "reviewer"
 [people.AI]
 name = "Assistant"
 role = "agent"
-
-# Project-local plugins: every *.py file here is imported at startup and may register
-# readers or whole modules. Optional.
-plugins = ".lectern/plugins"
 
 [modules.reviewer]
 enabled = true
@@ -134,6 +134,8 @@ threads.live = "reviews/reviewer/{item}.md"          # thread store mapping (see
 enabled = false                         # add-ons default to off
 ```
 
+- Exact option names (the `[roots]` table of named file roots, the reviewer's `meta`, `threads` and
+  `figure_roots` options) are fixed in the P1 plan's Global Constraints.
 - Unknown keys under a module are passed to that module's reader(s) as options; each reader
   validates its own options and reports errors with the offending key path.
 - `lectern check` loads the config, instantiates every enabled module and reader, resolves every
@@ -235,7 +237,8 @@ This optimistic-concurrency rule is also the seam for multiple users later.
 
 A thread is **waiting on** person P when it is open and either its last entry is by someone other
 than P and P's role is the counterpart of that speaker (reviewer ↔ agent), or its last entry is by P
-and is a placeholder beginning `[pending`. `lectern threads --waiting-on AI` and
+and is a placeholder beginning `[pending` (a placeholder waits only on its own author, who alone may
+replace it). `lectern threads --waiting-on AI` and
 `GET /api/threads?waiting_on=AI` return exactly these — this is how an agent finds work without
 parsing files.
 
@@ -351,6 +354,8 @@ Module routes add to this (P2: `POST /api/checkpoints/<id>/ack`,
 - **Cross-site safety:** writes require `Content-Type: application/json` and an `Origin` (when sent)
   matching the server's own origin, so another website open in the same browser cannot post to the
   local server.
+- **Host check:** requests whose `Host` header is not this server's own address get `403`, so a
+  malicious DNS name that rebinds to 127.0.0.1 cannot reach the API.
 - **No caching:** `Cache-Control: no-store` on API and shell responses, so a reload always shows disk.
 
 ## 10. CLI
