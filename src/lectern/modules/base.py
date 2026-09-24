@@ -1,0 +1,60 @@
+"""The Python half of the module contract."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from ..threads.store import ThreadStore
+
+
+@dataclass(frozen=True)
+class Route:
+    method: str
+    pattern: str        # regex, matched with re.fullmatch against the URL path
+    handler: Callable   # handler(request, match) -> Response
+
+
+class Module:
+    name = ""
+    title = ""
+    default_enabled = True
+    static_dir: Path | None = None  # holds view.js (+ view.css)
+
+    def __init__(self, ctx, options: dict):
+        self.ctx = ctx
+        self.options = dict(options)
+        self._store = None
+
+    def items(self) -> list:
+        raise NotImplementedError
+
+    def item(self, item_id: str) -> dict:
+        raise NotImplementedError
+
+    def item_ids(self) -> list:
+        """Cheap list of item ids. Override when items() is expensive."""
+        return [summary["id"] for summary in self.items()]
+
+    def has_item(self, item_id: str) -> bool:
+        return item_id in self.item_ids()
+
+    def item_source(self, item_id: str):
+        """The file an item is read from, if any (used for the {stem} placeholder)."""
+        return None
+
+    def routes(self) -> list:
+        return []
+
+    def thread_store(self) -> ThreadStore:
+        if self._store is None:
+            self._store = ThreadStore.from_options(
+                self.ctx.root, self.name, self.options.get("threads"),
+                f"modules.{self.name}.threads", stem=self.item_source)
+        return self._store
+
+    def home_card(self):
+        return None
+
+    def check(self) -> list:
+        return []
