@@ -9977,6 +9977,7 @@ Only after Task 20's parity check passed and its commit exists.
 
 **Files (in WS):**
 - Delete: `tools/review_server.py`, `tools/review_lib/`, `tools/test_review_tool.py`, `tools/review_browser_check.py`, `tools/review_browser_check.js`, `site/assets/review/`
+- Modify: `tools/build_site.py` (the "Draft review tool" card on the generated home page) and the regenerated `site/index.html`
 
 **Interfaces:**
 - Consumes: Tasks 18–20 committed.
@@ -10012,7 +10013,20 @@ python -m lectern check
 git status --short site
 ```
 
-Expected: build and site tests pass; `OK`; `OK`; `git status --short site` shows only the deletions under `site/assets/review/` (if `build_site.py` rewrote any generated page, restore it with `git checkout -- site/<file>` and do not commit it: P1 does not change the generated site). `tools/build_site.py` still mentions the old command in its home-page blurb; that is left for the phase that retires the generated site (adoption spec: `build_site.py` is not touched in P1).
+Expected: build and site tests pass; `OK`; `OK`; `git status --short site` shows the deletions under `site/assets/review/` plus timestamp-only rewrites of generated pages (restore those with `git checkout -- site/<file>`; do not commit them).
+
+- [ ] **Step 3b: Point the site's home-page card at lectern** (adoption spec, Switch-over step 4)
+
+In `tools/build_site.py`, in the `<h2>Draft review tool</h2>` card: replace `python tools/review_server.py --open` with `python -m lectern serve --open`; replace the sentence `Validate with <code>python tools/test_review_tool.py</code>.` with `Validate with <code>python tools/test_lectern_adoption.py</code>; the tool itself lives in the lectern repo.`; and replace `A tool, not a page: it renders from <code>drafts/</code> on every request` with `A tool, not a page: lectern renders from <code>drafts/</code> on every request`. Then:
+
+```bash
+cd C:/Users/17146/Code/reflected-air-showers-workspace
+python tools/build_site.py && python tools/test_site.py
+grep -c "lectern serve" site/index.html
+git checkout -- site/decisions.html site/open-questions.html site/status.html
+```
+
+Expected: `OK`; `1`. Stage `tools/build_site.py` and `site/index.html` with the deletions (index.html's diff is the card plus its build timestamp).
 
 - [ ] **Step 4: Commit**
 
