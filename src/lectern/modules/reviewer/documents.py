@@ -22,6 +22,7 @@ import markdown
 
 from ...errors import ConfigError
 from ...plugins import REQUIRED, read_options, reader
+from ...threads.mdstore import split_lines
 from .figures import parse_figure_list
 from .protect import protect, restore
 
@@ -155,7 +156,7 @@ def split_sections(body: str, figure_heading: str, drop_headings) -> tuple:
     figure_key = figure_heading.strip().lower()
     drops = [d.strip().lower() for d in drop_headings if d.strip()]
     kept, figure_lines, current = [], [], None
-    for line in body.splitlines(keepends=True):
+    for line in split_lines(body):
         if line.startswith("## "):
             name = line[3:].strip().lower()
             if figure_key and name.startswith(figure_key):

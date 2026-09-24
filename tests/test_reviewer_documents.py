@@ -156,6 +156,23 @@ def test_split_sections():
     assert figures == "- a\n"
 
 
+def test_split_sections_ignores_unicode_line_separators():
+    # str.splitlines() treats \x0c (form feed) and \u2028 (line separator) as line breaks;
+    # this reader must split only on "\n" (global constraint), or a pasted form feed / U+2028
+    # inside ordinary prose fragments a line into pieces that can be misread as a "## "
+    # heading and desync the section state that a later real heading depends on.
+    dirty = ("intro line with a \u2028 separator inside it\n"
+             "para two has a form feed here\x0c## Notes to self\n"
+             "after the drop\n"
+             "## Keep\n"
+             "kept text\n")
+    clean = dirty.replace("\u2028", " ").replace("\x0c", " ")
+    for body in (dirty, clean):
+        kept, figures = split_sections(body, "Figures", ["Notes to self"])
+        assert kept == body
+        assert figures == ""
+
+
 @pytest.mark.parametrize("options, fragment", [
     ({}, "documents: required"),
     ({"documents": "*.md", "id_pattern": "^(\\d+)"}, "named group"),
