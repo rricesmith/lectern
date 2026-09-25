@@ -33,8 +33,11 @@ Every comment is a thread in a markdown file (see "Where things live"):
   reply replaces it.
 - A thread waits on the reviewer after an agent entry, and on the agents after a reviewer
   entry. `{{name}} threads --waiting-on {{agent}}` lists what you owe.
-- Write threads only through the commands below. They check the file's sha and refuse to
-  overwrite a version you have not seen.
+- Prefer `{{name}} reply` / `{{name}} comment` over editing a thread file by hand. Hand edits
+  are allowed at any time -- e.g. moving resolved threads to an archive file -- because the
+  sha check makes a stale write fail with 409 instead of silently overwriting one; but
+  archiving renumbers the remaining thread ids, so re-list (`{{name}} threads --json`) and
+  pass the fresh `--sha` before replying to anything that could have shifted.
 - {{name}} never edits documents. When a thread asks for a change, make it in the document
   yourself, then reply in the thread saying what changed.
 

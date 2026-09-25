@@ -52,8 +52,11 @@ def test_guide_is_generated_from_an_existing_config(example_project, capsys):
                      "| `AI` | Assistant | agent |", "`docs/*.md`",
                      "`reviews/{item}-*-review.md`", "`reviews/{item}-*-review-archive.md`",
                      "`reviews/{stem}-review.md`", "`.lectern/plugins/*.py`",
-                     "`/files/figures/`", "**AB:**", "--waiting-on AI"):
+                     "`/files/figures/`", "**AB:**", "--waiting-on AI",
+                     "Prefer `lectern reply` / `lectern comment`", "archiving renumbers",
+                     "lectern threads --json"):
         assert expected in guide, expected
+    assert "never hand-edit" not in guide.lower()
     ctx = load_context(example_project)
     assert render_agent_guide(ctx) == guide
 

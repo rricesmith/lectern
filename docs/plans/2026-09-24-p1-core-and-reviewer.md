@@ -9,11 +9,11 @@
 **Tech Stack:** Python ≥ 3.11 (dev: 3.14 at `C:\Python314`), `Markdown` (only runtime dependency), `pytest` (dev), plain ES modules, vendored KaTeX 0.16.11, Node 24 (tests only), headless Microsoft Edge over the DevTools protocol (end-to-end check only).
 
 **Specs (read before starting any task):**
-- Architecture: `C:/Users/17146/Code/lectern/docs/specs/2026-09-24-architecture.md`
-- Adoption (Tasks 18–21 only): `C:/Users/17146/Code/reflected-air-showers-workspace/docs/superpowers/specs/2026-09-24-lectern-adoption-design.md`
-- Thread-panel behaviour: `C:/Users/17146/Code/reflected-air-showers-workspace/docs/superpowers/specs/2026-09-23-review-gutter-v2-design.md`
+- Architecture: `<lectern-repo>/docs/specs/2026-09-24-architecture.md`
+- Adoption (Tasks 18–21 only): `<workspace>/docs/superpowers/specs/2026-09-24-lectern-adoption-design.md`
+- Thread-panel behaviour: `<workspace>/docs/superpowers/specs/2026-09-23-review-gutter-v2-design.md`
 
-**Reference implementation** (ported; paths used in "copy … then change" steps). `REF` = `C:/Users/17146/Code/reflected-air-showers-workspace`:
+**Reference implementation** (ported; paths used in "copy … then change" steps). `REF` = `<workspace>`:
 - `REF/tools/review_lib/review_model.py`, `anchors.py`, `draft_model.py`, `figures.py`, `page.py`
 - `REF/tools/review_server.py`
 - `REF/site/assets/review/app.js`, `app.css`, `REF/site/assets/site.css`, `REF/site/assets/review/katex/`
@@ -32,7 +32,7 @@ differently from the text; compare with the plan before changing a test.
 - The name lives in one place: `src/lectern/__init__.py: NAME = "lectern"`. Derived: `CONFIG_FILENAME = f"{NAME}.toml"`, `AGENT_GUIDE_FILENAME = f"{NAME.upper()}.md"`. The package directory and `pyproject.toml` (name + console script) are the only other places the name is spelled. Template files are named neutrally (`templates/config.toml`, `templates/agent-guide.md`).
 - **No paper-, person- or harness-specific names** in lectern's code, tests, fixtures or docs. The example project is invented content with invented people: reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant"). Paper specifics appear only in Tasks 18–21, which run in the workspace repo.
 - Shell: Git Bash only (never multi-statement PowerShell). Run Python as `python` (= `C:\Python314\python.exe`), lectern as `python -m lectern` (works whether or not `Scripts/` is on PATH).
-- Git: Tasks 1–17 commit in `C:/Users/17146/Code/lectern` on branch `p1` (created in Task 1). Tasks 18–21 commit in `C:/Users/17146/Code/reflected-air-showers-workspace` on its current branch `main`, adding only the files the task names (the workspace has unrelated uncommitted changes in `.claude/settings.local.json` and `.obsidian/workspace.json`: never stage them). Every commit message ends with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No pushes.
+- Git: Tasks 1–17 commit in `<lectern-repo>` on branch `p1` (created in Task 1). Tasks 18–21 commit in `<workspace>` on its current branch `main`, adding only the files the task names (the workspace has unrelated uncommitted changes in `.claude/settings.local.json` and `.obsidian/workspace.json`: never stage them). Every commit message ends with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No pushes.
 - The hermetic suite (`python -m pytest` in the lectern repo) must be green at the end of every task. Tests that execute JavaScript need `node`; when `node` is missing they **fail** with a message saying so (never skip silently).
 - Line endings: thread files are read as bytes and decoded as UTF-8 **without newline translation**; parse→serialize is byte-identical; text appended to a file uses that file's newline (`\r\n` if the file contains `\r\n`, else `\n`); lines are split on `\n` only (never `str.splitlines`, which also splits on `\x0c`, `\x1c`–`\x1e`, `\x85`, `\u2028`, `\u2029`). Documents (read-only) may use `read_text(encoding="utf-8")`.
 - `os.replace` can raise a transient `PermissionError` on this machine (indexer/AV): every atomic write retries the rename 5 times with a 20 ms delay doubling each time, then re-raises.
@@ -71,7 +71,7 @@ differently from the text; compare with the plan before changing a test.
 
 ## File map
 
-lectern repo (`C:/Users/17146/Code/lectern`, branch `p1`):
+lectern repo (`<lectern-repo>`, branch `p1`):
 
 ```
 pyproject.toml                         T1   package metadata, console script, package data, pytest config
@@ -120,7 +120,7 @@ tests/
   browser/run_check.py, check.js       T17  end-to-end check (parity gate)
 ```
 
-Workspace repo (`C:/Users/17146/Code/reflected-air-showers-workspace`, branch `main`):
+Workspace repo (`<workspace>`, branch `main`):
 
 ```
 lectern.toml                           T18
@@ -137,7 +137,7 @@ tools/review_browser_check.py/.js, site/assets/review/    T21 deleted
 ### Task 1: Repository scaffold
 
 **Files:**
-- Create: `C:/Users/17146/Code/lectern/pyproject.toml`, `.gitattributes`, `.gitignore`, `README.md`, `AGENTS.md`
+- Create: `<lectern-repo>/pyproject.toml`, `.gitattributes`, `.gitignore`, `README.md`, `AGENTS.md`
 - Create: `src/lectern/__init__.py`, `src/lectern/__main__.py`, `src/lectern/errors.py`, `src/lectern/cli.py`
 - Test: `tests/test_package.py`
 
@@ -147,7 +147,7 @@ tools/review_browser_check.py/.js, site/assets/review/    T21 deleted
 - [ ] **Step 1: Create the branch**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git checkout -b p1
 ```
 
@@ -400,7 +400,7 @@ def main(argv=None) -> int:
 - [ ] **Step 5: Install and run the tests**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
@@ -410,7 +410,7 @@ Expected: `4 passed`.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add pyproject.toml .gitattributes .gitignore README.md AGENTS.md src tests
 git commit -m "Scaffold the lectern package, packaging and agent guide
 
@@ -807,7 +807,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/address.py src/lectern/safewrite.py tests/test_address.py tests/test_safewrite.py
 git commit -m "Add addresses, thread ids and sha-checked atomic writes
 
@@ -1123,7 +1123,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 5: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/config.py tests/test_config.py
 git commit -m "Load and validate lectern.toml
 
@@ -1778,7 +1778,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/threads tests/test_mdstore.py
 git commit -m "Add the lossless, fence-aware markdown thread format
 
@@ -2364,7 +2364,7 @@ Expected: all pass, 0 failed (the parity test runs Node).
 - [ ] **Step 7: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/threads/anchors.py src/lectern/web/anchors.js tests/jsharness.py tests/test_anchors.py tests/test_anchor_parity.py
 git commit -m "Port the quote+context anchor resolver with its JS mirror and parity test
 
@@ -3096,7 +3096,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 9: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/plugins.py src/lectern/threads/store.py src/lectern/modules src/lectern/context.py tests/conftest.py tests/test_plugins.py tests/test_store.py tests/test_context.py
 git commit -m "Add the plugin registry, module base, thread store mapping and context
 
@@ -3532,7 +3532,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/threads/service.py src/lectern/context.py tests/test_service.py
 git commit -m "Add the thread service: list, waiting-on, create, reply
 
@@ -4255,7 +4255,7 @@ Expected: all pass, 0 failed. (`test_containment_is_per_root_after_resolving_a_j
 - [ ] **Step 9: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/files.py src/lectern/http src/lectern/web/index.html tests/helpers.py tests/test_files.py tests/test_http.py
 git commit -m "Add the HTTP server, core API routes and per-root contained file serving
 
@@ -4603,7 +4603,7 @@ Expected: all pass, 0 failed (including Task 1's `test_version_flag` and `test_m
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/check.py src/lectern/cli.py tests/test_cli.py
 git commit -m "Add the CLI: serve, check, threads, reply, comment
 
@@ -5024,7 +5024,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/modules/reviewer/__init__.py src/lectern/modules/reviewer/protect.py src/lectern/modules/reviewer/figures.py tests/test_reviewer_figures.py
 git commit -m "Port figure-list parsing and figure-slot resolution over configured roots
 
@@ -5520,7 +5520,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/modules/reviewer/documents.py src/lectern/plugins.py tests/test_reviewer_documents.py
 git commit -m "Port the markdown-documents reader with browser-consistent block text
 
@@ -5911,7 +5911,7 @@ The thread format, for reference:
 Run from the lectern repo root (writes valid PNGs with the stdlib only):
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 python - <<'EOF'
 import struct, zlib
 from pathlib import Path
@@ -6256,7 +6256,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 9: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/modules/reviewer/module.py src/lectern/modules/reviewer/static/.gitkeep src/lectern/plugins.py tests/conftest.py tests/test_reviewer_module.py tests/fixtures/example-project
 git commit -m "Add the reviewer module and the generic example project
 
@@ -6626,7 +6626,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 10: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/guide.py src/lectern/templates src/lectern/cli.py docs/api.md README.md tests/test_init.py
 git commit -m "Add lectern init, the generated agent guide and the API reference
 
@@ -6658,8 +6658,8 @@ The shell cannot run in a browser until the thread panel (Task 15) and the revie
 - [ ] **Step 1: Vendor KaTeX**
 
 ```bash
-cd C:/Users/17146/Code/lectern
-cp -r C:/Users/17146/Code/reflected-air-showers-workspace/site/assets/review/katex src/lectern/web/katex
+cd <lectern-repo>
+cp -r <workspace>/site/assets/review/katex src/lectern/web/katex
 ls src/lectern/web/katex src/lectern/web/katex/fonts | head -5
 ```
 
@@ -6812,7 +6812,8 @@ Expected: FAIL — the placeholder `index.html` lacks the contract; `theme.css`/
 - [ ] **Step 5: Create `src/lectern/web/theme.css`**
 
 Tokens are the reference palette (`REF/site/assets/site.css`) with project-neutral names
-(`--direct` → `--accent`, `--reflected` → `--accent-2`); the panel rules are ported from
+(the reference tool's two signal-type accent variables become `--accent` and `--accent-2`);
+the panel rules are ported from
 `REF/site/assets/review/app.css` ("gutter" section) with `.review-thread` → `.thread`,
 `.gutter-group` → `.thread-group`, `.gutter-sec` → `.thread-group-title`.
 
@@ -7200,7 +7201,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 10: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/web tests/test_web_shell.py
 git commit -m "Add the browser shell, theme, API client, math rendering and vendored KaTeX
 
@@ -7720,7 +7721,7 @@ Expected: all pass, 0 failed.
 - [ ] **Step 5: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/web/threads.js tests/test_web_panel.py
 git commit -m "Port the gutter-v2 thread panel as a module-agnostic shared panel
 
@@ -8421,9 +8422,9 @@ export default view;
 - [ ] **Step 5: Create `src/lectern/modules/reviewer/static/view.css`**
 
 Ported from the document half of `REF/site/assets/review/app.css` (`.sec` → `.doc-item`,
-`.sec-head` → `.item-head`, `.oq` → `.meta-link`, `--direct` → `--accent`, `--reflected` →
-`--accent-2`); the site-card overrides the reference needed are gone because lectern has no
-competing `.prose` rule.
+`.sec-head` → `.item-head`, `.oq` → `.meta-link`, the reference tool's two signal-type accent
+variables become `--accent` and `--accent-2`); the site-card overrides the reference needed
+are gone because lectern has no competing `.prose` rule.
 
 ```css
 /* The reviewer view: contents | document, each scrolling on its own inside the shell's view. */
@@ -8532,7 +8533,7 @@ competing `.prose` rule.
 - [ ] **Step 6: Delete the placeholder and run the tests**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git rm -q src/lectern/modules/reviewer/static/.gitkeep
 python -m pytest
 ```
@@ -8542,7 +8543,7 @@ Expected: all pass, 0 failed (Task 14's `test_no_script_calls_scroll_into_view` 
 - [ ] **Step 7: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add src/lectern/modules/reviewer/static tests/test_web_reviewer.py
 git commit -m "Add the reviewer view: text layer, page rendering and styles
 
@@ -9345,7 +9346,7 @@ plain click always move it.
 - [ ] **Step 3: Run the check against the example project**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 python tests/browser/run_check.py
 ```
 
@@ -9356,7 +9357,7 @@ If a check fails, read its JSON detail and the screenshots in `%TEMP%/lectern-br
 - [ ] **Step 4: Confirm the hermetic suite and the fixture are untouched**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 python -m pytest
 git status --short tests/fixtures
 ```
@@ -9366,7 +9367,7 @@ Expected: pytest all pass; `git status` prints nothing for `tests/fixtures` (the
 - [ ] **Step 5: Commit**
 
 ```bash
-cd C:/Users/17146/Code/lectern
+cd <lectern-repo>
 git add tests/browser
 git commit -m "Add the headless-browser end-to-end check (gutter v2 parity gate)
 
@@ -9377,7 +9378,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ## Adoption (workspace repo)
 
-Tasks 18–21 run in `C:/Users/17146/Code/reflected-air-showers-workspace` (below: `WS`) on its
+Tasks 18–21 run in `<workspace>` (below: `WS`) on its
 branch `main`, and implement the adoption spec's "Mapping (P1)", "Adoption checks" and
 "Switch-over". They are the only place paper-specific names appear. Stage only the files each
 task names: `.claude/settings.local.json` and `.obsidian/workspace.json` carry unrelated
@@ -9397,26 +9398,26 @@ anything under `site/` except the deletion in Task 21.
 - [ ] **Step 1: Install lectern into the workspace's Python**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
-python -m pip install -e C:/Users/17146/Code/lectern
+cd <workspace>
+python -m pip install -e <lectern-repo>
 python -c "import lectern; print(lectern.__file__)"
 ```
 
-Expected: the last line is `C:\Users\17146\Code\lectern\src\lectern\__init__.py`.
+Expected: the last line is `<lectern-repo>\src\lectern\__init__.py`.
 
 - [ ] **Step 2: Write `WS/lectern.toml`**
 
 ```toml
 [project]
-title = "Reflected air showers paper"
+title = "the first adopting project"
 plugins = ".lectern/plugins"
 
-[people.RR]
-name = "Ryan Rice-Smith"
+[people.RV]
+name = "R. Reviewer"
 role = "reviewer"
 
-[people.CC]
-name = "Claude"
+[people.AG]
+name = "Assistant"
 role = "agent"
 
 # Figure search order is the old review tool's: workspace, paper/figures/final, paper/code,
@@ -9541,7 +9542,7 @@ class SectionsTable:
 - [ ] **Step 4: Validate**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 python -m lectern check
 python -c "from lectern.context import load_context; ctx = load_context('.'); rv = ctx.module('reviewer'); print(rv.item_ids()); print([l['label'] for l in rv.item('07')['meta']['links']]); print(sorted(i['id'] for i in rv.items() if i['stub']))"
 ```
@@ -9551,17 +9552,17 @@ Expected: `OK`; then `['00', '01', '02', '03', '04', '05', '06', '07', '08', '09
 - [ ] **Step 5: Generate the agent guide**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 python -m lectern init
-python -m lectern threads --waiting-on CC
+python -m lectern threads --waiting-on AG
 ```
 
-Expected: `lectern.toml exists; left unchanged`, `wrote LECTERN.md (generated from lectern.toml)`; the threads command exits 0 and prints either `no threads` or the threads CC owes. Read `LECTERN.md` once: its file map must name `drafts/section-*.md`, `drafts/section-{item}-*-review.md`, `drafts/section-{item}-*-review-archive.md` and `drafts/{stem}-review.md`.
+Expected: `lectern.toml exists; left unchanged`, `wrote LECTERN.md (generated from lectern.toml)`; the threads command exits 0 and prints either `no threads` or the threads AG owes. Read `LECTERN.md` once: its file map must name `drafts/section-*.md`, `drafts/section-{item}-*-review.md`, `drafts/section-{item}-*-review-archive.md` and `drafts/{stem}-review.md`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 git add lectern.toml .lectern/plugins/paper.py LECTERN.md
 git commit -m "Adopt lectern: config, sections-table reader, generated LECTERN.md
 
@@ -9613,7 +9614,7 @@ from lectern.threads import mdstore
 
 ROOT = Path(__file__).resolve().parent.parent
 DRAFTS = ROOT / "drafts"
-SPEAKERS = ["RR", "CC"]
+SPEAKERS = ["RV", "AG"]
 TAG_RE = re.compile(r"<[^>]+>")
 
 errors = []
@@ -9662,7 +9663,7 @@ def test_crlf_files_stay_crlf():
         for path in crlf:
             text = path.read_bytes().decode("utf-8")
             out = mdstore.append_thread(text, header="crlf check", anchor=None,
-                                        body="line one\nline two", author="RR",
+                                        body="line one\nline two", author="RV",
                                         speakers=SPEAKERS)
             copy = Path(td) / path.name
             copy.write_bytes(out.encode("utf-8"))
@@ -9702,9 +9703,9 @@ def test_speakers_and_spellings():
         check(name, not any(t.pending and t.resolved for t in tf.threads),
               "a thread is both pending and resolved")
     five = parsed(DRAFTS / "section-05-coincidence-search-review.md")
-    check("section-05", any(e.speaker == "RR" and e.text.startswith("I want to note")
+    check("section-05", any(e.speaker == "RV" and e.text.startswith("I want to note")
                             for t in five.threads for e in t.entries),
-          "the '**RR**:' spelling was not parsed as an RR entry")
+          "the '**RV**:' spelling was not parsed as an RV entry")
 
 
 def test_archives():
@@ -9734,7 +9735,7 @@ def test_archives():
             elif mdstore.RESOLVED_NOTE_RE.match(last):
                 notes += 1
     check("archives", total == 17, f"expected 17 resolved archived threads, found {total}")
-    check("archives", verdicts > 0, "no thread resolved by an RR verdict")
+    check("archives", verdicts > 0, "no thread resolved by an RV verdict")
     check("archives", notes > 0, "no thread resolved by a RESOLVED note")
 
 
@@ -9765,15 +9766,15 @@ def test_reviewer_module(ctx):
     four = rv.item("04")["figures"]
     check("04", all(f["wanted"] != "no path given in the document" for f in four),
           "an entry with no recovered paths")
-    check("04", any("AntennaResponse_Polar_Azi45deg.png" in f["wanted"] for f in four),
-          "AntennaResponse_Polar_Azi45deg.png not recovered")
-    sweep = {f["fid"]: f for f in seven["figures"]}.get("backlobe-sweep-rates")
+    check("04", any("example-figure-a.png" in f["wanted"] for f in four),
+          "example-figure-a.png not recovered")
+    sweep = {f["fid"]: f for f in seven["figures"]}.get("example-sweep-rates")
     check("07", sweep is not None and sweep["kind"] == "gallery",
-          "backlobe-sweep-rates did not resolve as a gallery")
+          "example-sweep-rates did not resolve as a gallery")
     names = {im["name"] for im in (sweep or {}).get("images", [])}
     check("07", any(n.startswith("per_station") for n in names),
           "the first brace alternative's images are missing")
-    check("07", "coincidence_systematics_bands.png" in names,
+    check("07", "example-figure-b.png" in names,
           "the second brace alternative's images are missing")
 
     joined = " ".join(b["text"] for b in seven["blocks"])
@@ -9838,7 +9839,7 @@ def test_server(ctx):
         status, _ctype, _body = _get(port, "/api/reviewer/items/07")
         check("server", status == 200, f"GET item 07 returned {status}")
         sweep = {f["fid"]: f for f in ctx.module("reviewer").item("07")["figures"]}[
-            "backlobe-sweep-rates"]
+            "example-sweep-rates"]
         for im in sweep.get("images", []):
             status, ctype, body = _get(port, im["src"])
             check("server", status == 200 and ctype == "image/png" and body[:4] == b"\x89PNG",
@@ -9884,7 +9885,7 @@ if __name__ == "__main__":
 - [ ] **Step 2: Run it**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 python tools/test_lectern_adoption.py
 git status --short drafts state
 ```
@@ -9894,7 +9895,7 @@ Expected: `<N> checks over 15 review files` and `OK`; `git status` prints nothin
 - [ ] **Step 3: Commit**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 git add tools/test_lectern_adoption.py
 git commit -m "Add lectern adoption checks against the real drafts and review files
 
@@ -9914,13 +9915,13 @@ passes.
 - Modify: `CLAUDE.md` (the `## Draft review tool` section only)
 
 **Interfaces:**
-- Consumes: `C:/Users/17146/Code/lectern/tests/browser/run_check.py` (Task 17), the workspace config (Task 18), `tools/test_lectern_adoption.py` (Task 19).
+- Consumes: `<lectern-repo>/tests/browser/run_check.py` (Task 17), the workspace config (Task 18), `tools/test_lectern_adoption.py` (Task 19).
 
 - [ ] **Step 1: Run the parity check**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
-python C:/Users/17146/Code/lectern/tests/browser/run_check.py --project . --copy drafts state .lectern --primary 07 --secondary 02
+cd <workspace>
+python <lectern-repo>/tests/browser/run_check.py --project . --copy drafts state .lectern --primary 07 --secondary 02
 git status --short drafts state
 ```
 
@@ -9934,24 +9935,24 @@ Replace everything from the line `## Draft review tool` up to, but not including
 ## Draft review tool (lectern)
 
 The drafts are reviewed in **lectern**, a stand-alone local tool (repo
-`C:/Users/17146/Code/lectern`, installed editable into this Python). `python -m lectern serve
+`<lectern-repo>`, installed editable into this Python). `python -m lectern serve
 --open` serves every section as one preprint page (collapsible sections, inline figures, typeset
-math) with the thread panel beside it. RR selects text or double-clicks a paragraph to comment;
-threads are written into `drafts/section-NN-*-review.md` in the existing `**RR:** / **CC:**`
+math) with the thread panel beside it. RV selects text or double-clicks a paragraph to comment;
+threads are written into `drafts/section-NN-*-review.md` in the existing `**RV:** / **AG:**`
 format. Replies consume the `[pending]` placeholder; Approve/Reject append a verdict line.
 
 - **Agent guide:** [LECTERN.md](LECTERN.md) (file map, thread format, commands, actions). Read
   it before touching a review file.
-- **Find work:** `python -m lectern threads --waiting-on CC`. Reply with `python -m lectern reply
-  <thread_id> --as CC --text "…"`; never hand-edit a review file while the server may be running.
-- **Comment-only.** lectern never writes `drafts/section-NN-*.md`; prose edits stay CC's job, so
+- **Find work:** `python -m lectern threads --waiting-on AG`. Reply with `python -m lectern reply
+  <thread_id> --as AG --text "…"`; never hand-edit a review file while the server may be running.
+- **Comment-only.** lectern never writes `drafts/section-NN-*.md`; prose edits stay AG's job, so
   the drafts have a single writer.
 - **Config:** `lectern.toml`; this paper's reader is `.lectern/plugins/paper.py` (titles, status,
   owner and OQ links from `state/sections.md` + `state/open-questions.md`).
 - **Validate:** `python -m lectern check` and `python tools/test_lectern_adoption.py`;
   `build_site.py` + `test_site.py` must also still pass. After a lectern front-end change, run the
   browser parity check (throwaway copy; never writes the real drafts):
-  `python C:/Users/17146/Code/lectern/tests/browser/run_check.py --project . --copy drafts state .lectern --primary 07 --secondary 02`.
+  `python <lectern-repo>/tests/browser/run_check.py --project . --copy drafts state .lectern --primary 07 --secondary 02`.
 - Specs: `docs/superpowers/specs/2026-09-24-lectern-adoption-design.md`; the tool's own
   architecture and plans live in the lectern repo under `docs/`.
 ```
@@ -9959,7 +9960,7 @@ format. Replies consume the `[pending]` placeholder; Approve/Reject append a ver
 - [ ] **Step 3: Re-run the adoption checks and commit**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 python tools/test_lectern_adoption.py
 git add CLAUDE.md
 git commit -m "CLAUDE.md: switch the draft review tool to lectern
@@ -9985,7 +9986,7 @@ Only after Task 20's parity check passed and its commit exists.
 - [ ] **Step 1: Confirm the gate**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 git log --oneline -3
 python tools/test_lectern_adoption.py
 python -m lectern check
@@ -9996,7 +9997,7 @@ Expected: the last commits include "CLAUDE.md: switch the draft review tool to l
 - [ ] **Step 2: Delete the old tool in one change**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 git rm -r -q tools/review_server.py tools/review_lib tools/test_review_tool.py tools/review_browser_check.py tools/review_browser_check.js site/assets/review
 git status --short
 ```
@@ -10006,7 +10007,7 @@ Expected: only `D` lines for those paths, plus the pre-existing unstaged ` M .cl
 - [ ] **Step 3: Verify nothing else depended on it**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 python tools/build_site.py && python tools/test_site.py
 python tools/test_lectern_adoption.py
 python -m lectern check
@@ -10020,7 +10021,7 @@ Expected: build and site tests pass; `OK`; `OK`; `git status --short site` shows
 In `tools/build_site.py`, in the `<h2>Draft review tool</h2>` card: replace `python tools/review_server.py --open` with `python -m lectern serve --open`; replace the sentence `Validate with <code>python tools/test_review_tool.py</code>.` with `Validate with <code>python tools/test_lectern_adoption.py</code>; the tool itself lives in the lectern repo.`; and replace `A tool, not a page: it renders from <code>drafts/</code> on every request` with `A tool, not a page: lectern renders from <code>drafts/</code> on every request`. Then:
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 python tools/build_site.py && python tools/test_site.py
 grep -c "lectern serve" site/index.html
 git checkout -- site/decisions.html site/open-questions.html site/status.html
@@ -10031,7 +10032,7 @@ Expected: `OK`; `1`. Stage `tools/build_site.py` and `site/index.html` with the 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd C:/Users/17146/Code/reflected-air-showers-workspace
+cd <workspace>
 git commit -m "Remove the in-repo review tool; lectern replaces it
 
 The reviewer now runs from the lectern repo (python -m lectern serve). Its adoption checks
