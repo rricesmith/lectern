@@ -15,6 +15,22 @@ function esc(s) {
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+const HREF_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/* A meta link's href only ever becomes a real <a href> for a relative URL or an http(s):
+   one; anything else (javascript:, data:, vbscript:, ...) renders as plain text instead.
+   Tab/newline/CR are stripped and leading/trailing C0-control-or-space is trimmed first,
+   mirroring the WHATWG URL parser, so "java\tscript:" cannot smuggle a scheme past this
+   check the way it can smuggle one past a browser's own href parsing. */
+export function isSafeLinkHref(href) {
+  if (typeof href !== "string") return false;
+  const normalized = href.replace(/[\t\n\r]/g, "")
+    .replace(/^[\u0000- ]+|[\u0000- ]+$/g, "");
+  const m = HREF_SCHEME_RE.exec(normalized);
+  if (!m) return true;
+  return /^https?:$/i.test(m[0]);
+}
+
 /* caption_html comes from the server already escaped, with math and cites as spans. */
 function figureHtml(f) {
   const caption = "<figcaption><b>Figure " + f.number + "</b> " + f.caption_html + "</figcaption>";
@@ -141,11 +157,15 @@ const view = {
       head.appendChild(owner);
     }
     for (const link of meta.links || []) {
-      const a = h("a", "meta-link", link.label);
-      a.href = link.href;
-      a.target = "_blank";
-      a.rel = "noopener";
-      head.appendChild(a);
+      if (isSafeLinkHref(link.href)) {
+        const a = h("a", "meta-link", link.label);
+        a.href = link.href;
+        a.target = "_blank";
+        a.rel = "noopener";
+        head.appendChild(a);
+      } else {
+        head.appendChild(h("span", "meta-link meta-link-unsafe", link.label));
+      }
     }
     sec.appendChild(head);
     if (item.stub) {

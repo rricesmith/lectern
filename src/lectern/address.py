@@ -31,12 +31,12 @@ class ThreadId:
 
 
 def valid_module_name(name) -> bool:
-    return isinstance(name, str) and bool(MODULE_RE.match(name))
+    return isinstance(name, str) and bool(MODULE_RE.fullmatch(name))
 
 
 def valid_item_id(item) -> bool:
     """URL-safe and never '.', '..' or any other dots-only name (those would walk a path)."""
-    return isinstance(item, str) and bool(ITEM_RE.match(item)) and set(item) != {"."}
+    return isinstance(item, str) and bool(ITEM_RE.fullmatch(item)) and set(item) != {"."}
 
 
 def parse_address(text) -> Address:
@@ -59,7 +59,7 @@ def parse_thread_id(text) -> ThreadId:
     if not isinstance(text, str) or text.count("#") != 1:
         raise BadRequest(f"invalid thread id {text!r}: expected module/item#N")
     addr, index = text.split("#")
-    m = INDEX_RE.match(index)
+    m = INDEX_RE.fullmatch(index)
     if not m:
         raise BadRequest(f"invalid thread id {text!r}: index must be N or aN")
     return ThreadId(parse_address(addr), int(m.group(2)), m.group(1) == "a")

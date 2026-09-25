@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +20,36 @@ def test_resolve_in_root(tmp_path):
     assert resolve_in_root(root, "missing.png") is None
     assert resolve_in_root(root, "") is None
     assert resolve_in_root(root, "a\x00b") is None
+
+
+ABSOLUTE_SHAPES = [
+    r"\\host\share\x",
+    "//host/share/x",
+    "C:/x",
+    "x:y",
+]
+
+
+@pytest.mark.parametrize("rel", ABSOLUTE_SHAPES)
+def test_resolve_in_root_rejects_absolute_unc_and_drive_paths_without_touching_disk(
+        tmp_path, monkeypatch, rel):
+    root = tmp_path / "root"
+    root.mkdir()
+    touched = []
+    real_resolve, real_exists = Path.resolve, Path.exists
+
+    def tracked_resolve(self, *a, **k):
+        touched.append(("resolve", self))
+        return real_resolve(self, *a, **k)
+
+    def tracked_exists(self, *a, **k):
+        touched.append(("exists", self))
+        return real_exists(self, *a, **k)
+
+    monkeypatch.setattr(Path, "resolve", tracked_resolve)
+    monkeypatch.setattr(Path, "exists", tracked_exists)
+    assert resolve_in_root(root, rel) is None
+    assert touched == [], f"filesystem was touched for rejected path {rel!r}: {touched}"
 
 
 def make_link(link, target):

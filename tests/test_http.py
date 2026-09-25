@@ -1,10 +1,12 @@
 import json
+import sys
+import urllib.parse
 
 import pytest
 
 from helpers import get_json, post_json, raw_request, running_server
 from lectern.context import load_context
-from lectern.http.server import MAX_BODY_BYTES
+from lectern.http.server import MAX_BODY_BYTES, make_server, serve
 
 
 @pytest.fixture
@@ -60,6 +62,37 @@ def test_files_route_is_contained_per_root(served):
     assert raw_request(port, "GET", "/files/project/../../outside.txt")[0] == 404
     assert raw_request(port, "GET", "/files/nope/table.csv")[0] == 404
     assert raw_request(port, "GET", "/files/data/")[0] == 404
+
+
+@pytest.mark.parametrize("shape", [r"\\host\share\x", "//host/share/x", "C:/x", "x:y"])
+def test_files_and_web_routes_reject_absolute_and_drive_paths(served, shape):
+    _ctx, port, _ = served
+    encoded = urllib.parse.quote(shape, safe="")
+    assert raw_request(port, "GET", f"/files/data/{encoded}")[0] == 404
+    assert raw_request(port, "GET", f"/web/{encoded}")[0] == 404
+
+
+def test_files_html_and_svg_are_sandboxed_but_images_are_not(served):
+    _ctx, port, root = served
+    (root / "data" / "page.html").write_text("<script>1</script>", encoding="utf-8")
+    (root / "data" / "pic.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>",
+                                           encoding="utf-8")
+    (root / "data" / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    for name in ("page.html", "pic.svg"):
+        _status, headers, _ = raw_request(port, "GET", f"/files/data/{name}")
+        assert headers.get("Content-Security-Policy") == "sandbox", name
+    _status, headers, _ = raw_request(port, "GET", "/files/data/pic.png")
+    assert "Content-Security-Policy" not in headers
+    _status, headers, _ = raw_request(port, "GET", "/files/data/table.csv")
+    assert "Content-Security-Policy" not in headers
+
+
+def test_shell_and_module_static_carry_csp(served):
+    _ctx, port, _ = served
+    expected = "script-src 'self'; object-src 'none'; frame-ancestors 'none'"
+    for path in ("/", "/index.html", "/web/shell.js", "/modules/notes/view.js"):
+        _status, headers, _ = raw_request(port, "GET", path)
+        assert headers.get("Content-Security-Policy") == expected, path
 
 
 def test_host_header_is_checked(served):
@@ -138,6 +171,31 @@ def test_create_reply_and_list_over_http(served):
                       "sha": verdict["sha"]})[0] == 400
     assert post_json(port, "/api/threads/entries",
                      {"thread_id": "notes/alpha#0", "text": "x", "sha": "stale"})[0] == 409
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="SO_EXCLUSIVEADDRUSE is a Windows guard")
+def test_second_bind_on_same_port_is_exclusive_on_windows(notes_project):
+    ctx = load_context(notes_project)
+    first = make_server(ctx, port=0)
+    port = first.server_address[1]
+    try:
+        with pytest.raises(OSError):
+            make_server(ctx, port=port)
+    finally:
+        first.server_close()
+
+
+def test_serve_reports_a_taken_port_instead_of_crashing(notes_project, capsys):
+    ctx = load_context(notes_project)
+    first = make_server(ctx, port=0)
+    port = first.server_address[1]
+    try:
+        rc = serve(load_context(notes_project), port=port)
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "cannot listen" in err and "--port N" in err
+    finally:
+        first.server_close()
 
 
 def test_internal_errors_do_not_leak(served, monkeypatch):

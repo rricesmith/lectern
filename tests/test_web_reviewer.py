@@ -91,6 +91,16 @@ for (const [name, json] of Object.entries(input.paragraphs)) {
 process.stdout.write(JSON.stringify(out));
 """
 
+SAFE_HREF = """
+import fs from "node:fs";
+""" + FAKE_DOM + """
+const { isSafeLinkHref } = await import("./modules/reviewer/view.js");
+const input = JSON.parse(fs.readFileSync(process.argv[2], "utf-8"));
+const out = {};
+for (const [name, href] of Object.entries(input)) out[name] = isSafeLinkHref(href);
+process.stdout.write(JSON.stringify(out));
+"""
+
 SELECTION = """
 import fs from "node:fs";
 """ + FAKE_DOM + """
@@ -204,12 +214,41 @@ def test_selection_anchoring(tmp_path):
     assert "m_{x}" not in spans
 
 
+def test_meta_link_href_safety(tmp_path):
+    cases = {
+        "relative": "figures/rate-bands.png",
+        "root-relative": "/files/project/questions.md#q-1",
+        "http": "http://example.org/x",
+        "https": "https://example.org/x",
+        "https-mixed-case": "HTTPS://example.org/x",
+        "javascript": "javascript:alert(1)",
+        "javascript-tab-bypass": "java\tscript:alert(1)",
+        "javascript-newline-bypass": "java\nscript:alert(1)",
+        "data": "data:text/html,<script>alert(1)</script>",
+        "vbscript": "vbscript:msgbox(1)",
+        "not-a-string": None,
+    }
+    out = run_node(tmp_path, SAFE_HREF, cases)
+    assert out["relative"] is True
+    assert out["root-relative"] is True
+    assert out["http"] is True
+    assert out["https"] is True
+    assert out["https-mixed-case"] is True
+    assert out["javascript"] is False
+    assert out["javascript-tab-bypass"] is False
+    assert out["javascript-newline-bypass"] is False
+    assert out["data"] is False
+    assert out["vbscript"] is False
+    assert out["not-a-string"] is False
+
+
 def test_view_contract_and_styles():
     js = (REVIEWER_STATIC / "view.js").read_text(encoding="utf-8")
     for member in ("async render(", "threadTargets(", "locate(", "orderKey(",
-                   "selectionAnchor(", "reveal("):
+                   "selectionAnchor(", "reveal(", "isSafeLinkHref("):
         assert member in js, member
     assert "export default view" in js
+    assert js.count("isSafeLinkHref(") >= 2, "isSafeLinkHref must be defined AND used"
     css = (REVIEWER_STATIC / "view.css").read_text(encoding="utf-8")
     panes = re.search(r"\.reviewer \.toc, \.reviewer \.doc \{([^}]*)\}", css)
     assert panes and "overflow-y: auto" in panes.group(1)

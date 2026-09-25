@@ -15,6 +15,7 @@ def test_parse_and_format_round_trip():
 @pytest.mark.parametrize("bad", [
     "", "reviewer", "reviewer/", "/07", "reviewer/07/x", "Reviewer/07", "reviewer/*",
     "reviewer/..", "reviewer/.", "reviewer/a b", "reviewer/07 ", "reviewer/a#b", None, 7,
+    "reviewer/07\n",
 ])
 def test_parse_address_rejects(bad):
     with pytest.raises(BadRequest):
@@ -38,7 +39,8 @@ def test_thread_ids():
 
 
 @pytest.mark.parametrize("bad", ["reviewer/07", "reviewer/07#", "reviewer/07#x",
-                                 "reviewer/07#-1", "reviewer/07#1#2", "reviewer#1"])
+                                 "reviewer/07#-1", "reviewer/07#1#2", "reviewer#1",
+                                 "reviewer/07#3\n"])
 def test_parse_thread_id_rejects(bad):
     with pytest.raises(BadRequest):
         parse_thread_id(bad)

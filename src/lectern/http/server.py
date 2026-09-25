@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import socket
 import sys
 import traceback
 import urllib.parse
@@ -64,6 +65,11 @@ class Response:
     status: int
     body: bytes
     content_type: str = "application/json"
+    headers: dict = None
+
+    def __post_init__(self) -> None:
+        if self.headers is None:
+            self.headers = {}
 
 
 def json_response(obj, status: int = 200) -> Response:
@@ -147,6 +153,8 @@ def make_handler(ctx):
             self.send_header("Content-Length", str(len(response.body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            for key, value in response.headers.items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(response.body)
 
@@ -159,8 +167,20 @@ def make_handler(ctx):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    """`allow_reuse_address` (SO_REUSEADDR) is safe on POSIX but on Windows it lets a second
+    process silently bind and listen on the same port as the first -- SO_EXCLUSIVEADDRUSE is
+    the Windows-specific guard against that."""
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(ctx, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(ctx))
+    return _Server((host, port), make_handler(ctx))
 
 
 def serve(ctx, port: int = 8765, open_browser: bool = False) -> int:

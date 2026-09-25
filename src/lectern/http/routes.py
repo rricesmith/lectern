@@ -16,12 +16,31 @@ FILES_RE = re.compile(r"/files/([^/]+)/(.+)")
 ITEMS_RE = re.compile(r"/api/([^/]+)/items")
 ITEM_RE = re.compile(r"/api/([^/]+)/items/([^/]+)")
 
+# Shell and module static (our own JS/CSS/HTML): a real script-src policy.
+SHELL_CSP = "script-src 'self'; object-src 'none'; frame-ancestors 'none'"
+# HTML/SVG served from a configured file root (arbitrary project content): fully sandboxed
+# with no allow-same-origin, so a script in a project file can never reach the API. Other
+# file types (images, csv, ...) carry no CSP -- they cannot execute script anyway.
+SANDBOX_CSP = "sandbox"
+_SANDBOXED_TYPES = ("text/html", "image/svg+xml")
 
-def _static(base: Path, rel: str):
+
+def _shell_response(path: Path):
+    response = file_response(path)
+    response.headers["Content-Security-Policy"] = SHELL_CSP
+    return response
+
+
+def _static(base: Path, rel: str, *, shell: bool):
     target = resolve_in_root(base, urllib.parse.unquote(rel))
     if target is None or not target.is_file():
         raise NotFound("not found")
-    return file_response(target)
+    if shell:
+        return _shell_response(target)
+    response = file_response(target)
+    if response.content_type.split(";")[0].strip() in _SANDBOXED_TYPES:
+        response.headers["Content-Security-Policy"] = SANDBOX_CSP
+    return response
 
 
 def _module(ctx, name: str):
@@ -75,21 +94,21 @@ def _string(body: dict, key: str, required: bool) -> str | None:
 def _get(req):
     ctx, p = req.ctx, req.path
     if p in ("/", "/index.html"):
-        return file_response(WEB_DIR / "index.html")
+        return _shell_response(WEB_DIR / "index.html")
     if p.startswith("/web/"):
-        return _static(WEB_DIR, p[len("/web/"):])
+        return _static(WEB_DIR, p[len("/web/"):], shell=True)
     m = MODULE_STATIC_RE.fullmatch(p)
     if m:
         module = _module(ctx, m.group(1))
         if module.static_dir is None:
             raise NotFound("not found")
-        return _static(Path(module.static_dir), m.group(2))
+        return _static(Path(module.static_dir), m.group(2), shell=True)
     m = FILES_RE.fullmatch(p)
     if m:
         root = ctx.roots.get(urllib.parse.unquote(m.group(1)))
         if root is None:
             raise NotFound("no such file root")
-        return _static(root, m.group(2))
+        return _static(root, m.group(2), shell=False)
     if p == "/api/project":
         return _project(ctx)
     if p == "/api/threads":

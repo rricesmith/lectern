@@ -6,11 +6,18 @@ alone would refuse every file under it."""
 from __future__ import annotations
 
 import urllib.parse
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 def resolve_in_root(root: Path, rel: str):
     if not isinstance(rel, str) or not rel or "\x00" in rel:
+        return None
+    # Reject absolute, UNC and drive-qualified paths before any filesystem/network call --
+    # `(Path(root) / rel).resolve()` on a UNC-shaped `rel` (e.g. "\\host\share\x") makes
+    # Windows open an SMB connection to `host` even though containment would reject the
+    # result afterwards, and a drive letter or a leading slash can switch off `root` entirely.
+    pure = PureWindowsPath(rel)
+    if pure.drive or pure.root or rel.startswith("/") or rel.startswith("\\"):
         return None
     try:
         base = Path(root).resolve()
