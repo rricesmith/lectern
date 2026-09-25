@@ -27,6 +27,7 @@
      (v) double-clicking Save (real mouse) posts exactly once -- no duplicate thread
      (w) a stale create-sha 409 refreshes and retries, posting exactly once
      (x) a reply whose thread got archived away restores as an unsent notice, not misplaced
+     (y) a reply box's Cancel button clears it, and it does not return after a reload
      (g) under 1100 px: one column, a card click scrolls the window
      (no uncaught page errors)
 
@@ -142,11 +143,40 @@ function connect(wsUrl) {
   });
 }
 
-async function evaluate(cdp, expression) {
-  const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+/* Two related, transient page-lifecycle races surface late in a long run of real reloads and
+   real writes (never fully pinned down to one cause in this test suite -- a renderer swap or
+   discard is the leading theory, since it is position- rather than logic-dependent):
+     - "Inspected target navigated or closed": a CDP-protocol-level rejection of
+       Runtime.evaluate itself, hitting a context that had just gone away.
+     - a page-side "__rc is not defined": the call reached a live, fully-loaded page, but one
+       whose HELPERS were never (re)installed on it -- i.e. a navigation this test did not
+       explicitly drive (and therefore did not follow with its own HELPERS install) happened
+       anyway.
+   Both are one-offs -- the very next check's own evaluate() call normally shows the page is
+   fine underneath -- so each gets exactly one retry: wait for the ready flag, reinstall HELPERS
+   (harmless if they are already there), and try the original expression again. */
+async function evaluate(cdp, expression, _retried) {
+  let r;
+  try {
+    r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  } catch (e) {
+    if (!_retried && /navigated or closed/i.test(e.message || '')) {
+      await sleep(400);
+      await waitReady(cdp).catch(() => {});
+      if (expression !== HELPERS) await evaluate(cdp, HELPERS, true);
+      return evaluate(cdp, expression, true);
+    }
+    throw e;
+  }
   if (r.exceptionDetails) {
     const ex = r.exceptionDetails.exception;
-    throw new Error((ex && ex.description) || r.exceptionDetails.text);
+    const message = (ex && ex.description) || r.exceptionDetails.text || '';
+    if (!_retried && /__rc is not defined/.test(message) && expression !== HELPERS) {
+      await waitReady(cdp).catch(() => {});
+      await evaluate(cdp, HELPERS, true);
+      return evaluate(cdp, expression, true);
+    }
+    throw new Error(message);
   }
   return r.result.value;
 }
@@ -174,6 +204,18 @@ async function loadAndPrepare(cdp, trigger) {
   await waitReady(cdp);
   await sleep(300);
   await evaluate(cdp, HELPERS);
+}
+
+/* Re-settles the page before a check's first evaluate() call. A check that opens with its own
+   evaluate() (not a loadAndPrepare()) is trusting the PREVIOUS check to have left the page in a
+   clean, known state -- after several real reloads and real writes in a row, something (never
+   fully pinned down; possibly a late navigation this test suite's own accumulated,
+   never-removed Page.loadEventFired listeners triggers a second time -- see cdp.on()) can leave
+   a stale or mid-navigation context that a plain waitReady()/__rc check does not reliably catch.
+   A real, explicit reload is the one thing guaranteed to leave __rc freshly installed on a
+   fully-loaded page no matter what came before. */
+async function ensureSettled(cdp) {
+  await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
 }
 
 /* Page-side helpers, installed after every load. */
@@ -929,6 +971,136 @@ async function checkCreateRetrySucceedsPostingExactlyOnce(cdp, report) {
   }
 }
 
+/* Item 2: a reply is persisted as {address, header, text}, keyed by thread id -- but a hand
+   archive (allowed at any time per the agent guide) renumbers every later thread's id, so the
+   id a reply was typed under can come to name a completely different thread after a reload.
+   This must never land the text on that different thread; it must show as a visible "unsent
+   reply" (with Copy/Discard) instead, and stay in storage until Discarded. Uses
+   thread_helper.py to archive the secondary item's FIRST thread for real, between typing and
+   reloading -- exactly what "moved to an archive file by hand" means. */
+async function checkArchivedReplyBecomesUnsentThenDiscardable(cdp, report) {
+  const name = '(x) a reply whose thread got archived away restores as an unsent notice, not misplaced';
+  const TYPED = 'a reply that must not land on the wrong thread after archiving (check x)';
+  let phase = 'settle';
+  try {
+    await ensureSettled(cdp);
+    phase = 'setup';
+    const setup = await evaluate(cdp, `(async () => {
+      const { sleep } = __rc; __rc.reset(); await sleep(200);
+      const res = await fetch('/api/threads?target=' + encodeURIComponent('reviewer/' + ${S}));
+      const data = await res.json();
+      const target = data.threads.find(t => t.address === 'reviewer/' + ${S} && t.thread_id.endsWith('#0'));
+      if (!target) return { ok: false, detail: 'no thread #0 for the secondary item' };
+      const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(target.thread_id) + '"]');
+      if (!card) return { ok: false, detail: 'no card for thread #0' };
+      if (card.hidden) {
+        const toggle = card.parentNode.querySelector('.show-resolved');
+        if (toggle) toggle.click();
+      }
+      const btn = card.querySelector('.thread-actions .reply');
+      if (!btn) return { ok: false, detail: 'no reply button on thread #0' };
+      btn.click(); await sleep(150);
+      const ta = card.querySelector('.reply-box textarea');
+      if (!ta) return { ok: false, detail: 'reply box did not open' };
+      ta.value = ${JSON.stringify(TYPED)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, threadId: target.thread_id, header: target.header };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    // Out-of-band edit: moves thread #0 (the one just replied to) to an archive file, so every
+    // remaining thread's id shifts down by one -- #0 now names what used to be #1.
+    phase = 'archive-first';
+    await runThreadHelper(['archive-first', projectDir, 'reviewer/' + secondary]);
+    phase = 'reload-after-archive';
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    phase = 'read-after-archive';
+    const afterArchive = await evaluate(cdp, `(() => {
+      const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(${JSON.stringify(setup.threadId)}) + '"]');
+      const box = card ? card.querySelector('.reply-box textarea') : null;
+      const notice = document.querySelector('.unsent-reply');
+      return {
+        cardHeader: card ? card.querySelector('.thread-head').textContent : null,
+        cardHasTypedBox: !!box && box.value === ${JSON.stringify(TYPED)},
+        noticeShown: !!notice,
+        noticeHasText: !!notice && notice.textContent.indexOf(${JSON.stringify(TYPED)}) !== -1,
+      };
+    })()`);
+    const misplaced = afterArchive.cardHasTypedBox;
+    const shownAsUnsent = afterArchive.noticeShown && afterArchive.noticeHasText;
+    const headerChanged = afterArchive.cardHeader !== setup.header;
+    if (misplaced || !shownAsUnsent || !headerChanged) {
+      report(name, { ok: false, detail: Object.assign({ step: 'after-archive', headerChanged }, afterArchive) });
+      return;
+    }
+    // Discard, then reload again: it must not come back.
+    phase = 'click-discard';
+    await evaluate(cdp, `(() => {
+      const notice = [...document.querySelectorAll('.unsent-reply')].find(
+        d => d.textContent.indexOf(${JSON.stringify(TYPED)}) !== -1);
+      if (!notice) throw new Error('no unsent-reply notice with the typed text was found');
+      const btn = notice.querySelector('button:last-child');
+      if (!btn) throw new Error('no button in the unsent-reply notice');
+      btn.click();
+      return true;
+    })()`);
+    phase = 'reload-after-discard';
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    phase = 'read-after-discard';
+    const afterDiscard = await evaluate(cdp, `(() => {
+      const bodyText = document.body.textContent;
+      return {
+        stillInBody: bodyText.indexOf(${JSON.stringify(TYPED)}) !== -1,
+        noticeShown: !!document.querySelector('.unsent-reply'),
+      };
+    })()`);
+    const ok = !afterDiscard.stillInBody && !afterDiscard.noticeShown;
+    report(name, { ok, detail: Object.assign({ step: 'after-discard' }, afterDiscard) });
+  } catch (e) {
+    report(name, { ok: false, detail: 'phase=' + phase + ': ' + String(e) });
+  }
+}
+
+/* The reply box's own Cancel button (distinct from the unsent-reply notice's Discard button
+   above): clears the box and its stored text immediately, and it does not come back on a
+   reload. Uses the primary item so it does not interact with the secondary item's archiving
+   above. */
+async function checkReplyCancelClearsStorage(cdp, report) {
+  const name = '(y) a reply box\'s Cancel button clears it, and it does not return after a reload';
+  const TYPED = 'a reply that must be discarded by Cancel and never come back (check y)';
+  try {
+    await ensureSettled(cdp);
+    const result = await evaluate(cdp, `(async () => {
+      const { hlsOf, group, sleep } = __rc; __rc.reset(); await sleep(200);
+      const card = [...group(${P}).querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+      if (!card) return { ok: false, detail: 'no anchored primary card' };
+      const btn = card.querySelector('.thread-actions .reply');
+      if (!btn) return { ok: false, detail: 'no reply button' };
+      btn.click(); await sleep(150);
+      const ta = card.querySelector('.reply-box textarea');
+      if (!ta) return { ok: false, detail: 'reply box did not open' };
+      ta.value = ${JSON.stringify(TYPED)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const cancel = card.querySelector('.reply-box .cancel');
+      if (!cancel) return { ok: false, detail: 'no cancel button in the reply box' };
+      cancel.click();
+      const boxGoneImmediately = !card.querySelector('.reply-box');
+      return { ok: true, boxGoneImmediately };
+    })()`);
+    if (!result.ok) { report(name, result); return; }
+    if (!result.boxGoneImmediately) {
+      report(name, { ok: false, detail: 'Cancel did not remove the reply box immediately' });
+      return;
+    }
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    const after = await evaluate(cdp, `(() => ({
+      stillInBody: document.body.textContent.indexOf(${JSON.stringify(TYPED)}) !== -1,
+    }))()`);
+    report(name, { ok: !after.stillInBody, detail: after });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -964,6 +1136,8 @@ async function checkCreateRetrySucceedsPostingExactlyOnce(cdp, report) {
     await checkTrustedSaveNoDialogNoDuplicate(cdp, report);
     await checkDoubleClickSaveWritesExactlyOnce(cdp, report);
     await checkCreateRetrySucceedsPostingExactlyOnce(cdp, report);
+    await checkArchivedReplyBecomesUnsentThenDiscardable(cdp, report);
+    await checkReplyCancelClearsStorage(cdp, report);
 
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await sleep(300);

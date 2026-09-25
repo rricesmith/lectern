@@ -177,7 +177,7 @@ export class ThreadPanel {
     };
     reply.addEventListener("click", () => {
       if (card.querySelector(".reply-box")) return send(null);
-      const area = this.openReplyBox(card, thread.thread_id);
+      const area = this.openReplyBox(card, thread);
       area.focus();
     });
     approve.addEventListener("click", () => send("approved"));
@@ -186,16 +186,33 @@ export class ThreadPanel {
   }
 
   /* Build a reply box (shared by a fresh "Reply" click and restoreUnsaved()'s replay of a
-     typed-but-unsaved reply after a reload). Every keystroke is persisted to sessionStorage
-     under the thread's id; a successful send() clears it (see the `send` closure above). */
-  openReplyBox(card, threadId, initialText) {
+     typed-but-unsaved reply after a reload). `thread` is either the real thread object (a fresh
+     "Reply" click) or, when restoring, {thread_id, address, header} built from the card's
+     current data -- both give saveReplyStorage the header the reply is CURRENTLY attached to,
+     which restoreUnsaved compares against the header a stored reply was typed under (see there
+     for why: ids get reused across a hand-archive, headers do not). Every keystroke is
+     persisted; a successful send() clears it (see the `send` closure above); Cancel clears it
+     and removes the box without sending anything. */
+  openReplyBox(card, thread, initialText) {
     const box = document.createElement("div");
     box.className = "reply-box";
     const area = document.createElement("textarea");
     area.placeholder = "your reply";
     if (initialText) area.value = initialText;
-    area.addEventListener("input", () => this.saveReplyStorage(threadId, area.value));
-    box.appendChild(area);
+    area.addEventListener("input", () =>
+      this.saveReplyStorage(thread.thread_id, thread.address, thread.header, area.value));
+    const actions = document.createElement("div");
+    actions.className = "thread-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "cancel";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => {
+      this.clearReplyStorage(thread.thread_id);
+      box.remove();
+    });
+    actions.appendChild(cancel);
+    box.append(area, actions);
     card.insertBefore(box, card.querySelector(".thread-actions"));
     return area;
   }
@@ -437,10 +454,18 @@ export class ThreadPanel {
     try { sessionStorage.removeItem(this.draftKey(address, anchor)); } catch (e) { /* n/a */ }
   }
 
-  saveReplyStorage(threadId, text) {
+  /* Stores {address, header, text}, not just text: restoreUnsaved() needs the thread's header
+     AT THE TIME OF TYPING to tell "the id this was saved under still names the same thread"
+     apart from "a hand-archive shifted ids and this id now names something else" (ids are
+     reused; headers are not). */
+  saveReplyStorage(threadId, address, header, text) {
     try {
-      if (text.trim()) sessionStorage.setItem(this.replyKey(threadId), text);
-      else sessionStorage.removeItem(this.replyKey(threadId));
+      if (text.trim()) {
+        sessionStorage.setItem(this.replyKey(threadId),
+                               JSON.stringify({ address: address, header: header, text: text }));
+      } else {
+        sessionStorage.removeItem(this.replyKey(threadId));
+      }
     } catch (e) { /* storage unavailable: the reply just will not survive a reload */ }
   }
 
@@ -483,12 +508,62 @@ export class ThreadPanel {
     const replyPrefix = this.ctx.storageKey("reply:");
     for (const key of this.scanStorage(replyPrefix)) {
       const threadId = key.slice(replyPrefix.length);
-      const text = sessionStorage.getItem(key);
-      if (!text || !text.trim()) continue;
+      let saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem(key)); } catch (e) { continue; }
+      // Same scoping as the draft loop above: a reply for an address not even shown right now
+      // is left untouched in storage (resolved next time that item is viewed), not flagged
+      // unsent on an unrelated page.
+      if (!saved || !saved.text || !saved.text.trim() || !addresses.has(saved.address)) continue;
       const card = this.root.querySelector(".thread" + byThreadId(threadId));
-      if (!card || card.querySelector(".reply-box")) continue;
-      this.openReplyBox(card, threadId, text);
+      const currentHeader = card ? card.querySelector(".thread-head").textContent : null;
+      // Restore into the card at this id only if it is STILL the same thread (same header):
+      // a hand-archive reuses ids for a different thread, and this text must never land on it.
+      if (card && !card.querySelector(".reply-box") && currentHeader === saved.header) {
+        if (card.hidden) {
+          const toggle = card.parentNode && card.parentNode.querySelector(".show-resolved");
+          if (toggle) toggle.click();
+        }
+        this.openReplyBox(card, { thread_id: threadId, address: card.dataset.address,
+                                  header: currentHeader }, saved.text);
+      } else {
+        this.renderUnsentReply(threadId, saved);
+      }
     }
+  }
+
+  /* A reply whose thread could not be found again (the id was reused by archiving, or the
+     thread is gone from this render entirely) is never silently dropped or posted to the wrong
+     card: it stays in storage and shows here, with the text visible, until Copied/Discarded. */
+  renderUnsentReply(threadId, saved) {
+    const div = document.createElement("div");
+    div.className = "unsent-reply";
+    div.dataset.threadId = threadId;
+    const label = document.createElement("div");
+    label.className = "unsent-reply-label";
+    label.textContent = "Unsent reply — its thread could not be found after reloading:";
+    const pre = document.createElement("pre");
+    pre.className = "unsent-reply-text";
+    pre.textContent = saved.text;
+    const actions = document.createElement("div");
+    actions.className = "thread-actions";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copy";
+    copy.addEventListener("click", () => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(saved.text).catch(() => {});
+      }
+    });
+    const discard = document.createElement("button");
+    discard.type = "button";
+    discard.textContent = "Discard";
+    discard.addEventListener("click", () => {
+      this.clearReplyStorage(threadId);
+      div.remove();
+    });
+    actions.append(copy, discard);
+    div.append(label, pre, actions);
+    this.root.insertBefore(div, this.root.firstChild);
   }
 
   /* Open a draft card for target {address, anchor, key}. The target is captured now: later
