@@ -1,0 +1,173 @@
+/* lectern theme: tokens (light and dark), the shell layout, the thread panel and shared
+   widgets. A module's view adds its own stylesheet (/modules/<name>/view.css). */
+:root {
+  --bg:#f5f6f8; --panel:#ffffff; --panel-2:#fbfcfd;
+  --ink:#161a20; --ink-soft:#525a66; --ink-dim:#78818f;
+  --line:#dde1e7; --line-soft:#eaedf1;
+  --accent:#2f6db0; --accent-2:#c17a2e;
+  --good:#2f7d5b; --good-bg:#e9f4ee;
+  --warn:#8a6413; --warn-bg:#faf3e2;
+  --stop:#a8402c; --stop-bg:#fbeae6;
+  --code-bg:#f0f2f5;
+  --shadow:0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.05);
+  --panel-w:340px;
+  --sans:-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --serif:Charter, "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --mono:ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#0d1015; --panel:#161b22; --panel-2:#1b212a;
+    --ink:#e7eaf0; --ink-soft:#9aa4b2; --ink-dim:#7b8796;
+    --line:#262d38; --line-soft:#1f2530;
+    --accent:#5c9bd8; --accent-2:#e0a45c;
+    --good:#5cb87a; --good-bg:#16281e;
+    --warn:#d6a742; --warn-bg:#2a2210;
+    --stop:#e08a8a; --stop-bg:#2e1a1a;
+    --code-bg:#11161d;
+    --shadow:none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#0d1015; --panel:#161b22; --panel-2:#1b212a;
+  --ink:#e7eaf0; --ink-soft:#9aa4b2; --ink-dim:#7b8796;
+  --line:#262d38; --line-soft:#1f2530;
+  --accent:#5c9bd8; --accent-2:#e0a45c;
+  --good:#5cb87a; --good-bg:#16281e;
+  --warn:#d6a742; --warn-bg:#2a2210;
+  --stop:#e08a8a; --stop-bg:#2e1a1a;
+  --code-bg:#11161d;
+  --shadow:none;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
+  padding: 1px 4px; border-radius: 4px; }
+
+/* ---- shell: a top bar over [view | thread panel]. The page never scrolls; every pane
+   does, on its own (gutter v2). ---- */
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--panel-w);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 32px;
+  height: 100vh;
+  overflow: hidden;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.topbar {
+  grid-column: 1 / -1;
+  display: flex; align-items: baseline; gap: 20px;
+  padding: 10px 0; border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 650; color: var(--ink); text-decoration: none; margin-right: auto; }
+.modnav { display: flex; gap: 16px; }
+.modnav a { color: var(--ink-soft); text-decoration: none; font-size: 13.5px;
+  border-bottom: 2px solid transparent; }
+.modnav a.here { color: var(--ink); border-bottom-color: var(--accent); }
+.view { min-width: 0; min-height: 0; overflow: hidden; }
+.thread-panel {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px 6px;
+}
+.thread-panel:focus, [data-primary-pane]:focus { outline: none; }
+
+/* ---- the thread panel: groups of cards in document order, in normal flow ---- */
+.thread-group { margin-bottom: 18px; }
+/* A group with no cards shows nothing, not an empty heading (needs :has(); an engine without
+   it simply shows the heading). */
+.thread-group:not(:has(.thread)) { display: none; }
+.thread-group-title {
+  font: 600 11.5px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--ink-dim); margin: 4px 0 8px;
+}
+.thread {
+  position: relative;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
+  padding: 11px 13px; margin-bottom: 10px; box-shadow: var(--shadow);
+  font: 13px/1.55 var(--sans);
+}
+.thread:not(.draft) { cursor: pointer; }
+.thread textarea { cursor: text; }
+.thread.focus { border-color: var(--accent-2); }
+.thread-head { font-weight: 600; margin-bottom: 7px; color: var(--ink); }
+.entry { margin-bottom: 7px; white-space: pre-wrap; color: var(--ink-soft); }
+.entry b { color: var(--ink); margin-right: 4px; }
+.entry[data-role="reviewer"] b { color: var(--accent); }
+.entry[data-role="agent"] b { color: var(--accent-2); }
+.waiting { font-size: 11.5px; color: var(--warn); margin-bottom: 4px; }
+.thread.orphan { border-style: dashed; }
+.thread.orphan .thread-head::after { content: " — orphaned"; color: var(--warn); font-weight: 400; }
+.thread.orphan[data-was-in] .thread-head::after {
+  content: " — orphaned, was in ¶" attr(data-was-in); color: var(--warn); font-weight: 400;
+}
+.thread.draft { border-style: dashed; border-color: var(--accent); }
+.thread.resolved, .thread.archived { opacity: .72; }
+.thread.collapsed .entry, .thread.collapsed .thread-actions { display: none; }
+.show-resolved {
+  font: 12px var(--sans); color: var(--ink-dim); cursor: pointer;
+  background: none; border: 0; padding: 4px 0; margin-bottom: 8px;
+}
+/* Left-edge marker on cards whose highlight is visible: a pseudo-element, so no layout
+   shift, and not a box-shadow (--shadow is none in dark mode). */
+.thread.in-view::before {
+  content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px;
+  width: 3px; border-radius: 7px 0 0 7px; background: var(--accent-2);
+}
+.thread-actions { display: flex; gap: 6px; margin-top: 8px; }
+.thread-actions button {
+  font: inherit; font-size: 12px; padding: 4px 9px; cursor: pointer;
+  background: var(--panel-2); color: var(--ink-soft);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.reply-box textarea {
+  width: 100%; min-height: 62px; margin-top: 6px; padding: 7px;
+  font: inherit; resize: vertical;
+  background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+
+/* ---- highlights and flashes (painted by the thread panel) ---- */
+.hl { background: color-mix(in srgb, var(--accent-2) 22%, transparent); border-radius: 2px; cursor: pointer; }
+.hl.resolved { background: color-mix(in srgb, var(--good) 16%, transparent); }
+.hl.focus { background: color-mix(in srgb, var(--accent-2) 42%, transparent); }
+@keyframes lectern-flash-ring {
+  from { outline-color: var(--accent-2); }
+  to { outline-color: transparent; }
+}
+@keyframes lectern-flash-bg {
+  from { background-color: color-mix(in srgb, var(--accent-2) 55%, transparent); }
+}
+.thread.flash { outline: 2px solid transparent; outline-offset: 2px; animation: lectern-flash-ring 1.2s ease-out; }
+.hl.flash, [data-pid].flash { animation: lectern-flash-bg 1.2s ease-out; }
+
+/* ---- comment button and toasts ---- */
+#comment-button {
+  position: fixed; z-index: 30; padding: 5px 11px; cursor: pointer; user-select: none;
+  font: 12px/1 var(--sans);
+  background: var(--accent); color: var(--panel);
+  border-radius: 5px; box-shadow: var(--shadow);
+}
+#comment-button[hidden] { display: none; }
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  z-index: 40; padding: 9px 16px; border-radius: 6px;
+  background: var(--stop-bg); color: var(--stop); border: 1px solid var(--stop);
+  font: 13px var(--sans);
+}
+
+/* Narrow: one flowing column; the page scrolls again and the panes do not. */
+@media (max-width: 1100px) {
+  .app { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; padding: 0 24px 24px; }
+  .view, .thread-panel { overflow: visible; padding: 0; }
+}
