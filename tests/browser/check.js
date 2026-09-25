@@ -560,6 +560,130 @@ async function checkReload(cdp, report, name, withItemInUrl) {
   }
 }
 
+/* Typed text in an open draft or reply box must survive a 409, a reload, and navigating away
+   and back -- it is persisted to sessionStorage on every keystroke and restored after the
+   next render. These never click a real Save: the draft check stubs fetch to answer 409 (same
+   pattern as check (n) above), and the reply check never attempts a save at all. */
+async function checkDraftPersistsAcrossReload(cdp, report) {
+  const name = '(q) typed draft text survives a forced 409, then a reload';
+  const TYPED = 'draft text that must survive a reload';
+  try {
+    const setup = await evaluate(cdp, `(async () => {
+      const { sec, sleep } = __rc; __rc.reset(); await sleep(200);
+      const plain = [...sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+        .find(p => !p.querySelector('.hl, .math') && p.textContent.trim().length > 40);
+      if (!plain) return { ok: false, detail: 'no plain primary paragraph' };
+      const tn = [...plain.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+      if (!tn) return { ok: false, detail: 'no text node' };
+      const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 15);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      const btn = document.getElementById('comment-button');
+      if (btn.hidden) return { ok: false, detail: 'comment button not shown' };
+      btn.click(); await sleep(300);
+      const draft = document.querySelector('.thread.draft');
+      if (!draft) return { ok: false, detail: 'draft did not open' };
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TYPED)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const realFetch = window.fetch;
+      window.fetch = () => Promise.resolve({ status: 409, ok: false, json: () => Promise.resolve({}) });
+      draft.querySelector('.save').click();
+      await sleep(300);
+      window.fetch = realFetch;
+      return { ok: true };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    const after = await evaluate(cdp, `(() => {
+      const draft = document.querySelector('.thread.draft');
+      return { hasDraft: !!draft, text: draft ? draft.querySelector('textarea').value : null };
+    })()`);
+    const ok = after.hasDraft && after.text === TYPED;
+    if (after.hasDraft) {
+      await evaluate(cdp, `(() => { document.querySelector('.thread.draft .cancel').click(); return true; })()`);
+    }
+    report(name, { ok, detail: after });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkReplyPersistsAcrossReload(cdp, report) {
+  const name = '(r) typed reply text survives a reload';
+  const TYPED = 'reply text that must survive a reload';
+  try {
+    const setup = await evaluate(cdp, `(async () => {
+      const { sleep, hlsOf, group } = __rc; __rc.reset(); await sleep(200);
+      const card = [...group(${S}).querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+      if (!card) return { ok: false, detail: 'no anchored secondary card' };
+      const btn = card.querySelector('.thread-actions .reply');
+      if (!btn) return { ok: false, detail: 'no reply button' };
+      btn.click(); await sleep(150);
+      const ta = card.querySelector('.reply-box textarea');
+      if (!ta) return { ok: false, detail: 'reply box did not open' };
+      ta.value = ${JSON.stringify(TYPED)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, threadId: card.dataset.threadId };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    const after = await evaluate(cdp, `(() => {
+      const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(${JSON.stringify(setup.threadId)}) + '"]');
+      const box = card ? card.querySelector('.reply-box textarea') : null;
+      return { hasBox: !!box, text: box ? box.value : null };
+    })()`);
+    const ok = after.hasBox && after.text === TYPED;
+    report(name, { ok, detail: after });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkDraftSurvivesNavigatingAway(cdp, report) {
+  const name = '(s) navigating away and back keeps the draft text';
+  const TYPED = 'draft text that must survive navigating away';
+  try {
+    const setup = await evaluate(cdp, `(async () => {
+      const { sec, sleep } = __rc; __rc.reset(); await sleep(200);
+      const plain = [...sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+        .find(p => !p.querySelector('.hl, .math') && p.textContent.trim().length > 40);
+      if (!plain) return { ok: false, detail: 'no plain primary paragraph' };
+      const tn = [...plain.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+      if (!tn) return { ok: false, detail: 'no text node' };
+      const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 12);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      const btn = document.getElementById('comment-button');
+      if (btn.hidden) return { ok: false, detail: 'comment button not shown' };
+      btn.click(); await sleep(300);
+      const draft = document.querySelector('.thread.draft');
+      if (!draft) return { ok: false, detail: 'draft did not open' };
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TYPED)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await evaluate(cdp, `location.hash = '#/reviewer/' + ${S}`);
+    await waitReady(cdp);
+    await evaluate(cdp, `location.hash = '#/reviewer/' + ${P}`);
+    await waitReady(cdp);
+    await sleep(300);
+    const after = await evaluate(cdp, `(() => {
+      const draft = document.querySelector('.thread.draft');
+      return { hasDraft: !!draft, text: draft ? draft.querySelector('textarea').value : null };
+    })()`);
+    const ok = after.hasDraft && after.text === TYPED;
+    if (after.hasDraft) {
+      await evaluate(cdp, `(() => { document.querySelector('.thread.draft .cancel').click(); return true; })()`);
+    }
+    report(name, { ok, detail: after });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -589,6 +713,9 @@ async function checkReload(cdp, report, name, withItemInUrl) {
     await checkRealMouseCardClick(cdp, report);
     await checkReload(cdp, report, '(i) pane positions survive a reload', false);
     await checkReload(cdp, report, '(i2) pane positions survive a reload with an item in the URL', true);
+    await checkDraftPersistsAcrossReload(cdp, report);
+    await checkReplyPersistsAcrossReload(cdp, report);
+    await checkDraftSurvivesNavigatingAway(cdp, report);
 
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await sleep(300);

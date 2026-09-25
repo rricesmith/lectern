@@ -108,6 +108,7 @@ export class ThreadPanel {
     }
     groups.forEach((group) => { this.sortGroup(group); this.wireResolvedToggle(group); });
     this.observeInView();
+    this.restoreUnsaved(targets);
   }
 
   renderCard(thread) {
@@ -167,16 +168,11 @@ export class ThreadPanel {
       this.save("/api/threads/entries", {
         thread_id: thread.thread_id, text: text, verdict: verdict,
         sha: target ? target.sha : thread.sha,
-      });
+      }, () => this.clearReplyStorage(thread.thread_id));
     };
     reply.addEventListener("click", () => {
       if (card.querySelector(".reply-box")) return send(null);
-      const box = document.createElement("div");
-      box.className = "reply-box";
-      const area = document.createElement("textarea");
-      area.placeholder = "your reply";
-      box.appendChild(area);
-      card.insertBefore(box, actions);
+      const area = this.openReplyBox(card, thread.thread_id);
       area.focus();
     });
     approve.addEventListener("click", () => send("approved"));
@@ -184,15 +180,62 @@ export class ThreadPanel {
     return actions;
   }
 
-  async save(path, body) {
-    try {
-      await this.ctx.api.post(path, body);
-    } catch (e) {
-      toast(e.message);
-      return;
+  /* Build a reply box (shared by a fresh "Reply" click and restoreUnsaved()'s replay of a
+     typed-but-unsaved reply after a reload). Every keystroke is persisted to sessionStorage
+     under the thread's id; a successful send() clears it (see the `send` closure above). */
+  openReplyBox(card, threadId, initialText) {
+    const box = document.createElement("div");
+    box.className = "reply-box";
+    const area = document.createElement("textarea");
+    area.placeholder = "your reply";
+    if (initialText) area.value = initialText;
+    area.addEventListener("input", () => this.saveReplyStorage(threadId, area.value));
+    box.appendChild(area);
+    card.insertBefore(box, card.querySelector(".thread-actions"));
+    return area;
+  }
+
+  /* onSuccess (if given) runs right before the reload -- callers use it to clear this write's
+     sessionStorage entry now that it is safely on disk.
+
+     A 409 on a *create* (a new thread, POST /api/threads) is refreshed and retried once: the
+     only thing that can have gone stale is the target's sha, and re-reading it costs nothing
+     the user would notice. A reply (POST /api/threads/entries) is never auto-retried -- its
+     thread_id/index can have shifted (e.g. threads archived by hand renumbers them), so a
+     silent retry could post to the wrong thread; the typed text stays safe in sessionStorage
+     (openReplyBox's input listener) for the person to retry by hand after a reload. */
+  async save(path, body, onSuccess) {
+    let retried = false;
+    for (;;) {
+      try {
+        await this.ctx.api.post(path, body);
+        break;
+      } catch (e) {
+        if (path === "/api/threads" && e.status === 409 && !retried) {
+          retried = true;
+          const sha = await this.refreshSha(body.target);
+          if (sha !== null) { body = Object.assign({}, body, { sha: sha }); continue; }
+        }
+        toast(e.message);
+        return;
+      }
     }
+    if (onSuccess) onSuccess();
     // Reload so the page shows exactly what is on disk; pane positions are restored.
     window.location.reload();
+  }
+
+  /* Re-read one target's current sha (used only by the create-409 retry above). null on any
+     failure -- the caller then falls back to reporting the original 409. */
+  async refreshSha(address) {
+    try {
+      const data = await this.ctx.api.get("/api/threads?target=" + encodeURIComponent(address));
+      const info = (data.targets || [])[0];
+      if (info) this.targets.set(address, info);
+      return info ? info.sha : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   /* Paint a quoted thread's highlight and record its document-order key. Paragraph-level
@@ -335,6 +378,93 @@ export class ThreadPanel {
     return !!(draft && draft.querySelector("textarea").value.trim());
   }
 
+  hasTypedReplies() {
+    return [...this.root.querySelectorAll(".reply-box textarea")].some((t) => t.value.trim());
+  }
+
+  /* -------------------------------------------------------- unsaved-text persistence
+     A draft or reply box's typed text must survive a 409, a reload, or navigating away and
+     back (it is never silently discarded): every keystroke is written to sessionStorage
+     (per tab, exactly like the pane-position save in shell.js) and restoreUnsaved() replays
+     it after the next render. Cleared on a successful save or an explicit Cancel. */
+
+  draftKey(address, anchor) {
+    return this.ctx.storageKey("draft:" + address + ":" + JSON.stringify(anchor || {}));
+  }
+
+  replyKey(threadId) {
+    return this.ctx.storageKey("reply:" + threadId);
+  }
+
+  saveDraftStorage(address, anchor, text) {
+    try {
+      if (text.trim()) {
+        sessionStorage.setItem(this.draftKey(address, anchor),
+                               JSON.stringify({ address: address, anchor: anchor, text: text }));
+      } else {
+        sessionStorage.removeItem(this.draftKey(address, anchor));
+      }
+    } catch (e) { /* storage unavailable: the draft just will not survive a reload */ }
+  }
+
+  clearDraftStorage(address, anchor) {
+    try { sessionStorage.removeItem(this.draftKey(address, anchor)); } catch (e) { /* n/a */ }
+  }
+
+  saveReplyStorage(threadId, text) {
+    try {
+      if (text.trim()) sessionStorage.setItem(this.replyKey(threadId), text);
+      else sessionStorage.removeItem(this.replyKey(threadId));
+    } catch (e) { /* storage unavailable: the reply just will not survive a reload */ }
+  }
+
+  clearReplyStorage(threadId) {
+    try { sessionStorage.removeItem(this.replyKey(threadId)); } catch (e) { /* n/a */ }
+  }
+
+  /* Every sessionStorage key this tab owns that starts with `prefix`. Scanning is the only
+     way to find a draft/reply entry when the address/thread_id it was saved under is not
+     known in advance (e.g. right after a reload, before anything has rendered). */
+  scanStorage(prefix) {
+    const out = [];
+    try {
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith(prefix)) out.push(k);
+      }
+    } catch (e) { /* storage unavailable */ }
+    return out;
+  }
+
+  /* Reopen a still-unsaved draft (at most one) and any still-unsaved reply boxes, but only
+     for addresses/threads actually present in this render -- one for a different item is
+     left in storage untouched until that item is shown again (navigating away and back). */
+  restoreUnsaved(targets) {
+    const addresses = new Set(targets.map((t) => t.address));
+    const draftPrefix = this.ctx.storageKey("draft:");
+    for (const key of this.scanStorage(draftPrefix)) {
+      let saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem(key)); } catch (e) { continue; }
+      if (!saved || !saved.text || !addresses.has(saved.address)) continue;
+      const loc = this.view.locate ? this.view.locate(saved.anchor || {}, saved.address) : null;
+      const orderKey = this.view.orderKey
+        ? this.view.orderKey({ anchor: saved.anchor }, loc) : NO_POSITION.slice();
+      this.openDraft({ address: saved.address, anchor: saved.anchor, key: orderKey });
+      const draft = this.root.querySelector(".thread.draft");
+      if (draft) draft.querySelector("textarea").value = saved.text;
+      break;   // at most one draft can ever be open
+    }
+    const replyPrefix = this.ctx.storageKey("reply:");
+    for (const key of this.scanStorage(replyPrefix)) {
+      const threadId = key.slice(replyPrefix.length);
+      const text = sessionStorage.getItem(key);
+      if (!text || !text.trim()) continue;
+      const card = this.root.querySelector(".thread" + byThreadId(threadId));
+      if (!card || card.querySelector(".reply-box")) continue;
+      this.openReplyBox(card, threadId, text);
+    }
+  }
+
   /* Open a draft card for target {address, anchor, key}. The target is captured now: later
      selections must not retarget an open draft. At most one draft exists, and a draft with
      typed text is never discarded. */
@@ -371,7 +501,13 @@ export class ThreadPanel {
     group.insertBefore(card, next);
     scrollToCenter(card);
     card.querySelector("textarea").focus({ preventScroll: true });
-    card.querySelector(".cancel").addEventListener("click", () => card.remove());
+    card.querySelector("textarea").addEventListener("input", (ev) => {
+      this.saveDraftStorage(target.address, target.anchor, ev.target.value);
+    });
+    card.querySelector(".cancel").addEventListener("click", () => {
+      this.clearDraftStorage(target.address, target.anchor);
+      card.remove();
+    });
     card.querySelector(".save").addEventListener("click", () => {
       const text = card.querySelector("textarea").value.trim();
       if (!text) return;
@@ -379,7 +515,7 @@ export class ThreadPanel {
       this.save("/api/threads", {
         target: target.address, anchor: target.anchor, header: header, text: text,
         sha: info ? info.sha : "",
-      });
+      }, () => this.clearDraftStorage(target.address, target.anchor));
     });
   }
 

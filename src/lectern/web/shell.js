@@ -120,7 +120,25 @@ async function boot() {
     nav.appendChild(a);
   });
   window.addEventListener("pagehide", savePanes);
-  window.addEventListener("hashchange", () => { show(parseRoute(location.hash)).catch(fail); });
+  // A malformed hash (e.g. a bad %-escape decodeURIComponent chokes on) must not crash the
+  // router uncaught -- parseRoute runs synchronously, before show()'s own .catch(fail) can see
+  // it, so it needs its own try/catch here.
+  window.addEventListener("hashchange", () => {
+    try {
+      show(parseRoute(location.hash)).catch(fail);
+    } catch (e) {
+      fail(e);
+    }
+  });
+  // A real navigation away (not an in-app hash change, which restoreUnsaved() handles) would
+  // otherwise silently drop a typed draft or reply; sessionStorage already keeps the text
+  // (ThreadPanel's per-keystroke save), so this only needs to ask the browser to confirm.
+  window.addEventListener("beforeunload", (ev) => {
+    if (panel.hasTypedDraft() || panel.hasTypedReplies()) {
+      ev.preventDefault();
+      ev.returnValue = "";
+    }
+  });
   await show(parseRoute(location.hash));
 }
 
