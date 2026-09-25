@@ -1,0 +1,433 @@
+/* The shared thread panel (gutter v2, generalised to any module).
+
+   An independently scrolling list of thread cards, grouped by item, in document order. Click
+   a highlight and the panel scrolls its card to the centre and flashes it; click a card and
+   the view's pane scrolls to its highlight (or to the paragraph or item it names) and
+   flashes that. Scrolling is always an explicit scroll of the other pane, never the
+   browser's scroll-element-into-view call (which scrolls every ancestor, the window
+   included), and nothing scrolls on its own while reading. Cards whose highlight is visible get an in-view marker. */
+import { toast } from "./api.js";
+import { NO_POSITION, compareSortKeys, defaultHeader, paragraphNumber } from "./anchors.js";
+
+/* The scrollTop that centres targetRect in a scroll container; both rects viewport-relative
+   {top, height}. A target taller than the container is top-aligned. Clamped at 0; the browser
+   clamps the maximum. */
+export function centerScrollTop(containerRect, scrollTop, targetRect) {
+  const slack = Math.max(0, (containerRect.height - targetRect.height) / 2);
+  return Math.max(0, scrollTop + (targetRect.top - containerRect.top) - slack);
+}
+
+/* The nearest ancestor that actually scrolls vertically, or null (then the window does:
+   the narrow one-column layout). */
+export function scrollParent(el) {
+  for (let p = el && el.parentElement; p; p = p.parentElement) {
+    const overflow = getComputedStyle(p).overflowY;
+    if (/(auto|scroll)/.test(overflow) && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
+export function scrollToCenter(el) {
+  if (!el) return;
+  const pane = scrollParent(el);
+  const r = el.getBoundingClientRect();
+  if (pane) {
+    pane.scrollTo({ top: centerScrollTop(pane.getBoundingClientRect(), pane.scrollTop, r),
+                    behavior: "smooth" });
+  } else {
+    window.scrollTo({ top: centerScrollTop({ top: 0, height: window.innerHeight },
+                                           window.scrollY, r),
+                      behavior: "smooth" });
+  }
+}
+
+const flashTimers = new WeakMap();
+
+/* Restart the flash animation (remove, force reflow, add). The class outlives the 1.2 s
+   animation by a small margin. */
+export function flash(el) {
+  if (!el) return;
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
+  clearTimeout(flashTimers.get(el));
+  flashTimers.set(el, setTimeout(() => el.classList.remove("flash"), 1300));
+}
+
+function byThreadId(id) {
+  return '[data-thread-id="' + CSS.escape(id) + '"]';
+}
+
+export class ThreadPanel {
+  constructor(root, button) {
+    this.root = root;
+    this.button = button;
+    this.view = null;
+    this.ctx = null;
+    this.keys = new WeakMap();      // card -> [ordinal, offset]
+    this.targets = new Map();       // address -> {address, file, sha}
+    this.pending = null;            // comment target under the Comment button
+    this.pendingRange = null;
+    this.observer = null;
+    this.wireGlobal();
+  }
+
+  /* ------------------------------------------------------------------ rendering */
+
+  async show(view, route, ctx) {
+    this.view = view;
+    this.ctx = ctx;
+    this.pending = null;
+    this.hideButton();
+    if (this.observer) { this.observer.disconnect(); this.observer = null; }
+    this.root.replaceChildren();
+    const targets = view.threadTargets ? view.threadTargets(route) : [];
+    this.root.hidden = targets.length === 0;
+    if (!targets.length) return;
+    const query = targets.map((t) => "target=" + encodeURIComponent(t.address)).join("&");
+    const data = await ctx.api.get("/api/threads?" + query);
+    this.targets = new Map(data.targets.map((t) => [t.address, t]));
+    const groups = new Map();
+    for (const t of targets) {
+      const group = document.createElement("section");
+      group.className = "thread-group";
+      group.dataset.address = t.address;
+      const title = document.createElement("h3");
+      title.className = "thread-group-title";
+      title.textContent = t.title;
+      group.appendChild(title);
+      this.root.appendChild(group);
+      groups.set(t.address, group);
+    }
+    for (const thread of data.threads) {
+      const group = groups.get(thread.address);
+      if (!group) continue;
+      const card = this.renderCard(thread);
+      group.appendChild(card);
+      this.attach(card, thread);
+    }
+    groups.forEach((group) => { this.sortGroup(group); this.wireResolvedToggle(group); });
+    this.observeInView();
+  }
+
+  renderCard(thread) {
+    const card = document.createElement("article");
+    card.className = "thread";
+    if (thread.state === "resolved") card.classList.add("resolved");
+    if (thread.archived) card.classList.add("archived");
+    card.dataset.threadId = thread.thread_id;
+    card.dataset.address = thread.address;
+    card.dataset.anchor = JSON.stringify(thread.anchor || {});
+    const head = document.createElement("header");
+    head.className = "thread-head";
+    head.textContent = thread.header;
+    card.appendChild(head);
+    const people = (this.ctx.project && this.ctx.project.people) || [];
+    for (const entry of thread.entries) {
+      const div = document.createElement("div");
+      const person = people.find((p) => p.key === entry.speaker);
+      div.className = "entry";
+      div.dataset.speaker = entry.speaker;
+      div.dataset.role = person ? person.role : "";
+      const who = document.createElement("b");
+      who.textContent = entry.speaker;
+      div.append(who, " ", entry.text);
+      card.appendChild(div);
+    }
+    if (thread.waiting_on && thread.waiting_on.length) {
+      const waiting = document.createElement("div");
+      waiting.className = "waiting";
+      waiting.textContent = "waiting on " + thread.waiting_on.join(", ");
+      card.appendChild(waiting);
+    }
+    // Archived threads are read-only: no actions at all (the server refuses them too).
+    if (!thread.archived) card.appendChild(this.renderActions(card, thread));
+    return card;
+  }
+
+  renderActions(card, thread) {
+    const actions = document.createElement("div");
+    actions.className = "thread-actions";
+    const button = (cls, label) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = label;
+      actions.appendChild(b);
+      return b;
+    };
+    const reply = button("reply", "Reply");
+    const approve = button("approve", "Approve");
+    const reject = button("reject", "Reject");
+    const send = (verdict) => {
+      const box = card.querySelector(".reply-box textarea");
+      const text = box ? box.value.trim() : "";
+      if (!verdict && !text) return;
+      const target = this.targets.get(thread.address);
+      this.save("/api/threads/entries", {
+        thread_id: thread.thread_id, text: text, verdict: verdict,
+        sha: target ? target.sha : thread.sha,
+      });
+    };
+    reply.addEventListener("click", () => {
+      if (card.querySelector(".reply-box")) return send(null);
+      const box = document.createElement("div");
+      box.className = "reply-box";
+      const area = document.createElement("textarea");
+      area.placeholder = "your reply";
+      box.appendChild(area);
+      card.insertBefore(box, actions);
+      area.focus();
+    });
+    approve.addEventListener("click", () => send("approved"));
+    reject.addEventListener("click", () => send("rejected"));
+    return actions;
+  }
+
+  async save(path, body) {
+    try {
+      await this.ctx.api.post(path, body);
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+    // Reload so the page shows exactly what is on disk; pane positions are restored.
+    window.location.reload();
+  }
+
+  /* Paint a quoted thread's highlight and record its document-order key. Paragraph-level
+     and legacy threads paint nothing and sort by their pid hint. */
+  attach(card, thread) {
+    const anchor = thread.anchor || {};
+    let loc = null;
+    if (anchor.quote) {
+      if (anchor.pid) card.dataset.wasIn = paragraphNumber(anchor.pid);
+      loc = this.view.locate ? this.view.locate(anchor, thread.address) : null;
+      if (loc && loc.status === "orphan") card.classList.add("orphan");
+      if (loc && loc.range) this.paint(loc.range, card);
+    }
+    this.keys.set(card, this.view.orderKey ? this.view.orderKey(thread, loc)
+                                           : NO_POSITION.slice());
+  }
+
+  paint(range, card) {
+    const span = document.createElement("span");
+    const closed = card.classList.contains("resolved") || card.classList.contains("archived");
+    span.className = "hl" + (closed ? " resolved" : "");
+    span.dataset.threadId = card.dataset.threadId;
+    try { range.surroundContents(span); }
+    catch (e) { span.appendChild(range.extractContents()); range.insertNode(span); }
+    return span;
+  }
+
+  keyOf(card) {
+    return this.keys.get(card) || NO_POSITION;
+  }
+
+  /* Re-append cards in document order; the title and toggle stay first. The sort is stable,
+     so equal keys keep file order. */
+  sortGroup(group) {
+    const cards = [...group.querySelectorAll(":scope > .thread")];
+    cards.sort((a, b) => compareSortKeys(this.keyOf(a), this.keyOf(b)));
+    cards.forEach((c) => group.appendChild(c));
+  }
+
+  /* Resolved and archived cards start hidden behind one toggle per group. */
+  wireResolvedToggle(group) {
+    const hidden = [...group.querySelectorAll(":scope > .thread.resolved, :scope > .thread.archived")];
+    if (!hidden.length) return;
+    hidden.forEach((t) => { t.classList.add("collapsed"); t.hidden = true; });
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "show-resolved";
+    let shown = false;
+    const label = () => (shown ? "hide" : "show") + " resolved (" + hidden.length + ")";
+    toggle.textContent = label();
+    toggle.addEventListener("click", () => {
+      shown = !shown;
+      hidden.forEach((t) => { t.hidden = !shown; t.classList.toggle("collapsed", !shown); });
+      toggle.textContent = label();
+    });
+    const title = group.querySelector(".thread-group-title");
+    group.insertBefore(toggle, title ? title.nextSibling : group.firstChild);
+  }
+
+  /* A card whose highlight intersects the viewport gets .in-view. root null (the viewport)
+     works in both layouts: IntersectionObserver clips by every scrolling ancestor. */
+  observeInView() {
+    if (typeof IntersectionObserver === "undefined") return;
+    const visible = new Set();
+    this.observer = new IntersectionObserver((entries) => {
+      const touched = new Set();
+      for (const e of entries) {
+        if (e.isIntersecting) visible.add(e.target); else visible.delete(e.target);
+        const card = this.cardFor(e.target);
+        if (card) touched.add(card);
+      }
+      touched.forEach((card) => {
+        card.classList.toggle("in-view", this.hlFor(card).some((h) => visible.has(h)));
+      });
+    });
+    document.querySelectorAll(".hl").forEach((h) => this.observer.observe(h));
+  }
+
+  cardFor(hl) {
+    return this.root.querySelector(".thread" + byThreadId(hl.dataset.threadId || ""));
+  }
+
+  hlFor(card) {
+    return [...document.querySelectorAll(".hl" + byThreadId(card.dataset.threadId || ""))];
+  }
+
+  /* ------------------------------------------------------------------ click sync */
+
+  /* Highlight -> card. A resolved or archived card is hidden behind its group's toggle. */
+  focusCard(card) {
+    if (!card) return;
+    if (card.hidden) {
+      const toggle = card.parentNode && card.parentNode.querySelector(".show-resolved");
+      if (toggle) toggle.click();
+    }
+    scrollToCenter(card);
+    flash(card);
+  }
+
+  /* Card -> view. Target, in order: the card's highlight; else what the view locates for its
+     anchor (the pid's block for paragraph-level or orphaned threads, else the item head). A
+     collapsed item is revealed first. Keyboard focus follows to the view's main pane. */
+  focusInView(card) {
+    const address = card.dataset.address;
+    if (this.view && this.view.reveal) this.view.reveal(address);
+    const primary = document.querySelector("[data-primary-pane]");
+    const hls = this.hlFor(card);
+    if (hls.length) {
+      scrollToCenter(hls[0]);
+      hls.forEach(flash);
+      if (primary) primary.focus({ preventScroll: true });
+      return;
+    }
+    let anchor = {};
+    try { anchor = JSON.parse(card.dataset.anchor || "{}") || {}; } catch (e) { anchor = {}; }
+    const loc = this.view && this.view.locate ? this.view.locate(anchor, address) : null;
+    if (!loc || !loc.target) return;
+    scrollToCenter(loc.target);
+    flash(loc.target);
+    if (primary) primary.focus({ preventScroll: true });
+  }
+
+  /* ------------------------------------------------------------------ new comments */
+
+  hideButton() {
+    this.button.hidden = true;
+  }
+
+  /* position:fixed, so placed in viewport coordinates from the selection's rect and
+     re-placed whenever anything scrolls or the window resizes. */
+  placeButton() {
+    if (this.button.hidden || !this.pendingRange) return;
+    const r = this.pendingRange.getBoundingClientRect();
+    this.button.style.top = (r.bottom + 6) + "px";
+    this.button.style.left = r.left + "px";
+  }
+
+  hasTypedDraft() {
+    const draft = this.root.querySelector(".thread.draft");
+    return !!(draft && draft.querySelector("textarea").value.trim());
+  }
+
+  /* Open a draft card for target {address, anchor, key}. The target is captured now: later
+     selections must not retarget an open draft. At most one draft exists, and a draft with
+     typed text is never discarded. */
+  openDraft(target) {
+    if (!target) return;
+    const group = this.root.querySelector('.thread-group[data-address="' + CSS.escape(target.address) + '"]');
+    if (!group) { toast("Comments are not available for this item."); return; }
+    const existing = this.root.querySelector(".thread.draft");
+    if (existing) {
+      if (existing.querySelector("textarea").value.trim()) {
+        toast("Finish or cancel the open comment first.");
+        return;
+      }
+      existing.remove();
+    }
+    const header = defaultHeader(target.anchor);
+    const card = document.createElement("article");
+    card.className = "thread draft";
+    card.dataset.address = target.address;
+    card.dataset.targetPid = (target.anchor && target.anchor.pid) || "";
+    card.innerHTML =
+      '<header class="thread-head"></header>' +
+      '<div class="reply-box"><textarea placeholder="your comment"></textarea>' +
+      '<div class="thread-actions"><button type="button" class="save">Save</button>' +
+      '<button type="button" class="cancel">Cancel</button></div></div>';
+    card.querySelector(".thread-head").textContent = header;
+    // Insert at the selection's document-order position among all cards, hidden ones too.
+    const key = target.key || NO_POSITION;
+    this.keys.set(card, key);
+    let next = null;
+    for (const c of group.querySelectorAll(":scope > .thread")) {
+      if (compareSortKeys(this.keyOf(c), key) > 0) { next = c; break; }
+    }
+    group.insertBefore(card, next);
+    scrollToCenter(card);
+    card.querySelector("textarea").focus({ preventScroll: true });
+    card.querySelector(".cancel").addEventListener("click", () => card.remove());
+    card.querySelector(".save").addEventListener("click", () => {
+      const text = card.querySelector("textarea").value.trim();
+      if (!text) return;
+      const info = this.targets.get(target.address);
+      this.save("/api/threads", {
+        target: target.address, anchor: target.anchor, header: header, text: text,
+        sha: info ? info.sha : "",
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------ global events */
+
+  wireGlobal() {
+    document.addEventListener("mouseup", () => {
+      const s = this.view && this.view.selectionAnchor ? this.view.selectionAnchor() : null;
+      if (!s) { this.hideButton(); return; }
+      this.pending = s.target;
+      this.pendingRange = s.range;
+      this.button.hidden = false;
+      this.placeButton();
+    });
+    // preventDefault on the button's own mousedown keeps the text selection alive: without
+    // it a real click collapses the selection before 'click' fires.
+    this.button.addEventListener("mousedown", (ev) => ev.preventDefault());
+    this.button.addEventListener("click", () => {
+      this.hideButton();
+      this.openDraft(this.pending);
+    });
+    document.addEventListener("scroll", () => this.placeButton(), { capture: true, passive: true });
+    window.addEventListener("resize", () => this.placeButton());
+
+    document.addEventListener("click", (ev) => {
+      // Buttons, text fields and links keep their own meaning, and a click that ends a
+      // drag-selection is reading, not navigating.
+      if (ev.target.closest("button, textarea, input, a")) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) return;
+      const hl = ev.target.closest(".hl");
+      if (hl) { this.focusCard(this.cardFor(hl)); return; }
+      const card = ev.target.closest(".thread");
+      if (!card || card.classList.contains("draft") || !this.root.contains(card)) return;
+      this.focusInView(card);
+    });
+
+    document.addEventListener("mouseover", (ev) => {
+      const hl = ev.target.closest(".hl");
+      if (hl) { const card = this.cardFor(hl); if (card) card.classList.add("focus"); }
+      const card = ev.target.closest(".thread");
+      if (card) this.hlFor(card).forEach((h) => h.classList.add("focus"));
+    });
+    document.addEventListener("mouseout", (ev) => {
+      const hl = ev.target.closest(".hl");
+      if (hl) { const card = this.cardFor(hl); if (card) card.classList.remove("focus"); }
+      const card = ev.target.closest(".thread");
+      if (card) this.hlFor(card).forEach((h) => h.classList.remove("focus"));
+    });
+  }
+}
