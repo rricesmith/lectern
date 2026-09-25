@@ -69,6 +69,11 @@ export class ThreadPanel {
     this.pending = null;            // comment target under the Comment button
     this.pendingRange = null;
     this.observer = null;
+    // Set immediately before a successful save's location.reload(); shell.js's beforeunload
+    // handler checks this first so the confirmation dialog a reload would otherwise trigger
+    // (the draft/reply text is still in the DOM at that instant -- see save() below) never
+    // opens for a navigation this code itself just caused.
+    this.navigatingAfterWrite = false;
     this.wireGlobal();
   }
 
@@ -165,7 +170,7 @@ export class ThreadPanel {
       const text = box ? box.value.trim() : "";
       if (!verdict && !text) return;
       const target = this.targets.get(thread.address);
-      this.save("/api/threads/entries", {
+      this.save(card, "/api/threads/entries", {
         thread_id: thread.thread_id, text: text, verdict: verdict,
         sha: target ? target.sha : thread.sha,
       }, () => this.clearReplyStorage(thread.thread_id));
@@ -203,8 +208,18 @@ export class ThreadPanel {
      the user would notice. A reply (POST /api/threads/entries) is never auto-retried -- its
      thread_id/index can have shifted (e.g. threads archived by hand renumbers them), so a
      silent retry could post to the wrong thread; the typed text stays safe in sessionStorage
-     (openReplyBox's input listener) for the person to retry by hand after a reload. */
-  async save(path, body, onSuccess) {
+     (openReplyBox's input listener) for the person to retry by hand after a reload.
+
+     `card` is the thread/draft card the write belongs to. Every button on it except Cancel is
+     disabled for the duration of the request (re-enabled on failure; a successful write reloads
+     the page anyway) -- a real double-click on Save, or a stray click on Reply/Approve/Reject
+     while a write for the same card is already in flight, must produce exactly one POST. If the
+     card's buttons are already disabled, a write for it is already underway and this call is a
+     no-op. */
+  async save(card, path, body, onSuccess) {
+    const buttons = [...card.querySelectorAll("button:not(.cancel)")];
+    if (buttons.some((b) => b.disabled)) return;
+    buttons.forEach((b) => { b.disabled = true; });
     let retried = false;
     for (;;) {
       try {
@@ -216,11 +231,22 @@ export class ThreadPanel {
           const sha = await this.refreshSha(body.target);
           if (sha !== null) { body = Object.assign({}, body, { sha: sha }); continue; }
         }
+        buttons.forEach((b) => { b.disabled = false; });
         toast(e.message);
         return;
       }
     }
     if (onSuccess) onSuccess();
+    // The card's typed text no longer matters -- it is safely on disk -- but it is still
+    // sitting in the DOM at this exact instant, and shell.js's beforeunload handler runs
+    // synchronously as part of the reload() call below, before this script actually unloads.
+    // Without clearing it (and without the flag beneath it), that handler would see "unsaved"
+    // text and throw up a confirmation dialog for a navigation this code itself just caused --
+    // answering it either way is wrong (Stay leaves the draft primed to double-post on a second
+    // Save; even Leave is a needless prompt for a write that already succeeded). Belt and
+    // braces: clear the text AND set the flag.
+    card.querySelectorAll("textarea").forEach((t) => { t.value = ""; });
+    this.navigatingAfterWrite = true;
     // Reload so the page shows exactly what is on disk; pane positions are restored.
     window.location.reload();
   }
@@ -512,7 +538,7 @@ export class ThreadPanel {
       const text = card.querySelector("textarea").value.trim();
       if (!text) return;
       const info = this.targets.get(target.address);
-      this.save("/api/threads", {
+      this.save(card, "/api/threads", {
         target: target.address, anchor: target.anchor, header: header, text: text,
         sha: info ? info.sha : "",
       }, () => this.clearDraftStorage(target.address, target.anchor));

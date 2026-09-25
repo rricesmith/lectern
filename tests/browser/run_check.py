@@ -125,8 +125,12 @@ def main(argv=None) -> int:
         url = f"http://127.0.0.1:{srv.server_address[1]}/#/reviewer"
         print(f"fixture server {url}  project {project}", flush=True)
         print(f"screenshots -> {args.out}", flush=True)
+        # `project` is passed through so check.js can make an out-of-band edit to the SAME
+        # throwaway copy the server is reading from (via thread_helper.py) -- never the
+        # original project.
         return subprocess.run(["node", str(HERE / "check.js"), url, args.out,
-                               args.primary, args.secondary], timeout=600).returncode
+                               args.primary, args.secondary, str(project)],
+                              timeout=600).returncode
     finally:
         if srv:
             srv.shutdown()

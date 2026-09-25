@@ -20,10 +20,17 @@
      (p) real mouse: clicking a card scrolls the document
      (i) pane positions survive a reload
      (i2) pane positions survive a reload with an item in the URL
+     (q) typed draft text survives a forced 409, then a reload
+     (r) typed reply text survives a reload
+     (s) navigating away and back keeps the draft text
+     (u) a trusted Save reloads without a beforeunload dialog and writes exactly one thread
+     (v) double-clicking Save (real mouse) posts exactly once -- no duplicate thread
+     (w) a stale create-sha 409 refreshes and retries, posting exactly once
+     (x) a reply whose thread got archived away restores as an unsent notice, not misplaced
      (g) under 1100 px: one column, a card click scrolls the window
      (no uncaught page errors)
 
-     node check.js <url> <screenshot-dir> <primary-item> <secondary-item>          */
+     node check.js <url> <screenshot-dir> <primary-item> <secondary-item> <project-dir>       */
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -34,14 +41,40 @@ if (typeof WebSocket === 'undefined') {
   process.exit(2);
 }
 
-const [url, outDir, primary, secondary] = process.argv.slice(2);
-if (!url || !outDir || !primary || !secondary) {
-  console.error('usage: node check.js <url> <screenshot-dir> <primary-item> <secondary-item>');
+const [url, outDir, primary, secondary, projectDir] = process.argv.slice(2);
+if (!url || !outDir || !primary || !secondary || !projectDir) {
+  console.error('usage: node check.js <url> <screenshot-dir> <primary-item> <secondary-item> ' +
+    '<project-dir>');
   process.exit(2);
 }
 const P = JSON.stringify(primary);
 const S = JSON.stringify(secondary);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for ' + label)), ms)),
+  ]);
+}
+
+/* Run tests/browser/thread_helper.py, which makes a real, out-of-band edit to `projectDir`
+   (the SAME throwaway copy the server under test is reading from -- never the original
+   project) using the real parser/store, exactly the way a hand edit or a second process would.
+   Resolves with stdout (trimmed) on exit 0, rejects with stderr otherwise. */
+function runThreadHelper(args) {
+  return new Promise((resolve, reject) => {
+    const py = spawn('python', [path.join(__dirname, 'thread_helper.py'), ...args],
+      { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    py.stdout.on('data', d => { out += d; });
+    py.stderr.on('data', d => { err += d; });
+    py.on('close', code => {
+      if (code === 0) resolve(out.trim());
+      else reject(new Error('thread_helper.py ' + args.join(' ') + ' failed: ' + (err || code)));
+    });
+  });
+}
 
 function findBrowser() {
   return [process.env.CHECK_BROWSER,
@@ -701,6 +734,201 @@ async function checkDraftSurvivesNavigatingAway(cdp, report) {
   }
 }
 
+/* -------------------------------------------------------------- trusted-input Save checks
+   The synthetic-event checks above (n, q, r, s) cannot see the "Leave site?" dialog bug: a
+   script .click() and a synthetic Event carry no user activation, so a real browser never
+   offers a beforeunload dialog for them, and save()'s post-success location.reload() sails
+   through silently either way. Reproducing the bug -- and proving the fix -- needs a REAL
+   keystroke (Input.insertText, which carries trusted-input semantics) and a REAL mouse click
+   (Input.dispatchMouseEvent) on Save, with Page.javascriptDialogOpening watched and answered so
+   a still-broken build cannot hang the run. These checks perform a REAL save -- safe here since
+   run_check.py always points this file at a throwaway copy, never a real project. */
+
+/* Drag-select a plain paragraph, real-click the Comment button, real-click into the resulting
+   draft's textarea, then Input.insertText `typed` into it. Returns {ok, detail} on failure, or
+   {ok: true, saveX, saveY} (the Save button's centre, for a later real click) on success. */
+async function openTrustedDraft(cdp, typed) {
+  await evaluate(cdp, `(async () => { __rc.reset(); await __rc.sleep(200); })()`);
+  const coords = await evaluate(cdp, `(() => {
+    const p = [...__rc.sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+      .find(el => !el.querySelector('.hl, .math') && el.textContent.trim().length > 40);
+    if (!p) return null;
+    p.scrollIntoView({ block: 'center' });
+    const tn = [...p.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 30);
+    if (!tn) return null;
+    const r1 = document.createRange(); r1.setStart(tn, 0); r1.setEnd(tn, 1);
+    const r2 = document.createRange(); r2.setStart(tn, 24); r2.setEnd(tn, 25);
+    const b1 = r1.getBoundingClientRect(), b2 = r2.getBoundingClientRect();
+    return { x1: b1.left + 1, y1: b1.top + b1.height / 2, x2: b2.right - 1, y2: b2.top + b2.height / 2 };
+  })()`);
+  if (!coords) return { ok: false, detail: 'no plain primary paragraph/text node' };
+  await sleep(250);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: coords.x1, y: coords.y1, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: coords.x2, y: coords.y2, button: 'left', buttons: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: coords.x2, y: coords.y2, button: 'left', buttons: 1, clickCount: 1 });
+  await sleep(300);
+  const btnRect = await evaluate(cdp, `(() => {
+    const btn = document.getElementById('comment-button');
+    if (btn.hidden) return null;
+    const r = btn.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!btnRect) return { ok: false, detail: 'comment button not shown after drag-select' };
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnRect.x, y: btnRect.y, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnRect.x, y: btnRect.y, button: 'left', buttons: 0, clickCount: 1 });
+  await sleep(300);
+  const taRect = await evaluate(cdp, `(() => {
+    const draft = document.querySelector('.thread.draft');
+    if (!draft) return null;
+    const r = draft.querySelector('textarea').getBoundingClientRect();
+    return { x: r.left + 10, y: r.top + 10 };
+  })()`);
+  if (!taRect) return { ok: false, detail: 'draft did not open' };
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: taRect.x, y: taRect.y, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: taRect.x, y: taRect.y, button: 'left', buttons: 0, clickCount: 1 });
+  await sleep(150);
+  const focused = await evaluate(cdp,
+    `document.activeElement === document.querySelector('.thread.draft textarea')`);
+  if (!focused) return { ok: false, detail: 'the real click did not focus the draft textarea' };
+  await cdp.send('Input.insertText', { text: typed });
+  await sleep(250);
+  const after = await evaluate(cdp, `(() => {
+    const draft = document.querySelector('.thread.draft');
+    const r = draft.querySelector('.save').getBoundingClientRect();
+    return { value: draft.querySelector('textarea').value, saveX: r.left + r.width / 2, saveY: r.top + r.height / 2 };
+  })()`);
+  if (after.value !== typed) {
+    return { ok: false, detail: 'trusted input did not land in the textarea: ' + JSON.stringify(after.value) };
+  }
+  return { ok: true, saveX: after.saveX, saveY: after.saveY };
+}
+
+async function clickReal(cdp, x, y) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+/* Threads on `address` (page-relative, e.g. "reviewer/03") whose last entry's text is exactly
+   `text` -- run via a real fetch from the page after a reload, so it reads whatever the server
+   actually has on disk right now (not the pre-reload in-memory render). */
+async function countThreadsWithText(cdp, address, text) {
+  return evaluate(cdp, `(async () => {
+    const res = await fetch('/api/threads?target=' + encodeURIComponent(${JSON.stringify(address)}));
+    const data = await res.json();
+    return data.threads.filter(t => t.address === ${JSON.stringify(address)} &&
+      t.entries.length && t.entries[t.entries.length - 1].text === ${JSON.stringify(text)}).length;
+  })()`);
+}
+
+/* Watches for a beforeunload/confirm dialog for the duration of `fn(dialogs)` and answers any
+   that appear (accept, so a still-broken build's "Leave site?" does not hang the run forever).
+   `dialogs` records every one seen, by type and message. */
+async function withDialogWatch(cdp, fn) {
+  const dialogs = [];
+  const onDialog = (params) => {
+    dialogs.push({ type: params.type, message: params.message });
+    cdp.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+  };
+  cdp.on('Page.javascriptDialogOpening', onDialog);
+  const detail = await fn(dialogs);
+  return Object.assign({ dialogs }, detail);
+}
+
+async function checkTrustedSaveNoDialogNoDuplicate(cdp, report) {
+  const name = '(u) a trusted Save reloads without a beforeunload dialog and writes exactly one thread';
+  const TYPED = 'a trusted-input comment that must be saved exactly once (check u)';
+  try {
+    const result = await withDialogWatch(cdp, async (dialogs) => {
+      const opened = await openTrustedDraft(cdp, TYPED);
+      if (!opened.ok) return opened;
+      const loaded = new Promise((res) => cdp.on('Page.loadEventFired', res));
+      await clickReal(cdp, opened.saveX, opened.saveY);
+      await withTimeout(loaded, 8000, 'the post-save reload');
+      await waitReady(cdp);
+      await sleep(300);
+      await evaluate(cdp, HELPERS);
+      const matchingThreads = await countThreadsWithText(cdp, 'reviewer/' + primary, TYPED);
+      return { ok: dialogs.length === 0 && matchingThreads === 1, matchingThreads };
+    });
+    report(name, { ok: result.ok, detail: { dialogs: result.dialogs.length, matchingThreads: result.matchingThreads } });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkDoubleClickSaveWritesExactlyOnce(cdp, report) {
+  const name = '(v) double-clicking Save (real mouse) posts exactly once -- no duplicate thread';
+  const TYPED = 'a trusted-input comment for the double-click Save check (check v)';
+  try {
+    const result = await withDialogWatch(cdp, async (dialogs) => {
+      const opened = await openTrustedDraft(cdp, TYPED);
+      if (!opened.ok) return opened;
+      const loaded = new Promise((res) => cdp.on('Page.loadEventFired', res));
+      // A real double-click: two full press/release sequences at the same point, back to back,
+      // with no synthetic help from the page -- the in-flight guard (Save disabled on the first
+      // click, before either awaits anything) is what has to make this safe, not timing luck.
+      await clickReal(cdp, opened.saveX, opened.saveY);
+      await clickReal(cdp, opened.saveX, opened.saveY);
+      await withTimeout(loaded, 8000, 'the post-save reload');
+      await waitReady(cdp);
+      await sleep(300);
+      await evaluate(cdp, HELPERS);
+      const matchingThreads = await countThreadsWithText(cdp, 'reviewer/' + primary, TYPED);
+      return { ok: dialogs.length === 0 && matchingThreads === 1, matchingThreads };
+    });
+    report(name, { ok: result.ok, detail: { dialogs: result.dialogs.length, matchingThreads: result.matchingThreads } });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* Item 5.9: the create-409-retry success path (a stale sha refreshed and retried once) is
+   otherwise untested -- check (n) only ever sees repeated 409s, never a retry that succeeds.
+   Forces a real, out-of-band write via thread_helper.py between opening the draft (which
+   captures the target's THEN-current sha) and clicking Save, so the save's own sha is stale by
+   the time it posts for real: server 409 -> refreshSha() -> retry -> success -> reload. */
+async function checkCreateRetrySucceedsPostingExactlyOnce(cdp, report) {
+  const name = '(w) a stale create-sha 409 refreshes and retries, posting exactly once';
+  const TYPED = 'trusted text for the create-retry-success check (check w)';
+  try {
+    const setup = await evaluate(cdp, `(async () => {
+      const { sec, sleep } = __rc; __rc.reset(); await sleep(200);
+      const plain = [...sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+        .find(p => !p.querySelector('.hl, .math') && p.textContent.trim().length > 40);
+      if (!plain) return { ok: false, detail: 'no plain primary paragraph' };
+      const tn = [...plain.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+      if (!tn) return { ok: false, detail: 'no text node' };
+      const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 15);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      const btn = document.getElementById('comment-button');
+      if (btn.hidden) return { ok: false, detail: 'comment button not shown' };
+      btn.click(); await sleep(300);
+      const draft = document.querySelector('.thread.draft');
+      if (!draft) return { ok: false, detail: 'draft did not open' };
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TYPED)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    // Out-of-band write, a separate process entirely: changes reviewer/<primary>'s sha on disk
+    // while the open draft above still holds the sha it read when the page last loaded.
+    await runThreadHelper(['create', projectDir, 'reviewer/' + primary,
+      'an out-of-band comment (check w)']);
+    const loaded = new Promise((res) => cdp.on('Page.loadEventFired', res));
+    await evaluate(cdp, `document.querySelector('.thread.draft .save').click()`);
+    await withTimeout(loaded, 8000, 'the post-retry reload');
+    await waitReady(cdp);
+    await sleep(300);
+    await evaluate(cdp, HELPERS);
+    const matchingThreads = await countThreadsWithText(cdp, 'reviewer/' + primary, TYPED);
+    report(name, { ok: matchingThreads === 1, detail: { matchingThreads } });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -733,6 +961,9 @@ async function checkDraftSurvivesNavigatingAway(cdp, report) {
     await checkDraftPersistsAcrossReload(cdp, report);
     await checkReplyPersistsAcrossReload(cdp, report);
     await checkDraftSurvivesNavigatingAway(cdp, report);
+    await checkTrustedSaveNoDialogNoDuplicate(cdp, report);
+    await checkDoubleClickSaveWritesExactlyOnce(cdp, report);
+    await checkCreateRetrySucceedsPostingExactlyOnce(cdp, report);
 
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await sleep(300);

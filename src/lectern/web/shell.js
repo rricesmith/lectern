@@ -133,7 +133,15 @@ async function boot() {
   // A real navigation away (not an in-app hash change, which restoreUnsaved() handles) would
   // otherwise silently drop a typed draft or reply; sessionStorage already keeps the text
   // (ThreadPanel's per-keystroke save), so this only needs to ask the browser to confirm.
+  //
+  // A save's own post-success location.reload() is a navigation too, and without the flag
+  // check below this same handler would fire for it -- at that instant the draft/reply text is
+  // still technically in the DOM (save() clears it, but that happens moments before reload()
+  // and the check here runs synchronously during the reload, a race this code must not depend
+  // on winning). navigatingAfterWrite is set unconditionally right before that reload, so this
+  // handler recognises its own navigation and never prompts for it.
   window.addEventListener("beforeunload", (ev) => {
+    if (panel.navigatingAfterWrite) return;
     if (panel.hasTypedDraft() || panel.hasTypedReplies()) {
       ev.preventDefault();
       ev.returnValue = "";
