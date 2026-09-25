@@ -1,0 +1,141 @@
+#!/usr/bin/env python
+"""End-to-end browser check of the reviewer view and the shared thread panel.
+
+    python tests/browser/run_check.py [--out DIR] [--keep]
+    python tests/browser/run_check.py --project DIR --copy PATH [PATH ...] \\
+        --primary ID --secondary ID
+
+Copies a project into a temp directory -- by default the example project, whole; with
+--project, its config plus the --copy paths, with every [roots] entry still pointing at the
+original project so figures resolve -- adds synthetic anchored threads to two reviewer items,
+serves the copy on 127.0.0.1 and drives headless Edge/Chrome through check.js. Never writes to
+the original project. Needs node 22+ and Edge or Chrome (CHECK_BROWSER overrides the path).
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+from lectern.config import CONFIG_FILENAME, load_config
+from lectern.context import load_context
+from lectern.http.server import make_server
+from lectern.threads.anchors import make_anchor
+
+HERE = Path(__file__).resolve().parent
+EXAMPLE = HERE.parent / "fixtures" / "example-project"
+
+# Plain prose only: rendered math contributes no text in the browser.
+SAFE_QUOTE = re.compile(r"[A-Za-z0-9 ,.;:()'-]{40}")
+ORPHAN_QUOTE = "xyzzy no such text anywhere in this document xyzzy"
+
+
+def quotable(text):
+    """(start, end) of a 40-char plain window occurring exactly once in text, or None."""
+    m = SAFE_QUOTE.search(text)
+    if not m or text.count(m.group(0)) != 1:
+        return None
+    return m.start(), m.end()
+
+
+def add_thread(ctx, address, anchor, n, author):
+    sha = ctx.threads.target(address)["sha"]
+    return ctx.threads.create(address, author=author, sha=sha, anchor=anchor,
+                              text=f"Fixture thread {n} (browser check; not a real comment).")
+
+
+def build_threads(ctx, primary, secondary):
+    author = ctx.config.reviewer.key
+    module = ctx.module("reviewer")
+    n = 0
+    for item_id in (primary, secondary):
+        address = f"reviewer/{item_id}"
+        blocks = module.item(item_id)["blocks"]
+        cands = [(b, q) for b in blocks if b["tag"] == "p"
+                 for q in [quotable(b["text"])] if q]
+        if len(cands) < 3:
+            raise SystemExit(f"fixture: {address} has fewer than 3 plain paragraphs")
+        if item_id == primary:
+            chosen = [cands[1], cands[len(cands) // 2], cands[-1]]
+        else:
+            chosen = [cands[0], cands[-1], cands[len(cands) // 2]]
+        last = None
+        for block, (start, end) in chosen:
+            n += 1
+            last = add_thread(ctx, address,
+                              make_anchor(block["pid"], block["text"], start, end), n, author)
+        if item_id == primary:
+            n += 1
+            add_thread(ctx, address, {"pid": f"{primary}-p5", "quote": ORPHAN_QUOTE,
+                                      "prefix": "", "suffix": ""}, n, author)
+            n += 1
+            mid = cands[len(cands) // 3][0]
+            add_thread(ctx, address, {"pid": mid["pid"], "quote": "", "prefix": "",
+                                      "suffix": ""}, n, author)
+        else:
+            # Close the last one so the check also sees a resolved highlight (check l).
+            ctx.threads.reply(last["thread_id"], author=author, sha=last["sha"],
+                              verdict="approved")
+
+
+def copy_project(source: Path, dest: Path, paths):
+    if paths is None:
+        shutil.copytree(source, dest)
+        return None
+    dest.mkdir(parents=True)
+    shutil.copy2(source / CONFIG_FILENAME, dest / CONFIG_FILENAME)
+    for rel in paths:
+        src = source / rel
+        if src.is_dir():
+            shutil.copytree(src, dest / rel)
+        else:
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / rel)
+    return dict(load_config(source / CONFIG_FILENAME).roots)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--project", type=Path, help="project to check (default: the example project)")
+    ap.add_argument("--copy", nargs="+", default=None,
+                    help="paths under --project to copy (default: the whole project)")
+    ap.add_argument("--primary", default="03")
+    ap.add_argument("--secondary", default="02")
+    ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "lectern-browser-check"),
+                    help="screenshot directory (default: %(default)s)")
+    ap.add_argument("--keep", action="store_true", help="keep the throwaway project")
+    args = ap.parse_args(argv)
+    if shutil.which("node") is None:
+        print("node is not on PATH")
+        return 2
+    source = (args.project or EXAMPLE).resolve()
+    tmp = Path(tempfile.mkdtemp(prefix="lectern-check-"))
+    srv = None
+    try:
+        project = tmp / "project"
+        roots_override = copy_project(source, project, args.copy)
+        ctx = load_context(project, roots_override=roots_override)
+        build_threads(ctx, args.primary, args.secondary)
+        srv = make_server(ctx, port=0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{srv.server_address[1]}/#/reviewer"
+        print(f"fixture server {url}  project {project}", flush=True)
+        print(f"screenshots -> {args.out}", flush=True)
+        return subprocess.run(["node", str(HERE / "check.js"), url, args.out,
+                               args.primary, args.secondary], timeout=600).returncode
+    finally:
+        if srv:
+            srv.shutdown()
+            srv.server_close()
+        if args.keep:
+            print(f"throwaway project kept at {tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

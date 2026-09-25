@@ -1,0 +1,611 @@
+'use strict';
+/* Headless-browser check of the reviewer view and the shared thread panel (gutter v2 and the
+   fixes since). Drives Edge/Chrome over the DevTools protocol against a server that
+   run_check.py started on a throwaway project; never point it at a real project -- checks
+   (f), (n) and (o) open (and cancel) draft comments.
+
+     (h) every thread group is in document order
+     (a) the panel scrolls on its own to its last thread
+     (b) clicking a highlight centres its card in the panel
+     (c) clicking a card scrolls the document to its highlight
+     (d) clicking a card in a collapsed item expands it and scrolls
+     (e) the in-view marker follows the document, the panel stays put
+     (f) a new comment opens in document order, focused and visible
+     (j) an orphan card click scrolls to its pid hint
+     (k) a paragraph-level card click scrolls to its paragraph
+     (l) clicking a resolved highlight reveals its card
+     (m) a drag-selection over a highlight does not move the panel; a plain click does
+     (n) an open draft keeps its target and text, refuses a second draft, posts to its target
+     (o) real mouse: drag-select, then click Comment
+     (p) real mouse: clicking a card scrolls the document
+     (i) pane positions survive a reload
+     (i2) pane positions survive a reload with an item in the URL
+     (g) under 1100 px: one column, a card click scrolls the window
+     (no uncaught page errors)
+
+     node check.js <url> <screenshot-dir> <primary-item> <secondary-item>          */
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+if (typeof WebSocket === 'undefined') {
+  console.error('needs Node 22+ (global WebSocket)');
+  process.exit(2);
+}
+
+const [url, outDir, primary, secondary] = process.argv.slice(2);
+if (!url || !outDir || !primary || !secondary) {
+  console.error('usage: node check.js <url> <screenshot-dir> <primary-item> <secondary-item>');
+  process.exit(2);
+}
+const P = JSON.stringify(primary);
+const S = JSON.stringify(secondary);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function findBrowser() {
+  return [process.env.CHECK_BROWSER,
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].find(p => p && fs.existsSync(p));
+}
+
+async function launch() {
+  const exe = findBrowser();
+  if (!exe) throw new Error('no Edge/Chrome found; set CHECK_BROWSER');
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lectern-check-'));
+  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0',
+    '--user-data-dir=' + profile, '--window-size=1600,1000', '--no-first-run',
+    '--no-default-browser-check', '--disable-extensions', 'about:blank'],
+    { stdio: 'ignore' });
+  // On any failure before we return, nothing else knows about the process or the profile.
+  try {
+    const portFile = path.join(profile, 'DevToolsActivePort');
+    let port = '';
+    for (let i = 0; i < 150 && !port; i++) {
+      if (fs.existsSync(portFile)) port = fs.readFileSync(portFile, 'utf-8').split('\n')[0].trim();
+      if (!port) await sleep(100);
+    }
+    if (!port) throw new Error('browser did not expose a DevTools port');
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const pageTarget = targets.find(t => t.type === 'page');
+    if (!pageTarget) throw new Error('no page target: ' + JSON.stringify(targets));
+    return { proc, profile, wsUrl: pageTarget.webSocketDebuggerUrl };
+  } catch (e) {
+    proc.kill();
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e2) { /* Windows locks */ }
+    throw e;
+  }
+}
+
+function connect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    let nextId = 0;
+    const pending = new Map(), listeners = [];
+    ws.onmessage = ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && pending.has(msg.id)) {
+        const { res, rej } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
+      } else if (msg.method) {
+        listeners.filter(l => l.method === msg.method).forEach(l => l.fn(msg.params));
+      }
+    };
+    ws.onerror = reject;
+    ws.onopen = () => resolve({
+      send: (method, params = {}) => new Promise((res, rej) => {
+        const id = ++nextId;
+        pending.set(id, { res, rej });
+        ws.send(JSON.stringify({ id, method, params }));
+      }),
+      on: (method, fn) => listeners.push({ method, fn }),
+      close: () => ws.close(),
+    });
+  });
+}
+
+async function evaluate(cdp, expression) {
+  const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) {
+    const ex = r.exceptionDetails.exception;
+    throw new Error((ex && ex.description) || r.exceptionDetails.text);
+  }
+  return r.result.value;
+}
+
+async function shot(cdp, name) {
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(outDir, name), Buffer.from(data, 'base64'));
+}
+
+/* The shell sets body[data-ready="1"] once a route has rendered, threads included. */
+async function waitReady(cdp) {
+  for (let i = 0; i < 300; i++) {
+    const ready = await evaluate(cdp, `!!document.body && document.body.dataset.ready === "1"`)
+      .catch(() => false);
+    if (ready) return;
+    await sleep(100);
+  }
+  throw new Error('the page never became ready');
+}
+
+async function loadAndPrepare(cdp, trigger) {
+  const loaded = new Promise(res => cdp.on('Page.loadEventFired', res));
+  await trigger();
+  await loaded;
+  await waitReady(cdp);
+  await sleep(300);
+  await evaluate(cdp, HELPERS);
+}
+
+/* Page-side helpers, installed after every load. */
+const HELPERS = `
+window.__rc = {
+  doc: document.querySelector('.doc'),
+  gut: document.getElementById('thread-panel'),
+  sleep: ms => new Promise(r => setTimeout(r, ms)),
+  ord: pid => { const m = /-p(\\d+)$/.exec(pid || ''); return m ? +m[1] : Infinity; },
+  frac(pane, el) {            // el's vertical centre within pane: 0 top .. 1 bottom
+    const p = pane.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return ((r.top + r.height / 2) - p.top) / p.height;
+  },
+  visibleIn(pane, el) {
+    const p = pane.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return r.height > 0 && r.bottom > p.top && r.top < p.bottom;
+  },
+  cardOf(hl) { return document.querySelector('.thread[data-thread-id="' + CSS.escape(hl.dataset.threadId) + '"]'); },
+  hlsOf(card) { return [...document.querySelectorAll('.hl[data-thread-id="' + CSS.escape(card.dataset.threadId) + '"]')]; },
+  sec(id) { return document.querySelector('section.doc-item[data-item="' + id + '"]'); },
+  group(id) { return document.querySelector('.thread-group[data-address="reviewer/' + id + '"]'); },
+  anchorOf(card) { try { return JSON.parse(card.dataset.anchor || '{}') || {}; } catch (e) { return {}; } },
+  reset() { getSelection().removeAllRanges(); document.getElementById('expand-all').click(); },
+};
+true`;
+
+/* [name, page-side async expression -> {ok, detail}, screenshot-after] */
+const CHECKS = [
+  ['(h) every thread group is in document order', `(async () => {
+    const { ord, hlsOf, sleep, group, anchorOf } = __rc; __rc.reset(); await sleep(200);
+    const bad = [];
+    document.querySelectorAll('.thread-group').forEach(g => {
+      const seq = [...g.querySelectorAll('.thread')].map(c => {
+        const h = hlsOf(c)[0];
+        return h ? ord(h.closest('[data-pid]').dataset.pid) : ord(anchorOf(c).pid);
+      });
+      if (!seq.every((v, i) => i === 0 || seq[i - 1] <= v))
+        bad.push({ address: g.dataset.address, seq: seq.map(String) });
+    });
+    const primaryCards = group(${P}).querySelectorAll('.thread').length;
+    return { ok: bad.length === 0 && primaryCards >= 5, detail: { bad, primaryCards } };
+  })()`, null],
+
+  ['(a) the panel scrolls on its own to its last thread', `(async () => {
+    const { doc, gut, sleep, visibleIn } = __rc; __rc.reset(); await sleep(300);
+    const cards = [...gut.querySelectorAll('.thread')].filter(c => !c.hidden);
+    const last = cards[cards.length - 1], docBefore = doc.scrollTop;
+    gut.scrollTop = gut.scrollHeight; await sleep(300);
+    const detail = { cards: cards.length, scrollH: gut.scrollHeight, clientH: gut.clientHeight,
+      lastVisible: visibleIn(gut, last), docMoved: doc.scrollTop !== docBefore, winY: window.scrollY };
+    return { ok: detail.scrollH > detail.clientH + 50 && detail.lastVisible && !detail.docMoved
+                 && detail.winY === 0, detail };
+  })()`, 'a-panel-scrolled.png'],
+
+  ['(b) clicking a highlight centres its card in the panel', `(async () => {
+    const { doc, gut, sleep, frac, cardOf, visibleIn, sec } = __rc; __rc.reset();
+    const hls = sec(${P}).querySelectorAll('.hl');
+    const hl = hls[hls.length - 1];
+    if (!hl) return { ok: false, detail: 'no primary highlight in the fixture' };
+    const card = cardOf(hl);
+    gut.scrollTop = 0; hl.scrollIntoView({ block: 'center' }); await sleep(300);
+    const gutBefore = gut.scrollTop, docBefore = doc.scrollTop;
+    hl.click(); await sleep(450);
+    const flashed = card.classList.contains('flash');
+    await sleep(800);
+    const f = frac(gut, card);
+    // At the scroll ceiling a card cannot be centred; then it must at least be visible.
+    const atMax = Math.abs(gut.scrollTop - (gut.scrollHeight - gut.clientHeight)) < 2;
+    const detail = { flashed, frac: +f.toFixed(2), atMax, gutBefore, gutAfter: gut.scrollTop,
+                     docMoved: Math.abs(doc.scrollTop - docBefore) >= 2 };
+    return { ok: flashed && gut.scrollTop !== gutBefore
+                 && ((f > 0.3 && f < 0.7) || (atMax && visibleIn(gut, card)))
+                 && !detail.docMoved, detail };
+  })()`, 'b-highlight-click.png'],
+
+  ['(c) clicking a card scrolls the document to its highlight', `(async () => {
+    const { doc, gut, sleep, frac, hlsOf, group } = __rc; __rc.reset();
+    const card = [...group(${S}).querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+    if (!card) return { ok: false, detail: 'no anchored secondary card in the fixture' };
+    const hl = hlsOf(card)[0];
+    doc.scrollTop = doc.scrollHeight; await sleep(300);
+    const gutBefore = gut.scrollTop;
+    card.querySelector('.thread-head').click(); await sleep(450);
+    const flashed = hl.classList.contains('flash');
+    await sleep(900);
+    const f = frac(doc, hl);
+    const detail = { flashed, frac: +f.toFixed(2), gutMoved: Math.abs(gut.scrollTop - gutBefore) >= 2 };
+    return { ok: flashed && f > 0.3 && f < 0.7 && !detail.gutMoved, detail };
+  })()`, 'c-card-click.png'],
+
+  ['(d) clicking a card in a collapsed item expands it and scrolls', `(async () => {
+    const { doc, sleep, visibleIn, hlsOf, sec, group } = __rc; __rc.reset(); await sleep(200);
+    const s = sec(${P});
+    s.querySelector('.item-head').click(); await sleep(200);
+    const collapsedFirst = s.classList.contains('collapsed');
+    const card = [...group(${P}).querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+    card.querySelector('.thread-head').click(); await sleep(1300);
+    const detail = { collapsedFirst, expanded: !s.classList.contains('collapsed'),
+                     hlVisible: visibleIn(doc, hlsOf(card)[0]) };
+    return { ok: detail.collapsedFirst && detail.expanded && detail.hlVisible, detail };
+  })()`, null],
+
+  ['(e) the in-view marker follows the document, the panel stays put', `(async () => {
+    const { doc, gut, sleep, hlsOf, group } = __rc; __rc.reset(); await sleep(200);
+    const card = [...group(${P}).querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+    const gutBefore = gut.scrollTop;
+    hlsOf(card)[0].scrollIntoView({ block: 'center' }); await sleep(400);
+    const onWhenVisible = card.classList.contains('in-view');
+    doc.scrollTop = 0; await sleep(400);
+    const offWhenAway = !card.classList.contains('in-view');
+    const detail = { onWhenVisible, offWhenAway, gutMoved: gut.scrollTop !== gutBefore };
+    return { ok: onWhenVisible && offWhenAway && !detail.gutMoved, detail };
+  })()`, null],
+
+  ['(f) a new comment opens in document order, focused and visible', `(async () => {
+    const { gut, sleep, visibleIn, ord, hlsOf, sec, anchorOf } = __rc; __rc.reset(); await sleep(200);
+    const s = sec(${P});
+    const hlOrds = [...s.querySelectorAll('.hl')].map(h => ord(h.closest('[data-pid]').dataset.pid));
+    const lo = Math.min(...hlOrds), hi = Math.max(...hlOrds);
+    const target = [...s.querySelectorAll('.prose > p[data-pid]')].find(p => {
+      const o = ord(p.dataset.pid);
+      return o > lo && o < hi && !p.querySelector('.hl, .math') && p.textContent.trim().length > 40;
+    });
+    if (!target) return { ok: false, detail: 'no plain paragraph between the primary highlights' };
+    target.scrollIntoView({ block: 'center' }); await sleep(200);
+    const tn = [...target.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+    if (!tn) return { ok: false, detail: 'target paragraph has no leading text node' };
+    const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 15);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    const btn = document.getElementById('comment-button');
+    const btnShown = !btn.hidden;
+    const btnNearSel = Math.abs(btn.getBoundingClientRect().top - (r.getBoundingClientRect().bottom + 6)) < 3;
+    btn.click(); await sleep(900);
+    const draft = gut.querySelector('.thread.draft');
+    if (!draft) return { ok: false, detail: { btnShown, btnNearSel, draft: 'none' } };
+    const ordOf = c => {
+      if (c === draft) return ord(target.dataset.pid);
+      const h = hlsOf(c)[0];
+      return h ? ord(h.closest('[data-pid]').dataset.pid) : ord(anchorOf(c).pid);
+    };
+    const seq = [...draft.closest('.thread-group').querySelectorAll('.thread')]
+      .filter(c => !c.hidden).map(ordOf);
+    const inOrder = seq.every((v, i) => i === 0 || seq[i - 1] <= v);
+    const focused = document.activeElement === draft.querySelector('textarea');
+    const visible = visibleIn(gut, draft);
+    draft.querySelector('.cancel').click(); await sleep(100);   // NEVER Save
+    const cancelled = !gut.querySelector('.thread.draft');
+    const detail = { btnShown, btnNearSel, seq: seq.map(String), inOrder, focused, visible, cancelled };
+    return { ok: btnShown && btnNearSel && inOrder && focused && visible && cancelled, detail };
+  })()`, null],
+
+  ['(j) an orphan card click scrolls to its pid hint', `(async () => {
+    const { doc, sleep, visibleIn, group } = __rc; __rc.reset(); await sleep(200);
+    const card = group(${P}).querySelector('.thread.orphan');
+    if (!card) return { ok: false, detail: 'no orphan card in the fixture' };
+    const target = document.querySelector('[data-pid="' + ${P} + '-p5"]');
+    if (!target) return { ok: false, detail: 'no element for the orphan pid hint' };
+    card.querySelector('.thread-head').click(); await sleep(450);
+    const flashed = target.classList.contains('flash');
+    await sleep(900);
+    const detail = { flashed, visible: visibleIn(doc, target) };
+    return { ok: flashed && detail.visible, detail };
+  })()`, null],
+
+  ['(k) a paragraph-level card click scrolls to its paragraph', `(async () => {
+    const { doc, sleep, visibleIn, group, anchorOf } = __rc; __rc.reset(); await sleep(200);
+    const card = [...group(${P}).querySelectorAll('.thread')].find(c => {
+      if (c.classList.contains('draft')) return false;
+      const a = anchorOf(c);
+      return a && a.pid && !a.quote;
+    });
+    if (!card) return { ok: false, detail: 'no paragraph-level card in the fixture' };
+    const target = document.querySelector('[data-pid="' + anchorOf(card).pid + '"]');
+    if (!target) return { ok: false, detail: 'no paragraph element for ' + anchorOf(card).pid };
+    card.querySelector('.thread-head').click(); await sleep(450);
+    const flashed = target.classList.contains('flash');
+    await sleep(900);
+    const detail = { flashed, visible: visibleIn(doc, target) };
+    return { ok: flashed && detail.visible, detail };
+  })()`, null],
+
+  ['(l) clicking a resolved highlight reveals its card', `(async () => {
+    const { gut, sleep, visibleIn, cardOf, sec } = __rc; __rc.reset(); await sleep(200);
+    const hl = sec(${S}).querySelector('.hl.resolved');
+    if (!hl) return { ok: false, detail: 'no resolved highlight in the secondary item' };
+    const card = cardOf(hl);
+    if (!card) return { ok: false, detail: 'no card for the resolved highlight' };
+    const hiddenBefore = card.hidden;
+    hl.click(); await sleep(450);
+    const flashed = card.classList.contains('flash');
+    await sleep(900);
+    const detail = { hiddenBefore, hiddenAfter: card.hidden, flashed, visible: visibleIn(gut, card) };
+    return { ok: hiddenBefore === true && card.hidden === false && flashed && detail.visible, detail };
+  })()`, null],
+
+  ['(m) a drag-selection over a highlight does not move the panel (a plain click still does)', `(async () => {
+    const { gut, sleep, sec } = __rc; __rc.reset(); await sleep(200);
+    const hl = sec(${P}).querySelector('.hl');
+    if (!hl) return { ok: false, detail: 'no primary highlight' };
+    const tn = [...hl.childNodes].find(n => n.nodeType === 3 && n.nodeValue.length > 1);
+    if (!tn) return { ok: false, detail: 'no text node inside the highlight' };
+    const r = document.createRange();
+    r.setStart(tn, 0); r.setEnd(tn, Math.min(2, tn.nodeValue.length));
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    gut.scrollTop = gut.scrollHeight; await sleep(200);
+    const gutBefore = gut.scrollTop;
+    hl.click(); await sleep(300);
+    const gutAfterDrag = gut.scrollTop;
+    const dragGuardOk = gutAfterDrag === gutBefore;
+    getSelection().removeAllRanges();
+    hl.click(); await sleep(450);
+    const gutAfterPlain = gut.scrollTop;
+    const positiveControlOk = gutAfterPlain !== gutAfterDrag;
+    const detail = { gutBefore, gutAfterDrag, gutAfterPlain, dragGuardOk, positiveControlOk };
+    return { ok: dragGuardOk && positiveControlOk, detail };
+  })()`, null],
+
+  ['(n) an open draft keeps its target, survives a stray dblclick, refuses a second draft, and posts to the right target', `(async () => {
+    const { gut, sleep, sec } = __rc; __rc.reset(); await sleep(200);
+    const plain = s => [...s.querySelectorAll('.prose > p[data-pid]')]
+      .filter(p => !p.querySelector('.hl, .math') && p.textContent.trim().length > 40);
+    const pP = plain(sec(${P}))[0];
+    if (!pP) return { ok: false, detail: 'no plain primary paragraph' };
+    const tnP = [...pP.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+    if (!tnP) return { ok: false, detail: 'primary paragraph has no text node' };
+    let r = document.createRange(); r.setStart(tnP, 0); r.setEnd(tnP, 15);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    const btn = document.getElementById('comment-button');
+    if (btn.hidden) return { ok: false, detail: 'comment button not shown for the primary selection' };
+    btn.click(); await sleep(300);
+    const draft = gut.querySelector('.thread.draft');
+    if (!draft) return { ok: false, detail: 'draft did not open' };
+    const typed = 'a note that must survive a stray selection';
+    draft.querySelector('textarea').value = typed;
+    const primaryAddress = 'reviewer/' + ${P};
+
+    const pSs = plain(sec(${S}));
+    if (!pSs.length) return { ok: false, detail: 'no plain secondary paragraph' };
+    const tnS = [...pSs[0].childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+    if (!tnS) return { ok: false, detail: 'secondary paragraph has no text node' };
+    r = document.createRange(); r.setStart(tnS, 0); r.setEnd(tnS, 12);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));   // replaces the pending target
+
+    const pS2 = pSs.length > 1 ? pSs[1] : pSs[0];
+    pS2.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await sleep(200);
+    const afterDblclick = gut.querySelectorAll('.thread.draft');
+    const dc = afterDblclick.length === 1 ? afterDblclick[0] : null;
+    const dblclickOk = afterDblclick.length === 1 &&
+      !!(dc && dc.closest('.thread-group[data-address="' + primaryAddress + '"]')) &&
+      dc.querySelector('textarea').value === typed &&
+      dc.dataset.address === primaryAddress && dc.dataset.targetPid === pP.dataset.pid &&
+      !document.querySelector('.toast');
+
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    if (btn.hidden) return { ok: false, detail: 'comment button not shown for the second secondary selection' };
+    btn.click(); await sleep(200);
+    const afterButton = gut.querySelectorAll('.thread.draft');
+    const only = afterButton.length === 1 ? afterButton[0] : null;
+    const toastEl = document.querySelector('.toast');
+    const refusalOk = afterButton.length === 1 &&
+      !!(only && only.closest('.thread-group[data-address="' + primaryAddress + '"]')) &&
+      only.querySelector('textarea').value === typed &&
+      only.dataset.address === primaryAddress && only.dataset.targetPid === pP.dataset.pid &&
+      !!toastEl && toastEl.textContent === 'Finish or cancel the open comment first.';
+
+    const detail = { dblclickOk, afterDblclickCount: afterDblclick.length, refusalOk,
+      afterButtonCount: afterButton.length, toastText: toastEl ? toastEl.textContent : null,
+      expectedPid: pP.dataset.pid };
+    if (!only) return { ok: false, detail };
+
+    // Save with a stubbed fetch answering 409: the post body must name the draft's own target,
+    // and the page must not reload (never navigate away mid-check, never write).
+    const realFetch = window.fetch;
+    let posted = null;
+    window.fetch = function (u, init) {
+      posted = JSON.parse(init.body);
+      return Promise.resolve({ status: 409, ok: false, json: function () { return Promise.resolve({}); } });
+    };
+    only.querySelector('.save').click();
+    await sleep(200);
+    window.fetch = realFetch;
+    only.querySelector('.cancel').click();
+    detail.posted = posted;
+    const postOk = !!posted && posted.target === primaryAddress && posted.anchor.pid === pP.dataset.pid;
+    return { ok: dblclickOk && refusalOk && postOk, detail };
+  })()`, null],
+];
+
+/* (g) runs after the viewport is narrowed. */
+const NARROW_CHECK = ['(g) under 1100 px: one column, a card click scrolls the window', `(async () => {
+  const { gut, sleep, hlsOf } = __rc; __rc.reset(); await sleep(300);
+  const cols = getComputedStyle(document.getElementById('app')).gridTemplateColumns.split(' ').length;
+  const gutOverflow = getComputedStyle(gut).overflowY;
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }); await sleep(200);
+  const card = [...gut.querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+  card.querySelector('.thread-head').click(); await sleep(1300);
+  const r = hlsOf(card)[0].getBoundingClientRect();
+  const detail = { cols, gutOverflow, hlInViewport: r.top >= 0 && r.bottom <= innerHeight };
+  return { ok: cols === 1 && gutOverflow === 'visible' && detail.hlInViewport, detail };
+})()`, 'g-narrow.png'];
+
+/* Real input via Input.dispatchMouseEvent: a script .click() skips mousedown/mouseup, and a
+   real mousedown on a button collapses the text selection unless the page prevents it. */
+async function checkRealMouseComment(cdp, report) {
+  const name = '(o) real mouse: drag-select, then click Comment';
+  try {
+    await evaluate(cdp, `(async () => { __rc.reset(); await __rc.sleep(200); })()`);
+    const coords = await evaluate(cdp, `(() => {
+      const p = [...__rc.sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+        .find(el => !el.querySelector('.hl, .math') && el.textContent.trim().length > 40);
+      if (!p) return null;
+      p.scrollIntoView({ block: 'center' });
+      const tn = [...p.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 30);
+      if (!tn) return null;
+      const r1 = document.createRange(); r1.setStart(tn, 0); r1.setEnd(tn, 1);
+      const r2 = document.createRange(); r2.setStart(tn, 24); r2.setEnd(tn, 25);
+      const b1 = r1.getBoundingClientRect(), b2 = r2.getBoundingClientRect();
+      return { x1: b1.left + 1, y1: b1.top + b1.height / 2, x2: b2.right - 1, y2: b2.top + b2.height / 2 };
+    })()`);
+    if (!coords) { report(name, { ok: false, detail: 'no plain primary paragraph/text node' }); return; }
+    await sleep(250);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: coords.x1, y: coords.y1, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: coords.x2, y: coords.y2, button: 'left', buttons: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: coords.x2, y: coords.y2, button: 'left', buttons: 1, clickCount: 1 });
+    await sleep(300);
+    const btnRect = await evaluate(cdp, `(() => {
+      const btn = document.getElementById('comment-button');
+      if (btn.hidden) return null;
+      const r = btn.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!btnRect) { report(name, { ok: false, detail: 'comment button not shown after drag-select' }); return; }
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: btnRect.x, y: btnRect.y, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btnRect.x, y: btnRect.y, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(400);
+    const res = await evaluate(cdp, `(() => {
+      const draft = document.querySelector('.thread.draft');
+      if (!draft) return { ok: false, detail: 'no draft card opened' };
+      const header = draft.querySelector('.thread-head').textContent;
+      const quoteNonEmpty = header.indexOf('\\u00b7') !== -1;   // "¶N · “quote”" vs bare "¶N"
+      const focused = document.activeElement === draft.querySelector('textarea');
+      const detail = { header, quoteNonEmpty, focused };
+      draft.querySelector('.cancel').click();
+      return { ok: focused && quoteNonEmpty, detail };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkRealMouseCardClick(cdp, report) {
+  const name = '(p) real mouse: clicking a card scrolls the document';
+  try {
+    await evaluate(cdp, `(async () => { __rc.reset(); await __rc.sleep(200); })()`);
+    const setup = await evaluate(cdp, `(() => {
+      const { doc, gut, hlsOf, group } = __rc;
+      const card = [...group(${S}).querySelectorAll('.thread')].find(c => !c.hidden && hlsOf(c).length);
+      if (!card) return null;
+      window.__rcCard = card;
+      doc.scrollTop = doc.scrollHeight;
+      card.scrollIntoView({ block: 'center' });   // real coordinates need it on screen
+      const gutBefore = gut.scrollTop;
+      const r = card.querySelector('.thread-head').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, gutBefore };
+    })()`);
+    if (!setup) { report(name, { ok: false, detail: 'no anchored secondary card in the fixture' }); return; }
+    await sleep(300);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: setup.x, y: setup.y, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: setup.x, y: setup.y, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(450);
+    const flashed = await evaluate(cdp, `__rc.hlsOf(window.__rcCard)[0].classList.contains('flash')`);
+    await sleep(900);
+    const res = await evaluate(cdp, `(() => {
+      const { doc, gut, frac, hlsOf } = __rc;
+      const f = frac(doc, hlsOf(window.__rcCard)[0]);
+      return { detail: { frac: +f.toFixed(2), gutMoved: Math.abs(gut.scrollTop - (${setup.gutBefore})) >= 2 } };
+    })()`);
+    res.detail.flashed = flashed;
+    res.ok = flashed && res.detail.frac > 0.3 && res.detail.frac < 0.7 && !res.detail.gutMoved;
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* The window never scrolls in the wide layout and Chromium restores only the window's scroll
+   on reload, so the shell saves and restores every pane itself. */
+async function checkReload(cdp, report, name, withItemInUrl) {
+  try {
+    await evaluate(cdp, `(async () => { __rc.reset(); await __rc.sleep(200); })()`);
+    const before = await evaluate(cdp, `(() => {
+      const { doc, gut } = __rc;
+      if (${withItemInUrl}) history.replaceState(null, '', location.pathname + location.search + '#/reviewer/' + ${S});
+      const toc = document.querySelector('nav.toc');
+      doc.scrollTop = 3000; gut.scrollTop = 1500; if (toc) toc.scrollTop = 0;
+      return { doc: doc.scrollTop, gut: gut.scrollTop, toc: toc ? toc.scrollTop : null, hash: location.hash };
+    })()`);
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    const after = await evaluate(cdp, `(() => {
+      const { doc, gut } = __rc;
+      const toc = document.querySelector('nav.toc');
+      return { doc: doc.scrollTop, gut: gut.scrollTop, toc: toc ? toc.scrollTop : null, hash: location.hash };
+    })()`);
+    const within = (a, b) => Math.abs(a - b) <= 2;
+    const nonVacuous = before.doc > 100 && before.gut > 100;
+    const ok = nonVacuous && within(after.doc, before.doc) && within(after.gut, before.gut) &&
+      (before.toc === null || within(after.toc, before.toc));
+    report(name, { ok, detail: { before, after } });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+(async () => {
+  fs.mkdirSync(outDir, { recursive: true });
+  const { proc, profile, wsUrl } = await launch();
+  let cdp, failures = 0;
+  const pageErrors = [];
+  const report = (name, res) => {
+    console.log((res.ok ? 'PASS  ' : 'FAIL  ') + name + '  ' + JSON.stringify(res.detail));
+    if (!res.ok) failures++;
+  };
+  const run = async ([name, expr, after]) => {
+    let res;
+    try { res = await evaluate(cdp, expr); } catch (e) { res = { ok: false, detail: String(e) }; }
+    report(name, res);
+    if (after) await shot(cdp, after);
+  };
+  try {
+    cdp = await connect(wsUrl);
+    cdp.on('Runtime.exceptionThrown', p => pageErrors.push(
+      (p.exceptionDetails.exception && p.exceptionDetails.exception.description) ||
+      p.exceptionDetails.text));
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await loadAndPrepare(cdp, () => cdp.send('Page.navigate', { url }));
+    await shot(cdp, 'initial.png');
+    for (const c of CHECKS) await run(c);
+    await checkRealMouseComment(cdp, report);
+    await checkRealMouseCardClick(cdp, report);
+    await checkReload(cdp, report, '(i) pane positions survive a reload', false);
+    await checkReload(cdp, report, '(i2) pane positions survive a reload with an item in the URL', true);
+
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await sleep(300);
+    await shot(cdp, 'dark.png');
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    await run(NARROW_CHECK);
+
+    report('(no uncaught page errors)', { ok: pageErrors.length === 0, detail: pageErrors });
+  } finally {
+    if (cdp) cdp.close();
+    proc.kill();
+    await sleep(500);
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { /* Windows locks */ }
+  }
+  console.log(failures ? failures + ' FAILURE(S)' : 'OK');
+  process.exit(failures ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });
