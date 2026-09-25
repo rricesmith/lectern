@@ -42,6 +42,19 @@ import re
 
 CONTEXT = 32
 
+# One explicit whitespace class, shared verbatim (character-for-character) with the
+# `WS_RE` in web/anchors.js's normalizeText(). Python's str.isspace() and JS's \s
+# disagree at the margins -- isspace() treats \x1c-\x1f (file/group/record/unit
+# separator) and \x85 (NEL) as whitespace but not \ufeff (BOM); \s is the mirror
+# image -- so neither builtin can be used directly if the two normalisers are to agree
+# on every input (tests/test_anchor_parity.py).
+_WS_CHARS = (
+    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+_WS_RE = re.compile(f"[{_WS_CHARS}]")
+
 
 @dataclass
 class Resolution:
@@ -109,7 +122,7 @@ def _normalize(text):
     out, index_map = [], []
     prev_space = False
     for i, ch in enumerate(text):
-        if ch.isspace():
+        if _WS_RE.match(ch):
             if prev_space:
                 continue
             out.append(" ")

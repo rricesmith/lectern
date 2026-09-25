@@ -50,7 +50,15 @@ holding `lectern.toml`; for `init`, the current directory).
 | `lectern serve [--port N] [--open]` | run the server (default port 8765) |
 | `lectern check` | validate config, readers, paths and links; exit 1 on problems |
 | `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object |
-| `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--json]` | reply or give a verdict |
-| `lectern comment ADDRESS --as P --text T [--pid PID [--quote Q]] [--header H] [--json]` | start a thread |
+| `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply or give a verdict |
+| `lectern comment ADDRESS --as P --text T [--pid PID [--quote Q]] [--header H] [--sha SHA] [--json]` | start a thread |
 
 `python -m lectern` works everywhere the `lectern` script is not on PATH.
+
+`--sha` is optional on both `reply` and `comment`: without it, the CLI does a fresh read of the
+target's current sha before writing, same as always. **Pass `--sha` (the value `threads --json`
+last gave you) when scripting a sequence of calls from a saved thread listing** -- otherwise a
+file that changed on disk in between (for example: threads archived by hand, which renumbers
+every later thread's id) is silently absorbed by the fresh read and the write can land on the
+wrong thread. With `--sha` that same staleness is instead refused with the file's "changed on
+disk" 409, exactly like the HTTP API. This is the recommended form for agents.

@@ -13,6 +13,14 @@
 
 export const CONTEXT = 32;
 
+/* One explicit whitespace class, shared verbatim (character-for-character) with the
+   _WS_CHARS in threads/anchors.py's _normalize(). Python's str.isspace() and JS's \s
+   disagree at the margins -- isspace() treats \x1c-\x1f (file/group/record/unit
+   separator) and \x85 (NEL) as whitespace but not \ufeff (BOM); \s is the mirror
+   image -- so neither builtin can be used directly if the two normalisers are to agree
+   on every input (tests/test_anchor_parity.py). */
+const WS_RE = /[\t\n\x0b\x0c\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+
 export function makeAnchor(pid, text, start, end) {
   return {
     pid: pid,
@@ -64,7 +72,7 @@ function normalizeText(text) {
   let prevSpace = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (/\s/.test(ch)) {
+    if (WS_RE.test(ch)) {
       if (prevSpace) continue;
       out.push(" "); map.push(i); prevSpace = true;
     } else {

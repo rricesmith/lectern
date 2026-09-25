@@ -10,8 +10,8 @@ from .threads import mdstore
 def _check_thread_file(path, speakers, label: str, problems: list) -> None:
     try:
         text, _sha = safewrite.read_file(path)
-    except UnicodeDecodeError as exc:
-        problems.append(f"{label}: {path.name} is not valid UTF-8 ({exc})")
+    except LecternError as exc:
+        problems.append(f"{label}: {exc}")
         return
     if mdstore.parse(text, speakers).serialize() != text:
         problems.append(f"{label}: {path.name} does not round-trip losslessly")
@@ -34,6 +34,10 @@ def check_project(ctx) -> list:
         store = module.thread_store()
         for item_id in item_ids:
             label = f"{module.name}/{item_id}"
+            if not store.create_matches_live(item_id):
+                problems.append(
+                    f"{label}: {store.where}.create ({store.create!r}) would create a file "
+                    f"that {store.where}.live ({store.live!r}) could never find again")
             for lookup in (store.live_path, store.archive_path):
                 try:
                     path = lookup(item_id)

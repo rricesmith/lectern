@@ -1,6 +1,7 @@
 """Map an item to its thread files: live (read/write), archive (read-only), create."""
 from __future__ import annotations
 
+import fnmatch
 import glob as globlib
 import string
 from pathlib import Path
@@ -62,6 +63,21 @@ class ThreadStore:
                 raise ConfigError(f"{here}: must contain {{item}} or {{stem}}")
         if create is not None and _has_glob(create):
             raise ConfigError(f"{where}.create: must not contain glob characters")
+        self._check_create_matches_live_where_cheap()
+
+    def _check_create_matches_live_where_cheap(self) -> None:
+        """A file lectern creates must be findable again through `live`, or every later
+        lookup for that item silently fails. When neither pattern uses {stem} the check needs
+        no project data -- {item} can stand in for itself in both -- so it runs once here
+        instead of waiting for a per-item `lectern check` pass (create_matches_live)."""
+        if self.create is None or "{stem}" in self.create or "{stem}" in self.live:
+            return
+        created = self.create.replace("{item}", "X")
+        live_pattern = self.live.replace("{item}", "X")
+        if not fnmatch.fnmatch(created, live_pattern):
+            raise ConfigError(
+                f"{self.where}.create ({self.create!r}) would create a file that "
+                f"{self.where}.live ({self.live!r}) could never find again")
 
     @classmethod
     def from_options(cls, root, module_name: str, options, where: str, stem=None):
@@ -110,6 +126,21 @@ class ThreadStore:
         if not self._inside_root(matches[0]):
             raise ConfigError(f"{self.where}.{key}: {matches[0]} is outside the project root")
         return matches[0]
+
+    def create_matches_live(self, item_id: str) -> bool:
+        """True if the file this store would create for item_id can be found again through
+        `live` -- i.e. its expanded path matches the live glob. True whenever create is
+        unconfigured, or a {stem} placeholder has no source file (create_path() itself
+        refuses that with a 400, so there is nothing new to warn about here). The
+        {item}-only case is already caught at construction time; this also covers {stem},
+        which depends on project data construction time does not have."""
+        if self.create is None:
+            return True
+        created = self._expand(self.create, item_id, for_glob=False)
+        live_pattern = self._expand(self.live, item_id, for_glob=True)
+        if created is None or live_pattern is None:
+            return True
+        return fnmatch.fnmatch(created, live_pattern)
 
     def live_path(self, item_id: str):
         return self._one(self.live, item_id, "live")

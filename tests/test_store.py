@@ -74,3 +74,33 @@ def test_item_glob_characters_are_escaped(tmp_path):
     s = ThreadStore.from_options(tmp_path, "m", {"live": "r/{item}.md"}, "t")
     assert s.live_path("a") is not None
     assert s.live_path("[a]") is None
+
+
+def test_create_not_matching_live_glob_is_a_config_error_when_no_stem_is_involved(tmp_path):
+    # The architecture spec's own §6.2 example, before it was fixed: "section-{item}-review.md"
+    # has no wildcard segment, so a file lectern created there could never be found again by
+    # "section-{item}-*-review.md". Detectable at load time -- no project data needed, since
+    # both patterns use only {item}.
+    with pytest.raises(ConfigError, match="could never find"):
+        ThreadStore.from_options(
+            tmp_path, "m", {"live": "drafts/section-{item}-*-review.md",
+                           "create": "drafts/section-{item}-review.md"}, "t")
+
+
+def test_create_matches_live_is_true_for_a_well_formed_glob(tmp_path):
+    s = ThreadStore.from_options(
+        tmp_path, "m", {"live": "drafts/section-{item}-*-review.md",
+                       "create": "drafts/section-{item}-full-review.md"}, "t")
+    assert s.create_matches_live("07") is True
+
+
+def test_create_matches_live_per_item_when_stem_is_involved(tmp_path):
+    # {stem} depends on project data (the source file's name), so this cannot be checked at
+    # construction time -- only per item, once a real stem is known.
+    sources = {"07": tmp_path / "chapters" / "chapter-07-topic.md", "09": None}
+    s = ThreadStore.from_options(
+        tmp_path, "reviewer",
+        {"live": "chapters/chapter-{item}-*-review.md", "create": "chapters/{stem}.md"},
+        "t", stem=lambda item: sources.get(item))
+    assert s.create_matches_live("07") is False   # "chapter-07-topic.md" has no "-review.md"
+    assert s.create_matches_live("09") is True     # no source file: create_path() 400s instead

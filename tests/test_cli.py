@@ -52,6 +52,47 @@ def test_comment_threads_reply_cycle(capsys, notes_project):
     assert "no threads" in out
 
 
+def test_reply_text_refuses_a_bare_verdict_word(capsys, notes_project):
+    root = str(notes_project)
+    run(capsys, "--root", root, "comment", "notes/alpha", "--as", "AB", "--text", "q")
+    for bad in ("APPROVED", "REJECTED — wrong", "RESOLVED 2026-01-01"):
+        code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
+                           "--text", bad)
+        assert code == 1 and "--verdict" in err, (bad, err)
+    # A lowercase/sentence-case echo is an ordinary reply, not a verdict, and is not refused.
+    code, _, _ = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
+                     "--text", "Resolved in the new draft, please check.")
+    assert code == 0
+
+
+def test_reply_and_comment_sha_uses_the_given_value_instead_of_a_fresh_read(capsys, notes_project):
+    """A stale --sha (the file changed on disk since it was captured, e.g. threads archived by
+    hand, which renumbers ids) must be refused, not silently absorbed by a fresh re-read."""
+    root = str(notes_project)
+    run(capsys, "--root", root, "comment", "notes/alpha", "--as", "AB", "--text", "q")
+    _code, out, _err = run(capsys, "--root", root, "threads", "--json")
+    stale_sha = json.loads(out)["targets"][0]["sha"]
+    # An out-of-band edit -- not through this CLI -- changes the file's sha on disk.
+    path = notes_project / "reviews" / "notes" / "alpha.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\n**AI:** an out-of-band edit\n",
+                    encoding="utf-8")
+    code, _out, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
+                          "--text", "late reply", "--sha", stale_sha)
+    assert code == 1 and "changed on disk" in err
+    # Without --sha, the CLI does its usual fresh read and the same call succeeds.
+    code, out, _err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
+                          "--text", "late reply", "--json")
+    assert code == 0
+    fresh_sha = json.loads(out)["sha"]
+    # A comment (create) with the same stale sha is refused the same way.
+    code, _out, err = run(capsys, "--root", root, "comment", "notes/alpha", "--as", "AB",
+                          "--text", "another", "--sha", stale_sha)
+    assert code == 1 and "changed on disk" in err
+    code, out, _err = run(capsys, "--root", root, "comment", "notes/alpha", "--as", "AB",
+                          "--text", "another", "--sha", fresh_sha, "--json")
+    assert code == 0 and json.loads(out)["thread_id"] == "notes/alpha#1"
+
+
 def test_cli_errors(capsys, notes_project):
     root = str(notes_project)
     code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AB")

@@ -22,6 +22,16 @@ def cases():
                 [["03-p9", dup]]))
     out.append(("normalized", a, [["03-p2", PARA.replace(q, "peak-normalized   "
                                                             "cross-correlation")]]))
+    # The Python and JS whitespace normalisers used to disagree here: Python's isspace()
+    # treats \x1c-\x1f (file/group/record/unit separator) and \x85 (NEL) as whitespace but
+    # not ﻿ (BOM); JS's \s is the mirror image (﻿ yes, the C1/separator four no).
+    # One explicit character class in both must collapse all three the same way.
+    out.append(("normalized-fs-gs-rs-us-separator", a, [["03-p2", PARA.replace(
+        q, "peak-normalized\x1c\x1d\x1e\x1fcross-correlation")]]))
+    out.append(("normalized-nel-separator", a, [["03-p2", PARA.replace(
+        q, "peak-normalized\x85cross-correlation")]]))
+    out.append(("normalized-bom-separator", a, [["03-p2", PARA.replace(
+        q, "peak-normalized﻿cross-correlation")]]))
     out.append(("shifted-fallback", a, [["03-p1", "Brand new paragraph."],
                                         ["03-p2", "An earlier paragraph."], ["03-p3", PARA]]))
     out.append(("orphan-deleted", a, [["03-p2", "This paragraph was rewritten entirely."]]))

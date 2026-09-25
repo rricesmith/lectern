@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import NAME, safewrite
 from ..address import parse_address, parse_thread_id
-from ..errors import BadRequest, NotFound
+from ..errors import BadRequest, NotFound, check_utf8_encodable
 from . import mdstore
 from .anchors import default_header
 
@@ -41,12 +41,14 @@ def clean_anchor(anchor):
     pid = anchor.get("pid")
     if pid is not None and not isinstance(pid, str):
         raise BadRequest("anchor.pid: must be a string")
+    if pid is not None:
+        pid = check_utf8_encodable(pid, "anchor.pid")
     out = {"pid": pid}
     for key in ("quote", "prefix", "suffix"):
         value = anchor.get(key) or ""
         if not isinstance(value, str):
             raise BadRequest(f"anchor.{key}: must be a string")
-        out[key] = value
+        out[key] = check_utf8_encodable(value, f"anchor.{key}")
     if not pid and not out["quote"]:
         return None
     return out
@@ -145,7 +147,8 @@ class ThreadService:
         if path is None:
             return 0
         text, _sha = safewrite.read_file(path)
-        return sum(1 for t in mdstore.parse(text, self.speakers).threads if not t.resolved)
+        return sum(1 for t in mdstore.parse(text, self.speakers).threads
+                   if t.entries and not t.resolved)
 
     def create(self, target: str, *, text, author, sha, anchor=None, header=None) -> dict:
         addr, module = self._item(target)

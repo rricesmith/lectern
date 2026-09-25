@@ -55,6 +55,18 @@ def test_round_trip_is_byte_identical_and_boundaries_are_right(text):
     assert [t.header for t in tf.threads] == independent_headers(text)
 
 
+def test_bom_on_the_first_line_does_not_hide_the_first_thread():
+    # No preamble: the BOM lands directly on the "## " header line. Decoded (as safewrite
+    # does, plain utf-8 not utf-8-sig) it survives as a literal U+FEFF character.
+    text = "﻿## ¶1\n\n**AB:** a question\n\n**AI:** a reply\n"
+    tf = mdstore.parse(text, SPEAKERS)
+    assert [t.header for t in tf.threads] == ["¶1"]
+    assert tf.threads[0].entries[0].speaker == "AB"
+    # Byte-exact round trip: the BOM itself is untouched, only *detection* tolerates it.
+    assert tf.serialize() == text
+    assert tf.preamble == ""
+
+
 def test_fenced_example_is_not_a_thread():
     tf = mdstore.parse(FIXTURE, SPEAKERS)
     assert [t.header for t in tf.threads] == [
@@ -96,13 +108,17 @@ def test_resolution_of_the_fixture():
 @pytest.mark.parametrize("last, resolved, verdict", [
     ("APPROVE", True, "approved"),
     ("APPROVED", True, "approved"),
-    ("approved — reads well", True, "approved"),
     ("**APPROVED**", True, "approved"),
     ("REJECT", True, "rejected"),
     ("REJECTED — wrong figure", True, "rejected"),
     ("RESOLVED 2026-06-14", True, None),
     ("Correct interpretation, APPROVED", False, None),
     ("I agree with your take. APPROVE", False, None),
+    # Verdicts are case-sensitive (decision 10): a lowercase or sentence-case echo of the
+    # word is an ordinary reply, not a verdict, and must leave the thread open.
+    ("approved — reads well", False, None),
+    ("Resolved in the new draft, please check.", False, None),
+    ("resolved 2026-06-14", False, None),
 ])
 def test_resolution_rules(last, resolved, verdict):
     tf = mdstore.parse(f"## t\n\n**AI:** a question\n\n**AB:** {last}\n", SPEAKERS)

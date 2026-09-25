@@ -84,6 +84,25 @@ def test_check_is_clean_and_reports_a_missing_link_target(ctx, example_project):
     assert any("Q-1" in p for p in problems) and any("Q-2" in p for p in problems)
 
 
+def test_check_reports_an_invalid_utf8_thread_file_by_name(ctx, example_project):
+    assert check_project(ctx) == []
+    path = example_project / "reviews" / "01-overview-review.md"
+    path.write_bytes(path.read_bytes() + b"\n**AB:** bad byte \xff here\n")
+    problems = check_project(ctx)
+    assert any("01-overview-review.md" in p for p in problems)
+
+
+def test_check_reports_a_create_that_live_could_never_find(example_project):
+    cfg = example_project / "lectern.toml"
+    text = cfg.read_text(encoding="utf-8")
+    assert 'create = "reviews/{stem}-review.md"' in text
+    cfg.write_text(text.replace('create = "reviews/{stem}-review.md"',
+                                'create = "reviews/{stem}.md"'), encoding="utf-8")
+    ctx = load_context(example_project)
+    problems = check_project(ctx)
+    assert any("threads.create" in p and "threads.live" in p for p in problems)
+
+
 def test_bad_reviewer_options(example_project):
     cfg = example_project / "lectern.toml"
     text = cfg.read_text(encoding="utf-8")

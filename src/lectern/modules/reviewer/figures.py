@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from ...files import file_url, resolve_in_root
+from ...threads.mdstore import split_lines
 from .protect import protect, restore
 
 DASH = r"[—–-]"
@@ -81,7 +82,9 @@ def parse_figure_list(block: str) -> list:
         seen[base] = seen.get(base, 0) + 1
         return base if seen[base] == 1 else f"{base}-{seen[base]}"
 
-    for raw in block.splitlines():
+    # split_lines(), not str.splitlines(): the latter also breaks on \x1c-\x1e, \x85 and
+    #  / , which would silently cut a caption containing one of those in two.
+    for raw in (line.rstrip("\r\n") for line in split_lines(block)):
         stripped = raw.strip()
         if in_comment:
             if "-->" in raw:

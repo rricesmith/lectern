@@ -31,9 +31,11 @@ HEADER_RE = re.compile(r"^##\s+(.*)$")
 ANCHOR_RE = re.compile(r"<!--\s*anchor:\s*(\{.*?\})\s*-->", re.DOTALL)
 ANCHOR_MARK_RE = re.compile(r"<!--\s*anchor:", re.IGNORECASE)
 # "APPROVE"/"APPROVED" and "REJECT"/"REJECTED". (The reference wrote REJECTED?, which never
-# matched a bare "REJECT".)
-VERDICT_RE = re.compile(r"^\s*(?:\*\*)?(APPROVED?|REJECT(?:ED)?)\b", re.IGNORECASE)
-RESOLVED_NOTE_RE = re.compile(r"^\s*RESOLVED\b", re.IGNORECASE)
+# matched a bare "REJECT".) Case-sensitive (decision 10): a verdict is written in caps, so a
+# lowercase or sentence-case echo of the word ("Resolved in the new draft, please check.") is
+# an ordinary reply, not a verdict, and must not resolve the thread.
+VERDICT_RE = re.compile(r"^\s*(?:\*\*)?(APPROVED?|REJECT(?:ED)?)\b")
+RESOLVED_NOTE_RE = re.compile(r"^\s*RESOLVED\b")
 RULE_LINE_RE = re.compile(r"^-{3,}$")
 TRAILING_RULE_RE = re.compile(r"(?:\r?\n)+-{3,}[ \t]*(?:\r?\n)*\Z")
 ENTRY_TRAILING_RULE_RE = re.compile(r"(?:\n[ \t]*-{3,}[ \t]*)+\Z")
@@ -115,6 +117,12 @@ def verdict_of(text: str):
     return "approved" if m.group(1).upper().startswith("APPROVE") else "rejected"
 
 
+def looks_like_a_verdict(text: str) -> bool:
+    """True if `text` would itself resolve a thread (an APPROVED/REJECTED/RESOLVED opener) --
+    used by the CLI to refuse a plain --text that should have been --verdict instead."""
+    return isinstance(text, str) and bool(VERDICT_RE.match(text) or RESOLVED_NOTE_RE.match(text))
+
+
 def _anchor(raw: str):
     m = ANCHOR_RE.search(raw)
     if not m:
@@ -126,11 +134,21 @@ def _anchor(raw: str):
     return value if isinstance(value, dict) else None
 
 
+def _header_content(index: int, line: str) -> str:
+    """`_content(line)`, tolerating a leading BOM on the file's very first line: a thread file
+    read as plain UTF-8 (not utf-8-sig, to keep parse->serialize byte-exact) carries a literal
+    U+FEFF there, which must not hide a header that starts on line 1."""
+    content = _content(line)
+    if index == 0 and content.startswith("﻿"):
+        return content[1:]
+    return content
+
+
 def parse(text: str, speakers, archived: bool = False) -> ThreadFile:
     ere = entry_re(speakers)
     lines = split_lines(text)
     newline = newline_of(text)
-    starts = [i for i, line in _unfenced(lines) if HEADER_RE.match(_content(line))]
+    starts = [i for i, line in _unfenced(lines) if HEADER_RE.match(_header_content(i, line))]
     if not starts:
         return ThreadFile(preamble=text, threads=[], newline=newline)
     preamble = "".join(lines[:starts[0]])
@@ -138,7 +156,7 @@ def parse(text: str, speakers, archived: bool = False) -> ThreadFile:
     threads = []
     for a, b in zip(bounds, bounds[1:]):
         raw = "".join(lines[a:b])
-        header = HEADER_RE.match(_content(lines[a])).group(1).strip()
+        header = HEADER_RE.match(_header_content(a, lines[a])).group(1).strip()
         entries = [Entry(s, t, verdict_of(t))
                    for s, t, _ in _iter_entries(split_lines(raw), ere)]
         last = entries[-1].text if entries else ""

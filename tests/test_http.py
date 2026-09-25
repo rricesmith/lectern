@@ -131,6 +131,31 @@ def test_write_guards(served):
     assert not (root / "reviews").exists()
 
 
+def test_lone_surrogate_in_text_is_400_not_500(served):
+    """A lone UTF-16 surrogate cannot be UTF-8 encoded; it can only arrive as a JSON \\uD800
+    escape (pure ASCII on the wire), decoded by json.loads into a real surrogate character.
+    Unguarded, that blows up later as an unnamed 500 (the encode happens deep in safewrite);
+    caught at input validation it is a 400 naming the field instead."""
+    _ctx, port, root = served
+    body = b'{"target": "notes/alpha", "text": "bad \\ud800 surrogate", "sha": ""}'
+    status, _headers, resp = raw_request(port, "POST", "/api/threads",
+                                         {"Content-Type": "application/json"}, body)
+    assert status == 400
+    assert "text" in json.loads(resp)["error"]
+    assert not (root / "reviews").exists()
+
+
+def test_lone_surrogate_in_anchor_is_400_not_500(served):
+    _ctx, port, root = served
+    body = (b'{"target": "notes/alpha", "text": "ok", "sha": "", '
+           b'"anchor": {"pid": "alpha-p1", "quote": "bad \\ud800"}}')
+    status, _headers, resp = raw_request(port, "POST", "/api/threads",
+                                         {"Content-Type": "application/json"}, body)
+    assert status == 400
+    assert "anchor" in json.loads(resp)["error"]
+    assert not (root / "reviews").exists()
+
+
 def test_same_origin_write_reaches_the_sha_check(served):
     _ctx, port, root = served
     (root / "reviews" / "notes").mkdir(parents=True)
@@ -140,6 +165,18 @@ def test_same_origin_write_reaches_the_sha_check(served):
                              {"target": "notes/alpha", "text": "x", "sha": "deadbeef"},
                              {"Origin": f"http://127.0.0.1:{port}"})
     assert status == 409 and "changed on disk" in body["error"]
+
+
+def test_invalid_utf8_thread_file_names_itself_instead_of_an_unnamed_500(served):
+    _ctx, port, root = served
+    (root / "reviews" / "notes").mkdir(parents=True)
+    (root / "reviews" / "notes" / "alpha.md").write_bytes(
+        b"## t\n\n**AB:** bad byte \xff here\n")
+    status, _headers, body = raw_request(port, "GET", "/api/threads?target=notes/alpha")
+    assert 400 <= status < 600
+    err = json.loads(body)["error"]
+    assert "alpha.md" in err
+    assert "internal error" not in err.lower()
 
 
 def test_create_reply_and_list_over_http(served):

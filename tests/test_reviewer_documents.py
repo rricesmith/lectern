@@ -130,6 +130,17 @@ def test_void_tag_isolated_between_paragraphs():
     assert 'data-pid="fx-p2"' in blocks[1].html
 
 
+def test_bom_document_reads_like_plain_utf8(docs):
+    (docs / "docs" / "05-bom.md").write_bytes(b"\xef\xbb\xbf" + DOC.encode("utf-8"))
+    r = reader(docs)
+    by_id = {e.id: e for e in r.entries()}
+    assert by_id["05"].title == by_id["03"].title == "Results"
+    plain = [b.text for b in r.load(by_id["03"]).blocks]
+    bom = [b.text for b in r.load(by_id["05"]).blocks]
+    assert plain == bom
+    assert "﻿" not in bom[0]
+
+
 def test_crlf_document_reads_like_lf(docs):
     (docs / "docs" / "04-crlf.md").write_bytes(DOC.replace("\n", "\r\n").encode("utf-8"))
     r = reader(docs)

@@ -1,9 +1,11 @@
 import os
 import threading
+import time
 
 import pytest
 
 from lectern import safewrite
+from lectern.errors import LecternError
 
 
 def test_read_file_is_lossless_and_missing_reads_empty(tmp_path):
@@ -13,6 +15,15 @@ def test_read_file_is_lossless_and_missing_reads_empty(tmp_path):
     assert text == "one\r\ntwo\n"
     assert sha == safewrite.sha256_bytes(b"one\r\ntwo\n")
     assert safewrite.read_file(tmp_path / "missing.md") == ("", "")
+
+
+def test_read_file_names_the_file_on_bad_utf8_instead_of_a_bare_unicode_error(tmp_path):
+    p = tmp_path / "broken.md"
+    p.write_bytes(b"## t\n\n**AB:** bad byte \xff here\n")
+    with pytest.raises(LecternError) as exc:
+        safewrite.read_file(p)
+    assert "broken.md" in str(exc.value)
+    assert exc.value.status in (400, 404, 409, 422, 500)
 
 
 def test_update_writes_and_returns_new_sha(tmp_path):
@@ -128,3 +139,57 @@ def test_concurrent_updates_with_the_same_sha_cannot_both_win(tmp_path):
     for t in ts:
         t.join()
     assert sorted(results) == ["ok", "stale"]
+
+
+def test_held_lock_makes_a_second_writer_wait_then_fail(tmp_path, monkeypatch):
+    """A held `<name>.lock` file simulates a second OS process (a CLI write racing a running
+    server, say) mid-write on the same file. The in-process threading.RLock cannot see that;
+    only a filesystem-level advisory lock can."""
+    p = tmp_path / "a.md"
+    p.write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(safewrite, "LOCK_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(safewrite, "LOCK_RETRY_DELAY", 0.01)
+    lock_path = tmp_path / "a.md.lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    try:
+        start = time.monotonic()
+        with pytest.raises(safewrite.LockTimeout) as exc:
+            safewrite.update(p, "", lambda cur: cur + "y\n")
+        elapsed = time.monotonic() - start
+        assert elapsed >= 0.15, "should have waited out the retry budget, not failed instantly"
+        assert "a.md" in str(exc.value)
+    finally:
+        os.close(fd)
+        os.unlink(lock_path)
+    assert p.read_text(encoding="utf-8") == "x\n"   # refused: nothing written
+
+
+def test_stale_lock_is_broken_and_the_write_proceeds(tmp_path, monkeypatch):
+    p = tmp_path / "a.md"
+    p.write_text("x\n", encoding="utf-8")
+    _current, sha = safewrite.read_file(p)
+    monkeypatch.setattr(safewrite, "LOCK_STALE_SECONDS", 0.05)
+    monkeypatch.setattr(safewrite, "LOCK_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(safewrite, "LOCK_RETRY_DELAY", 0.01)
+    lock_path = tmp_path / "a.md.lock"
+    os.close(os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    old = time.time() - 10
+    os.utime(lock_path, (old, old))   # a crashed writer's lock, long past the stale threshold
+    safewrite.update(p, sha, lambda cur: cur + "y\n")
+    assert p.read_text(encoding="utf-8") == "x\ny\n"
+    assert not lock_path.exists()   # this writer's own lock was cleaned up afterward
+
+
+def test_atomic_write_fsyncs_the_temp_file_before_replace(tmp_path, monkeypatch):
+    p = tmp_path / "a.md"
+    calls = []
+    real_fsync = os.fsync
+
+    def spy_fsync(fd):
+        calls.append(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(safewrite.os, "fsync", spy_fsync)
+    safewrite.atomic_write_bytes(p, b"hello\n")
+    assert calls, "fsync was never called"
+    assert p.read_bytes() == b"hello\n"

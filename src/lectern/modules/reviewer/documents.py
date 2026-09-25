@@ -225,7 +225,7 @@ class MarkdownDocuments:
                 continue
             seen[doc_id] = rel
             fallback = path.stem.replace("-", " ").replace("_", " ").title()
-            title, _body = _title(_prepare(path.read_text(encoding="utf-8")), fallback)
+            title, _body = _title(_prepare(path.read_text(encoding="utf-8-sig")), fallback)
             entries.append(DocEntry(doc_id, path, title))
         return entries, problems
 
@@ -236,7 +236,7 @@ class MarkdownDocuments:
         return self._scan()[1]
 
     def load(self, entry: DocEntry) -> Document:
-        raw = _prepare(entry.source.read_text(encoding="utf-8"))
+        raw = _prepare(entry.source.read_text(encoding="utf-8-sig"))
         title, raw = _title(raw, entry.title)
         body, figure_block = split_sections(raw, self.figure_heading, self.drop_headings)
         protected, store = protect(body)

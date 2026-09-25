@@ -216,7 +216,8 @@ A **thread store** maps an address to its thread file(s). Config per module:
 ```toml
 threads.live    = "drafts/section-{item}-*-review.md"      # glob allowed; exactly one match
 threads.archive = "drafts/section-{item}-*-review-archive.md"   # optional, read-only
-threads.create  = "drafts/section-{item}-review.md"        # where to create if no live file exists
+threads.create  = "drafts/section-{item}-full-review.md"   # where to create if no live file exists;
+                                                             # must itself match the live glob
 ```
 
 Default for any module that does not configure one: live = `reviews/<module>/{item}.md`,

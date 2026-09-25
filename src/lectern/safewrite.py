@@ -2,11 +2,16 @@
 
 Every write re-reads the file, compares its sha256 with the sha the caller last saw, and only
 then replaces it through a temp file in the same directory. The comparison and the write happen
-under one process-wide lock, so two concurrent requests cannot both pass the check. Files are
-read and written as bytes: no newline translation, so an untouched file round-trips exactly.
+under one process-wide lock, so two concurrent requests cannot both pass the check. That
+threading lock only serializes writers *within this process*, though -- a CLI invocation and a
+running server are two separate processes and would both sail past it -- so an advisory
+`<name>.lock` file (created with O_CREAT|O_EXCL) additionally serializes across processes,
+held across the same read-check-write span. Files are read and written as bytes: no newline
+translation, so an untouched file round-trips exactly.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import tempfile
@@ -15,10 +20,14 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .errors import Conflict
+from .errors import BadEncoding, Conflict
 
 REPLACE_ATTEMPTS = 5
 REPLACE_BASE_DELAY = 0.02  # seconds; doubles after each failure
+
+LOCK_TIMEOUT_SECONDS = 3.0   # give up and fail if the lock isn't free within this long
+LOCK_STALE_SECONDS = 30.0    # a lock file older than this is presumed abandoned (crash) and broken
+LOCK_RETRY_DELAY = 0.05      # seconds between acquisition attempts
 
 _LOCK = threading.RLock()
 
@@ -27,18 +36,73 @@ class StaleError(Conflict):
     """The file changed on disk since the caller read it."""
 
 
+class LockTimeout(Conflict):
+    """Another process is still writing this file; the advisory lock did not free up in time."""
+
+
+def _lock_path(path: Path) -> Path:
+    return path.with_name(path.name + ".lock")
+
+
+def _break_if_stale(lock_path: Path) -> None:
+    try:
+        age = time.time() - os.path.getmtime(lock_path)
+    except OSError:
+        return  # already gone -- someone else's finally beat us to it
+    if age > LOCK_STALE_SECONDS:
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass  # lost the race to remove it; the next open() attempt will just retry
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path):
+    """Hold `<path>.lock` for the duration of the `with` block. Blocks (with backoff) up to
+    LOCK_TIMEOUT_SECONDS for a live lock; a lock older than LOCK_STALE_SECONDS (an abandoned
+    lock from a crashed writer) is broken immediately instead of waited out."""
+    lock_path = _lock_path(path)
+    deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+    fd = None
+    while fd is None:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            _break_if_stale(lock_path)
+            if time.monotonic() >= deadline:
+                raise LockTimeout(
+                    f"{path.name}: another writer holds {lock_path.name}; try again"
+                ) from None
+            time.sleep(LOCK_RETRY_DELAY)
+    os.close(fd)
+    try:
+        yield
+    finally:
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
 def read_file(path: Path) -> tuple[str, str]:
     """(text, sha) of `path`, decoded as UTF-8 with no newline translation.
-    A missing file reads as ("", "") -- the empty sha means "does not exist"."""
+    A missing file reads as ("", "") -- the empty sha means "does not exist". A file that is
+    not valid UTF-8 raises BadEncoding (named, with a real status) rather than a bare
+    UnicodeDecodeError, which server.py's catch-all would otherwise turn into an unnamed 500."""
+    path = Path(path)
     try:
-        data = Path(path).read_bytes()
+        data = path.read_bytes()
     except FileNotFoundError:
         return "", ""
-    return data.decode("utf-8"), sha256_bytes(data)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BadEncoding(f"{path.name} is not valid UTF-8 ({exc})") from None
+    return text, sha256_bytes(data)
 
 
 def _replace_with_retry(tmp: str, path: Path) -> None:
@@ -64,6 +128,8 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
         _replace_with_retry(tmp, path)
     except BaseException:
         # Best effort: a cleanup failure must not shadow the original exception.
@@ -79,9 +145,12 @@ def update(path: Path, expect_sha: str, transform: Callable[[str], str]) -> str:
     """Apply `transform` to the file's current text and write the result atomically, but only
     if the file's sha still equals `expect_sha` ("" = the file must not exist yet).
     Returns the new sha. Raises StaleError (nothing written) on a mismatch; an exception from
-    `transform` also leaves the file untouched."""
+    `transform` also leaves the file untouched. The whole read-check-write span is held under
+    both the in-process lock and the cross-process advisory file lock (LockTimeout if another
+    process does not free it in time)."""
     path = Path(path)
-    with _LOCK:
+    path.parent.mkdir(parents=True, exist_ok=True)   # the lock file needs somewhere to live
+    with _LOCK, _file_lock(path):
         current, sha = read_file(path)
         if sha != expect_sha:
             raise StaleError(

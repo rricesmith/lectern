@@ -119,6 +119,18 @@ def test_targets_and_open_count(ctx):
     assert ctx.threads.open_count(ctx.module("notes"), "beta") == 0
 
 
+def test_open_count_ignores_a_header_with_no_entries(ctx, notes_project):
+    ctx.threads.create("notes/alpha", text="Q1", author="AB", sha="")
+    path = notes_project / "reviews" / "notes" / "alpha.md"
+    # A "## " header with nothing under it -- e.g. a leftover section title -- parses as a
+    # thread with entries == [] and resolved == False; it must not inflate the open badge.
+    path.write_text(path.read_text(encoding="utf-8") + "\n---\n\n## Another\n\n",
+                    encoding="utf-8")
+    assert len(mdstore.parse(path.read_text(encoding="utf-8"),
+                             list(ctx.people)).threads) == 2   # sanity: really two threads
+    assert ctx.threads.open_count(ctx.module("notes"), "alpha") == 1
+
+
 def test_archived_threads_are_namespaced_and_read_only(notes_project):
     cfg = notes_project / "lectern.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8") + ARCHIVE_TABLE, encoding="utf-8")

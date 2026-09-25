@@ -45,6 +45,17 @@ def test_malformed_entry_surfaces_and_empty_block_is_empty():
     assert parse_figure_list("") == []
 
 
+def test_only_newline_splits_lines_not_str_splitlines_extras():
+    """str.splitlines() also breaks on \\x1c-\\x1e, \\x85 and \\u2028/\\u2029 -- a caption that
+    happens to contain one of those (copy-pasted from a PDF, say) must not be silently cut in
+    two and misread as a second, unrelated figure entry."""
+    block = ("- **Figure alpha** (`a.png`) — first\x85"
+            "- **Figure beta** (`b.png`) — second\n")
+    figs = parse_figure_list(block)
+    assert [f.fid for f in figs] == ["alpha"]
+    assert "first" in figs[0].caption and "second" in figs[0].caption
+
+
 def test_duplicate_slugs_are_deduplicated():
     figs = parse_figure_list("- **Figure Foo_1** — first caption.\n"
                              "- **Figure Foo-1** — second caption.\n")

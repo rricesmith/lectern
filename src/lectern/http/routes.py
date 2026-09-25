@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import NAME
 from ..address import valid_item_id, valid_module_name
-from ..errors import BadRequest, NotFound
+from ..errors import BadRequest, NotFound, check_utf8_encodable
 from ..files import resolve_in_root
 from .server import WEB_DIR, file_response, json_response
 
@@ -88,7 +88,7 @@ def _string(body: dict, key: str, required: bool) -> str | None:
         return None
     if not isinstance(value, str):
         raise BadRequest(f"{key}: must be a string")
-    return value
+    return check_utf8_encodable(value, key)
 
 
 def _get(req):

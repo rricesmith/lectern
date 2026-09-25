@@ -46,8 +46,14 @@ Every comment is a thread in a markdown file (see "Where things live"):
 | `python -m {{name}} check` | validate the config, readers, paths and links |
 | `python -m {{name}} threads --waiting-on {{agent}}` | list the threads you owe |
 | `python -m {{name}} threads --target reviewer/<id> --json` | one item's threads as JSON |
-| `python -m {{name}} reply <thread_id> --as {{agent}} --text "…"` | reply to a thread |
-| `python -m {{name}} comment reviewer/<id> --as {{agent}} --text "…" [--pid P --quote Q]` | start a thread |
+| `python -m {{name}} reply <thread_id> --as {{agent}} --text "…" --sha <sha>` | reply to a thread |
+| `python -m {{name}} comment reviewer/<id> --as {{agent}} --text "…" --sha <sha> [--pid P --quote Q]` | start a thread |
+
+**Pass `--sha`** (the value `threads --json` just gave you for that target) on `reply` and
+`comment` -- the recommended form for agents. Without it the CLI does a fresh read instead,
+which can silently retarget a write if the file changed underneath you (for example, threads
+archived by hand, which renumbers every later thread's id); with `--sha` that same staleness
+is refused with a 409 instead.
 
 The same operations exist as HTTP calls; see the {{name}} repository's `docs/api.md`.
 
@@ -66,8 +72,9 @@ Trigger: `threads --waiting-on {{agent}}` lists anything.
 
 1. Read the thread and the text it anchors to.
 2. If it asks for a change, make the change in the document first.
-3. Reply with `python -m {{name}} reply <thread_id> --as {{agent}} --text "…"`, saying what
-   you changed or why you did not.
+3. Reply with `python -m {{name}} reply <thread_id> --as {{agent}} --text "…" --sha <sha>`
+   (the sha from the `threads --json` you just read), saying what you changed or why you
+   did not.
 
 ### Add a figure
 

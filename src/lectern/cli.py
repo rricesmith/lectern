@@ -12,6 +12,7 @@ from .address import parse_address, parse_thread_id
 from .context import load_context
 from .errors import BadRequest, LecternError, NotFound
 from .threads.anchors import make_anchor
+from .threads.mdstore import looks_like_a_verdict
 
 
 def _utf8_stdio() -> None:
@@ -73,9 +74,12 @@ def cmd_threads(args) -> int:
 def cmd_reply(args) -> int:
     if args.text is None and args.verdict is None:
         raise BadRequest("give --text, --verdict, or both")
+    if args.text and looks_like_a_verdict(args.text):
+        raise BadRequest(f"--text {args.text!r} starts with a verdict word; "
+                         "use --verdict approved|rejected instead")
     ctx = _ctx(args)
     tid = parse_thread_id(args.thread_id)
-    sha = ctx.threads.target(str(tid.address))["sha"]
+    sha = args.sha if args.sha is not None else ctx.threads.target(str(tid.address))["sha"]
     out = ctx.threads.reply(args.thread_id, author=args.author, sha=sha,
                             text=args.text or "", verdict=args.verdict)
     print(json.dumps(out) if args.json else f"replied to {out['thread_id']} ({out['file']})")
@@ -107,7 +111,7 @@ def _anchor_for(ctx, address: str, pid, quote):
 def cmd_comment(args) -> int:
     ctx = _ctx(args)
     anchor = _anchor_for(ctx, args.address, args.pid, args.quote)
-    sha = ctx.threads.target(args.address)["sha"]
+    sha = args.sha if args.sha is not None else ctx.threads.target(args.address)["sha"]
     out = ctx.threads.create(args.address, text=args.text, author=args.author, sha=sha,
                              anchor=anchor, header=args.header)
     print(json.dumps(out) if args.json else f"created {out['thread_id']} ({out['file']})")
@@ -167,6 +171,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--as", dest="author", required=True, help="speaker key from [people]")
     p.add_argument("--text")
     p.add_argument("--verdict", choices=("approved", "rejected"))
+    p.add_argument("--sha", help="the sha from `threads --json` (recommended for agents): "
+                                 "used instead of a fresh read, so a file that changed since "
+                                 "(e.g. threads archived by hand, which renumbers ids) is "
+                                 "refused with 409 instead of silently targeting the wrong "
+                                 "thread")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_reply)
 
@@ -177,6 +186,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pid", help="anchor to this text block (whole paragraph without --quote)")
     p.add_argument("--quote", help="anchor to this exact text inside --pid")
     p.add_argument("--header", help="thread header (default: derived from the anchor)")
+    p.add_argument("--sha", help="the sha from `threads --json` (recommended for agents): "
+                                 "used instead of a fresh read, so a file that changed since "
+                                 "is refused with 409 instead of silently retrying")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_comment)
     return parser
