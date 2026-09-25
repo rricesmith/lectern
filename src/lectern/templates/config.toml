@@ -1,0 +1,28 @@
+# {{name}} configuration. Every path is relative to this file's directory.
+
+[project]
+title = {{title}}
+# plugins = ".{{name}}/plugins"     # *.py files here may register readers or modules
+
+# People: the keys are the speaker labels in thread files (**ME:**, **AI:**).
+# Exactly one person has role "reviewer"; comments made in the browser are written as them.
+[people.ME]
+name = "Your Name"
+role = "reviewer"
+
+[people.AI]
+name = "Assistant"
+role = "agent"
+
+# Named file roots, served at /files/<name>/ and searched for figures in this order.
+[roots]
+project = "."
+
+[modules.reviewer]
+enabled = true
+reader = "markdown-documents"
+documents = "docs/*.md"
+exclude = []
+
+[modules.reviewer.threads]
+live = "reviews/reviewer/{item}.md"

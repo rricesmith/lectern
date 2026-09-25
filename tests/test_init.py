@@ -1,0 +1,44 @@
+from lectern.check import check_project
+from lectern.cli import main
+from lectern.context import load_context
+from lectern.guide import render_agent_guide
+
+
+def test_init_in_an_empty_directory(tmp_path, capsys):
+    project = tmp_path / "fresh project"
+    project.mkdir()
+    assert main(["--root", str(project), "init"]) == 0
+    out = capsys.readouterr().out
+    assert "wrote lectern.toml" in out and "wrote LECTERN.md" in out
+    config = (project / "lectern.toml").read_bytes()
+    assert b"\r\n" not in config
+    assert b'title = "fresh project"' in config
+    ctx = load_context(project)
+    assert list(ctx.modules) == ["reviewer"]
+    assert check_project(ctx) == []
+    guide = (project / "LECTERN.md").read_text(encoding="utf-8")
+    assert "python -m lectern threads --waiting-on AI" in guide
+    assert "reviews/reviewer/{item}.md" in guide
+
+
+def test_init_never_overwrites(tmp_path, capsys):
+    (tmp_path / "lectern.toml").write_text("keep me", encoding="utf-8")
+    (tmp_path / "LECTERN.md").write_text("keep me too", encoding="utf-8")
+    assert main(["--root", str(tmp_path), "init"]) == 0
+    out = capsys.readouterr().out
+    assert "left unchanged" in out
+    assert (tmp_path / "lectern.toml").read_text(encoding="utf-8") == "keep me"
+    assert (tmp_path / "LECTERN.md").read_text(encoding="utf-8") == "keep me too"
+
+
+def test_guide_is_generated_from_an_existing_config(example_project, capsys):
+    assert main(["--root", str(example_project), "init"]) == 0
+    guide = (example_project / "LECTERN.md").read_text(encoding="utf-8")
+    for expected in ("Lake ice onset study", "| `AB` | A. Researcher | reviewer |",
+                     "| `AI` | Assistant | agent |", "`docs/*.md`",
+                     "`reviews/{item}-*-review.md`", "`reviews/{item}-*-review-archive.md`",
+                     "`reviews/{stem}-review.md`", "`.lectern/plugins/*.py`",
+                     "`/files/figures/`", "**AB:**", "--waiting-on AI"):
+        assert expected in guide, expected
+    ctx = load_context(example_project)
+    assert render_agent_guide(ctx) == guide

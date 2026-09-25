@@ -13,3 +13,6 @@ same threads through the CLI, the HTTP API or the files.
     python -m lectern serve --open
 
 Everything lectern knows is in plain files under your project. It binds 127.0.0.1 only.
+
+The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Agents working in a
+project read the `LECTERN.md` that `lectern init` writes there.

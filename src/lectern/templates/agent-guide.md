@@ -1,0 +1,78 @@
+# {{title}}: working with {{name}}
+
+This project is reviewed in **{{name}}**, a local web workspace. The human reviewer reads the
+documents in a browser and comments on them; agents answer in the same threads through the
+commands below. Read this file at the start of every session.
+
+## People
+
+| Key | Name | Role |
+|---|---|---|
+{{people}}
+
+## Where things live
+
+| What | Where |
+|---|---|
+{{files}}
+
+## Threads
+
+Every comment is a thread in a markdown file (see "Where things live"):
+
+    ## ¶12 · "quoted text"
+    <!-- anchor: {"pid": "...", "quote": "...", "prefix": "...", "suffix": "..."} -->
+
+    **{{reviewer}}:** the comment
+
+    **{{agent}}:** the reply
+
+- A thread is resolved when its last entry begins `APPROVED` or `REJECTED` (optionally
+  followed by a reason), or with a `RESOLVED <date>` note.
+- A `[pending …]` entry is a placeholder: whoever wrote it owes the next entry, and their
+  reply replaces it.
+- A thread waits on the reviewer after an agent entry, and on the agents after a reviewer
+  entry. `{{name}} threads --waiting-on {{agent}}` lists what you owe.
+- Write threads only through the commands below. They check the file's sha and refuse to
+  overwrite a version you have not seen.
+- {{name}} never edits documents. When a thread asks for a change, make it in the document
+  yourself, then reply in the thread saying what changed.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `python -m {{name}} serve --open` | start the local server and open the browser |
+| `python -m {{name}} check` | validate the config, readers, paths and links |
+| `python -m {{name}} threads --waiting-on {{agent}}` | list the threads you owe |
+| `python -m {{name}} threads --target reviewer/<id> --json` | one item's threads as JSON |
+| `python -m {{name}} reply <thread_id> --as {{agent}} --text "…"` | reply to a thread |
+| `python -m {{name}} comment reviewer/<id> --as {{agent}} --text "…" [--pid P --quote Q]` | start a thread |
+
+The same operations exist as HTTP calls; see the {{name}} repository's `docs/api.md`.
+
+## Actions
+
+### Session start
+
+Trigger: the start of any working session.
+
+1. `python -m {{name}} check`; fix or report anything it lists.
+2. `python -m {{name}} threads --waiting-on {{agent}}` to see what you owe.
+
+### Reply to waiting threads
+
+Trigger: `threads --waiting-on {{agent}}` lists anything.
+
+1. Read the thread and the text it anchors to.
+2. If it asks for a change, make the change in the document first.
+3. Reply with `python -m {{name}} reply <thread_id> --as {{agent}} --text "…"`, saying what
+   you changed or why you did not.
+
+### Add a figure
+
+Trigger: you make or update a plot.
+
+1. Save it as SVG and as PNG, side by side, with the same name, so a person can edit the SVG
+   without asking for a regeneration.
+2. Reference it from the document's figure list by a path under one of the file roots.

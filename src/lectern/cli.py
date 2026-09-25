@@ -114,6 +114,27 @@ def cmd_comment(args) -> int:
     return 0
 
 
+def cmd_init(args) -> int:
+    from .config import AGENT_GUIDE_FILENAME, CONFIG_FILENAME
+    from .guide import render_agent_guide, render_config
+    root = Path(args.root) if args.root else Path.cwd()
+    if not root.is_dir():
+        raise BadRequest(f"{root} is not a directory")
+    config = root / CONFIG_FILENAME
+    if config.exists():
+        print(f"{CONFIG_FILENAME} exists; left unchanged")
+    else:
+        config.write_text(render_config(root.resolve().name), encoding="utf-8", newline="\n")
+        print(f"wrote {CONFIG_FILENAME}")
+    guide = root / AGENT_GUIDE_FILENAME
+    if guide.exists():
+        print(f"{AGENT_GUIDE_FILENAME} exists; left unchanged")
+        return 0
+    guide.write_text(render_agent_guide(load_context(config)), encoding="utf-8", newline="\n")
+    print(f"wrote {AGENT_GUIDE_FILENAME} (generated from {CONFIG_FILENAME})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=NAME, description="A local web workspace for AI-assisted research projects.")
@@ -121,6 +142,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", help=f"project directory (default: the nearest directory "
                                        f"upward holding {NAME}.toml)")
     sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("init", help=f"write {NAME}.toml and the agent guide "
+                                     "(never overwrites)")
+    p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("serve", help="run the local server on 127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
