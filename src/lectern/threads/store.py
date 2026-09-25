@@ -1,8 +1,8 @@
 """Map an item to its thread files: live (read/write), archive (read-only), create."""
 from __future__ import annotations
 
-import fnmatch
 import glob as globlib
+import re
 import string
 from pathlib import Path
 from typing import Callable
@@ -15,6 +15,48 @@ STORE_KEYS = ("live", "archive", "create")
 
 def _has_glob(pattern: str) -> bool:
     return any(c in pattern for c in "*?[")
+
+
+def _glob_regex(pattern: str) -> re.Pattern:
+    """`pattern` (fnmatch/Path.glob syntax: `*`, `?`, `[...]`/`[!...]`) as a regex where `*` and
+    `?` never match `/` -- unlike fnmatch.fnmatch, which flattens the whole string and lets a
+    bare `*` cross a path separator, so e.g. "reviews/X*.md" would wrongly match
+    "reviews/X/sub/file.md". This matches what Path.glob() (used elsewhere in this file to look
+    files up for real) actually finds. A small hand-rolled translator instead of
+    pathlib.PurePath.full_match(), which does this natively but only from Python 3.13; the
+    floor here is 3.11."""
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        elif c == "[":
+            j = i + 1
+            if j < n and pattern[j] in "!^":
+                j += 1
+            if j < n and pattern[j] == "]":
+                j += 1
+            while j < n and pattern[j] != "]":
+                j += 1
+            if j >= n:
+                out.append(re.escape(c))   # unterminated "[" -- treat literally
+                i += 1
+            else:
+                inner = pattern[i + 1:j]
+                out.append("[" + ("^" + inner[1:] if inner.startswith("!") else inner) + "]")
+                i = j + 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return re.compile("".join(out), re.DOTALL)
+
+
+def _glob_fullmatch(path_str: str, pattern: str) -> bool:
+    return _glob_regex(pattern).fullmatch(path_str) is not None
 
 
 def _placeholders(pattern: str, where: str) -> set:
@@ -74,7 +116,7 @@ class ThreadStore:
             return
         created = self.create.replace("{item}", "X")
         live_pattern = self.live.replace("{item}", "X")
-        if not fnmatch.fnmatch(created, live_pattern):
+        if not _glob_fullmatch(created, live_pattern):
             raise ConfigError(
                 f"{self.where}.create ({self.create!r}) would create a file that "
                 f"{self.where}.live ({self.live!r}) could never find again")
@@ -140,7 +182,7 @@ class ThreadStore:
         live_pattern = self._expand(self.live, item_id, for_glob=True)
         if created is None or live_pattern is None:
             return True
-        return fnmatch.fnmatch(created, live_pattern)
+        return _glob_fullmatch(created, live_pattern)
 
     def live_path(self, item_id: str):
         return self._one(self.live, item_id, "live")

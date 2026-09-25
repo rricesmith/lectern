@@ -46,6 +46,38 @@ def test_stale_sha_is_refused_and_nothing_written(tmp_path):
         safewrite.update(p, "", lambda cur: "y\n")
 
 
+def test_refused_write_creates_no_new_directory(tmp_path):
+    """A refused write must leave no trace: the parent directory is created only after the sha
+    check passes, and any of it that was made just to give the lock file somewhere to live is
+    removed again on a StaleError."""
+    p = tmp_path / "brand-new-subdir" / "a.md"
+    with pytest.raises(safewrite.StaleError):
+        safewrite.update(p, "deadbeef", lambda cur: "y\n")
+    assert not p.parent.exists()
+    assert os.listdir(tmp_path) == []
+    # A successful write into the same never-existed directory still creates and keeps it.
+    safewrite.update(p, "", lambda cur: "y\n")
+    assert p.parent.is_dir()
+    assert p.read_text(encoding="utf-8") == "y\n"
+
+
+def test_refused_write_removes_multiple_newly_created_ancestors(tmp_path):
+    p = tmp_path / "a" / "b" / "c" / "x.md"
+    with pytest.raises(safewrite.StaleError):
+        safewrite.update(p, "deadbeef", lambda cur: "y\n")
+    assert not (tmp_path / "a").exists()
+
+
+def test_refused_write_does_not_remove_a_directory_that_already_existed(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "other.md").write_text("keep me\n", encoding="utf-8")
+    p = tmp_path / "sub" / "a.md"
+    with pytest.raises(safewrite.StaleError):
+        safewrite.update(p, "deadbeef", lambda cur: "y\n")
+    assert (tmp_path / "sub").is_dir()
+    assert (tmp_path / "sub" / "other.md").read_text(encoding="utf-8") == "keep me\n"
+
+
 def test_transform_error_writes_nothing(tmp_path):
     p = tmp_path / "a.md"
     p.write_text("x\n", encoding="utf-8")
@@ -144,9 +176,14 @@ def test_concurrent_updates_with_the_same_sha_cannot_both_win(tmp_path):
 def test_held_lock_makes_a_second_writer_wait_then_fail(tmp_path, monkeypatch):
     """A held `<name>.lock` file simulates a second OS process (a CLI write racing a running
     server, say) mid-write on the same file. The in-process threading.RLock cannot see that;
-    only a filesystem-level advisory lock can."""
+    only a filesystem-level advisory lock can.
+
+    Uses the file's real, current sha (not a sha that would also fail the ordinary sha check on
+    its own) -- otherwise "nothing written" would hold even if the lock were not enforced at
+    all, and the test would not actually be exercising the lock."""
     p = tmp_path / "a.md"
     p.write_text("x\n", encoding="utf-8")
+    _current, sha = safewrite.read_file(p)
     monkeypatch.setattr(safewrite, "LOCK_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(safewrite, "LOCK_RETRY_DELAY", 0.01)
     lock_path = tmp_path / "a.md.lock"
@@ -154,14 +191,55 @@ def test_held_lock_makes_a_second_writer_wait_then_fail(tmp_path, monkeypatch):
     try:
         start = time.monotonic()
         with pytest.raises(safewrite.LockTimeout) as exc:
-            safewrite.update(p, "", lambda cur: cur + "y\n")
+            safewrite.update(p, sha, lambda cur: cur + "y\n")
         elapsed = time.monotonic() - start
         assert elapsed >= 0.15, "should have waited out the retry budget, not failed instantly"
         assert "a.md" in str(exc.value)
     finally:
         os.close(fd)
         os.unlink(lock_path)
-    assert p.read_text(encoding="utf-8") == "x\n"   # refused: nothing written
+    assert p.read_text(encoding="utf-8") == "x\n"   # refused: nothing written (a correct sha
+                                                      # would otherwise have let the write through)
+
+
+def test_lock_unlink_retries_transient_permission_errors(tmp_path, monkeypatch):
+    p = tmp_path / "a.md"
+    real_unlink = os.unlink
+    calls = {"n": 0}
+
+    def flaky(target):
+        if str(target).endswith(".lock"):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError("simulated transient lock on the lock file")
+        return real_unlink(target)
+
+    monkeypatch.setattr(safewrite.os, "unlink", flaky)
+    monkeypatch.setattr(safewrite, "REPLACE_BASE_DELAY", 0.001)
+    safewrite.update(p, "", lambda cur: "hello\n")
+    assert calls["n"] == 3
+    assert not (tmp_path / "a.md.lock").exists()
+    assert p.read_bytes() == b"hello\n"
+
+
+def test_lock_unlink_exhausted_warns_naming_the_file_but_does_not_raise(tmp_path, monkeypatch, capsys):
+    p = tmp_path / "a.md"
+    real_unlink = os.unlink
+
+    def always_fails(target):
+        if str(target).endswith(".lock"):
+            raise PermissionError("simulated permanent lock on the lock file")
+        return real_unlink(target)
+
+    monkeypatch.setattr(safewrite.os, "unlink", always_fails)
+    monkeypatch.setattr(safewrite, "REPLACE_BASE_DELAY", 0.001)
+    # The write itself still succeeds -- an unremovable lock file degrades to "stale after
+    # LOCK_STALE_SECONDS", it does not fail the write that just happened.
+    safewrite.update(p, "", lambda cur: "hello\n")
+    assert p.read_bytes() == b"hello\n"
+    assert (tmp_path / "a.md.lock").exists()   # left behind, as warned
+    err = capsys.readouterr().err
+    assert "a.md.lock" in err
 
 
 def test_stale_lock_is_broken_and_the_write_proceeds(tmp_path, monkeypatch):

@@ -87,6 +87,17 @@ def test_create_not_matching_live_glob_is_a_config_error_when_no_stem_is_involve
                            "create": "drafts/section-{item}-review.md"}, "t")
 
 
+def test_create_in_a_subdirectory_that_fnmatch_would_wrongly_accept_is_a_config_error(tmp_path):
+    # fnmatch.fnmatch treats the whole string as flat text, so a bare "*" in live can cross a
+    # "/" -- it would wrongly accept a create path one directory deeper than a single "*"
+    # segment can ever reach via Path.glob() (what live_path() actually uses to look the file
+    # up again). "reviews/X*.md" must not be satisfied by "reviews/X/full-review.md".
+    with pytest.raises(ConfigError, match="could never find"):
+        ThreadStore.from_options(
+            tmp_path, "m", {"live": "reviews/{item}*.md",
+                           "create": "reviews/{item}/full-review.md"}, "t")
+
+
 def test_create_matches_live_is_true_for_a_well_formed_glob(tmp_path):
     s = ThreadStore.from_options(
         tmp_path, "m", {"live": "drafts/section-{item}-*-review.md",
