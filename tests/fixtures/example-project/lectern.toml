@@ -1,0 +1,33 @@
+[project]
+title = "Lake ice onset study"
+plugins = ".lectern/plugins"
+
+[people.AB]
+name = "A. Researcher"
+role = "reviewer"
+
+[people.AI]
+name = "Assistant"
+role = "agent"
+
+[roots]
+project = "."
+figures = "figures"
+
+[modules.reviewer]
+enabled = true
+reader = "markdown-documents"
+documents = "docs/*.md"
+exclude = ["docs/*-internal.md"]
+id_pattern = "^(?P<id>\\d{2})-"
+figure_list_heading = "Figures"
+drop_headings = ["Notes to self"]
+
+[modules.reviewer.meta]
+reader = "status-table"
+source = "status.md"
+
+[modules.reviewer.threads]
+live = "reviews/{item}-*-review.md"
+archive = "reviews/{item}-*-review-archive.md"
+create = "reviews/{stem}-review.md"

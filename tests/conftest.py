@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -73,3 +74,13 @@ def notes_project(tmp_path) -> Path:
     (plugins / "notes.py").write_text(NOTES_PLUGIN, encoding="utf-8")
     (plugins / "notes_static" / "view.js").write_text("export default {};\n", encoding="utf-8")
     return root
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+@pytest.fixture
+def example_project(tmp_path) -> Path:
+    dest = tmp_path / "example-project"
+    shutil.copytree(FIXTURES / "example-project", dest)
+    return dest
