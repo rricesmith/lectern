@@ -24,14 +24,14 @@ def cases():
                                                             "cross-correlation")]]))
     # The Python and JS whitespace normalisers used to disagree here: Python's isspace()
     # treats \x1c-\x1f (file/group/record/unit separator) and \x85 (NEL) as whitespace but
-    # not ﻿ (BOM); JS's \s is the mirror image (﻿ yes, the C1/separator four no).
+    # not \ufeff (BOM); JS's \s is the mirror image (\ufeff yes, the C1/separator four no).
     # One explicit character class in both must collapse all three the same way.
     out.append(("normalized-fs-gs-rs-us-separator", a, [["03-p2", PARA.replace(
         q, "peak-normalized\x1c\x1d\x1e\x1fcross-correlation")]]))
     out.append(("normalized-nel-separator", a, [["03-p2", PARA.replace(
         q, "peak-normalized\x85cross-correlation")]]))
     out.append(("normalized-bom-separator", a, [["03-p2", PARA.replace(
-        q, "peak-normalized﻿cross-correlation")]]))
+        q, "peak-normalized\ufeffcross-correlation")]]))
     out.append(("shifted-fallback", a, [["03-p1", "Brand new paragraph."],
                                         ["03-p2", "An earlier paragraph."], ["03-p3", PARA]]))
     out.append(("orphan-deleted", a, [["03-p2", "This paragraph was rewritten entirely."]]))
@@ -131,14 +131,79 @@ def test_python_and_js_agree(tmp_path: Path):
         ],
     }
     out = run_node(tmp_path, DRIVER, payload)
+    normalized_cases = {"normalized", "normalized-fs-gs-rs-us-separator",
+                        "normalized-nel-separator", "normalized-bom-separator"}
     for name, anchor, blocks in cs:
         r = anchors.resolve(anchor, [tuple(b) for b in blocks])
         js = out["resolve"][name]
         assert (js["pid"], js["start"], js["end"], js["status"]) == \
             (r.pid, r.start, r.end, r.status), name
+        # Python and JS agreeing is not enough on its own -- they could both have silently
+        # fallen back to a different status (e.g. "section") if the whitespace normalisation
+        # broke. These cases exist specifically to exercise the normalized path, so pin it.
+        if name in normalized_cases:
+            assert r.status == "normalized", name
     assert out["headers"] == [anchors.default_header(a) for a in HEADER_ANCHORS]
     assert out["keys"] == {"span": [12, 57], "moved": [3, 5], "orphan": [9, -1],
                            "block": [4, -1], "paragraph": [4, -1],
                            "legacy": ["Infinity", 0], "odd-pid": ["Infinity", -1]}
     assert out["order"] == ["p4-paragraph", "p9-orphan", "p12-paragraph", "p12-span3",
                             "p12-span57", "legacy-a", "legacy-b"]
+
+
+# One astral character (an emoji): a single Python code point, but two UTF-16 code units in JS
+# -- exactly the gap that lets a fixed-offset slice boundary split it there and nowhere else.
+ASTRAL = chr(0x1F600)
+
+
+def _js_offset(text, py_index):
+    """The UTF-16 code-unit offset JS would use for the same logical position that `py_index`
+    names in Python's code-point-indexed `text`: each astral character before it counts for two
+    JS units but only one Python index, so JS's offset runs ahead by one per such character."""
+    return py_index + sum(1 for ch in text[:py_index] if ord(ch) > 0xFFFF)
+
+
+MAKE_ANCHOR_DRIVER = """
+import fs from "node:fs";
+import { makeAnchor, CONTEXT } from "./web/anchors.js";
+const input = JSON.parse(fs.readFileSync(process.argv[2], "utf-8"));
+const a = makeAnchor(input.pid, input.text, input.start, input.end);
+process.stdout.write(JSON.stringify({
+  anchor: a,
+  prefixWellFormed: a.prefix.isWellFormed(),
+  suffixWellFormed: a.suffix.isWellFormed(),
+  prefixLength: a.prefix.length,
+  suffixLength: a.suffix.length,
+  context: CONTEXT,
+}));
+"""
+
+
+def test_make_anchor_snaps_surrogate_boundaries_and_python_still_resolves(tmp_path: Path):
+    """makeAnchor slices `text` at a fixed CONTEXT (32) offset from the selection boundary;
+    `text` is UTF-16 in JS, so that fixed offset can land between an astral character's high
+    and low surrogate code units, producing a prefix/suffix that ends or starts with a lone
+    surrogate -- which the server refuses outright (Group B3a of the first fix wave). Build
+    text where the prefix-start boundary and the suffix-end boundary each sit exactly inside
+    such a pair, and confirm makeAnchor snaps both to keep the pair whole (never splitting it),
+    and that the resulting anchor still round-trips into a correct Python-side resolve()."""
+    quote = "QUOTE"
+    text = "A" * 67 + ASTRAL + "B" * 31 + quote + "C" * 31 + ASTRAL + "D" * 10
+    start = text.index(quote)
+    end = start + len(quote)
+    js_start, js_end = _js_offset(text, start), _js_offset(text, end)
+
+    out = run_node(tmp_path, MAKE_ANCHOR_DRIVER,
+                   {"pid": "p1", "text": text, "start": js_start, "end": js_end})
+    assert out["anchor"]["quote"] == quote
+    assert out["prefixWellFormed"] is True
+    assert out["suffixWellFormed"] is True
+    # Both boundaries fell exactly between an astral character's surrogate halves; the snap
+    # widens the slice by one UTF-16 unit to keep the pair whole rather than split it, so each
+    # side is one JS code unit longer than the nominal CONTEXT.
+    assert out["prefixLength"] == out["context"] + 1
+    assert out["suffixLength"] == out["context"] + 1
+
+    resolved = anchors.resolve(out["anchor"], [("p1", text)])
+    assert (resolved.pid, resolved.start, resolved.end, resolved.status) == \
+        ("p1", start, end, "exact")

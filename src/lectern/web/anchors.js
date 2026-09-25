@@ -21,12 +21,32 @@ export const CONTEXT = 32;
    on every input (tests/test_anchor_parity.py). */
 const WS_RE = /[\t\n\x0b\x0c\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
 
+function isHighSurrogate(code) { return code >= 0xd800 && code <= 0xdbff; }
+function isLowSurrogate(code) { return code >= 0xdc00 && code <= 0xdfff; }
+
+/* A slice boundary `i` into `text` that falls strictly between a surrogate pair's high and low
+   code units (i.e. text[i-1] is the pair's high half and text[i] is its low half) would leave a
+   lone surrogate on one side of the slice -- not a valid selection boundary (a person cannot
+   select "half" of an emoji or a math-alphanumeric character), and the server refuses a lone
+   surrogate outright. Nudge such a boundary outward by one UTF-16 code unit so the pair stays
+   whole; `dir` is -1 for a slice *start* (widen backward, used for the prefix) or +1 for a slice
+   *end* (widen forward, used for the suffix). A boundary not inside a pair is returned as-is. */
+function snapSurrogateBoundary(text, i, dir) {
+  if (i <= 0 || i >= text.length) return i;
+  if (isHighSurrogate(text.charCodeAt(i - 1)) && isLowSurrogate(text.charCodeAt(i))) {
+    return i + dir;
+  }
+  return i;
+}
+
 export function makeAnchor(pid, text, start, end) {
+  const prefixStart = snapSurrogateBoundary(text, Math.max(0, start - CONTEXT), -1);
+  const suffixEnd = snapSurrogateBoundary(text, end + CONTEXT, 1);
   return {
     pid: pid,
     quote: text.slice(start, end),
-    prefix: text.slice(Math.max(0, start - CONTEXT), start),
-    suffix: text.slice(end, end + CONTEXT),
+    prefix: text.slice(prefixStart, start),
+    suffix: text.slice(end, suffixEnd),
   };
 }
 
