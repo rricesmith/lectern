@@ -31,6 +31,24 @@ def resolve_in_root(root: Path, rel: str):
     return target
 
 
+def relative_to_root(path, root) -> str:
+    """`path` relative to `root`, for display (project file lists, the agent guide, a
+    thread's `file` field). Tried in order: the unresolved paths (so a root that is itself a
+    junction/symlink *inside* the project -- e.g. `roots.figures = "figures"` where `figures`
+    links elsewhere -- renders as its own name, "figures", not as wherever the link points);
+    then both resolved (for a path only nested once symlinks/junctions are followed); then the
+    resolved absolute path, posix-separated, as a last resort. "." for `path == root`."""
+    path, root = Path(path), Path(root)
+    try:
+        return path.relative_to(root).as_posix() or "."
+    except ValueError:
+        pass
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix() or "."
+    except ValueError:
+        return path.resolve().as_posix()
+
+
 def file_url(root_name: str, rel_posix: str) -> str:
     return ("/files/" + urllib.parse.quote(root_name, safe="") + "/"
             + urllib.parse.quote(rel_posix, safe="/"))

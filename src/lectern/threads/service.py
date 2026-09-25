@@ -10,6 +10,7 @@ from pathlib import Path
 from .. import NAME, safewrite
 from ..address import parse_address, parse_thread_id
 from ..errors import BadRequest, NotFound, check_utf8_encodable
+from ..files import relative_to_root
 from . import mdstore
 from .anchors import default_header
 
@@ -63,10 +64,7 @@ class ThreadService:
         return list(self.ctx.people)
 
     def _rel(self, path: Path) -> str:
-        try:
-            return path.resolve().relative_to(self.ctx.root.resolve()).as_posix()
-        except ValueError:
-            return path.resolve().as_posix()
+        return relative_to_root(path, self.ctx.root)
 
     def _check_author(self, author) -> None:
         if author not in self.ctx.people:

@@ -184,6 +184,23 @@ const CHECKS = [
     return { ok: bad.length === 0 && primaryCards >= 5, detail: { bad, primaryCards } };
   })()`, null],
 
+  ['(t) a long owner name wraps in the item-head strip instead of being clipped', `(async () => {
+    const { sec, sleep } = __rc; __rc.reset(); await sleep(200);
+    const head = sec(${P}).querySelector('.item-head');
+    head.scrollIntoView({ block: 'center' }); await sleep(200);
+    const doc = document.querySelector('.reviewer .doc');
+    const owner = head.querySelector('.owner');
+    const detail = {
+      ownerTextLength: owner ? owner.textContent.trim().length : 0,
+      ownerOverflow: owner ? owner.scrollWidth - owner.clientWidth : null,
+      headOverflow: head.scrollWidth - head.clientWidth,
+      docOverflow: doc.scrollWidth - doc.clientWidth,
+    };
+    const ok = detail.ownerTextLength > 40 && detail.ownerOverflow <= 1 &&
+      detail.headOverflow <= 1 && detail.docOverflow <= 1;
+    return { ok, detail };
+  })()`, 't-header-strip.png'],
+
   ['(a) the panel scrolls on its own to its last thread', `(async () => {
     const { doc, gut, sleep, visibleIn } = __rc; __rc.reset(); await sleep(300);
     const cards = [...gut.querySelectorAll('.thread')].filter(c => !c.hidden);

@@ -1,7 +1,21 @@
+import subprocess
+import sys
+
+import pytest
+
 from lectern.check import check_project
 from lectern.cli import main
 from lectern.context import load_context
 from lectern.guide import render_agent_guide
+
+
+def make_link(link, target):
+    if sys.platform == "win32":
+        done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                              capture_output=True)
+        return done.returncode == 0
+    link.symlink_to(target, target_is_directory=True)
+    return True
 
 
 def test_init_in_an_empty_directory(tmp_path, capsys):
@@ -42,3 +56,21 @@ def test_guide_is_generated_from_an_existing_config(example_project, capsys):
         assert expected in guide, expected
     ctx = load_context(example_project)
     assert render_agent_guide(ctx) == guide
+
+
+def test_agent_guide_shows_a_junction_root_by_its_own_name_not_an_absolute_path(tmp_path):
+    outside = tmp_path / "sibling-figs"
+    outside.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    if not make_link(project / "linked", outside):
+        pytest.fail("could not create a junction/symlink for this test")
+    (project / "lectern.toml").write_text(
+        '[project]\ntitle = "T"\n\n'
+        '[people.AB]\nname = "A"\nrole = "reviewer"\n\n'
+        '[people.AI]\nname = "B"\nrole = "agent"\n\n'
+        '[roots]\nproject = "."\nlinked = "linked"\n', encoding="utf-8")
+    ctx = load_context(project)
+    guide = render_agent_guide(ctx)
+    assert "`linked`" in guide
+    assert str(outside.resolve()) not in guide

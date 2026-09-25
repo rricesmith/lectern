@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import NAME
 from .config import CONFIG_FILENAME
+from .files import relative_to_root
 
 
 def _template(name: str) -> str:
@@ -20,11 +21,7 @@ def render_config(title: str) -> str:
 
 
 def _rel(ctx, path: Path) -> str:
-    try:
-        rel = Path(path).resolve().relative_to(ctx.root.resolve()).as_posix()
-    except ValueError:
-        return Path(path).as_posix()
-    return rel or "."
+    return relative_to_root(path, ctx.root)
 
 
 def render_agent_guide(ctx) -> str:

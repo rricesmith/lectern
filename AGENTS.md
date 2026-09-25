@@ -43,6 +43,26 @@ JS tests need `node` (22+); they fail, never skip, when it is missing.
 
 ## Renaming
 
-The name is spelled in: `src/lectern/__init__.py` (`NAME`), the package directory `src/lectern/`,
-`pyproject.toml` (`name`, the console script), and the `lectern` references in `README.md`,
-`AGENTS.md`, `docs/`. The config file name and the agent-guide file name derive from `NAME`.
+Generated from `NAME` (`src/lectern/__init__.py`) -- no manual edit needed beyond changing
+`NAME` itself: `CONFIG_FILENAME` (`lectern.toml`), `AGENT_GUIDE_FILENAME` (`LECTERN.md`), the
+`/api/project` `name` field, and every server/CLI message built from those. The shell's
+`<title>`/brand are *not* on this list either way -- they come from the project's own title
+(served by `/api/project`), never a hardcoded tool name, and `index.html`'s static placeholder
+before that loads is a neutral "Loading…", not the tool name.
+
+Needs a manual edit:
+- The package directory `src/lectern/` itself; a relative import (`from . import NAME`, used
+  throughout the package) follows automatically, but any *absolute* `import lectern` /
+  `from lectern import ...` from outside the package does not.
+- `pyproject.toml`: `[project] name`, and the console-script entry point.
+- Prose references in `README.md`, `AGENTS.md`, `docs/specs/`, `docs/plans/`, `docs/api.md`.
+- Test fixtures that hardcode the current name as a literal path rather than deriving it from
+  `NAME`: `tests/fixtures/example-project/lectern.toml` (the filename itself) and its
+  `.lectern/plugins/` directory.
+- CSS keyframe names and other browser-asset identifiers: none currently spell the name (the
+  flash animation is `@keyframes flash-ring`/`flash-bg`, not `lectern-flash-*`), and
+  `tests/test_web_shell.py` asserts as much for `index.html` and `theme.css` -- a rename that
+  reintroduces one would fail that test. `grep -rliE lectern src/lectern/web
+  src/lectern/modules/*/static` (excluding the vendored `katex/` directory) should find only
+  source comments that accurately describe the package's own current path (e.g.
+  `web/anchors.js`'s "a mirror of lectern/threads/anchors.py"), never a user-visible string.

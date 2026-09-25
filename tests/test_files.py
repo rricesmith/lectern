@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from lectern.files import file_url, resolve_in_root
+from lectern.files import file_url, relative_to_root, resolve_in_root
 
 
 def test_resolve_in_root(tmp_path):
@@ -79,3 +79,46 @@ def test_containment_is_per_root_after_resolving_a_junction(tmp_path):
 
 def test_file_url_quotes_segments():
     assert file_url("code", "out/a b#1.png") == "/files/code/out/a%20b%231.png"
+
+
+def test_relative_to_root_plain_nesting_and_root_itself(tmp_path):
+    root = tmp_path / "project"
+    (root / "sub").mkdir(parents=True)
+    assert relative_to_root(root / "sub" / "file.md", root) == "sub/file.md"
+    assert relative_to_root(root, root) == "."
+
+
+def test_relative_to_root_unresolved_first_so_a_junction_root_shows_its_own_name(tmp_path):
+    """A root that is itself a junction/symlink into a sibling directory (e.g. `roots.figures =
+    "figures"` linking outside the repo) must display as its own project-relative name, not as
+    an absolute path to wherever it points -- resolving both sides first (the old behaviour in
+    all three duplicated _rel() helpers) would follow the junction out of the project and then
+    fail the containment check, falling through to an absolute path."""
+    outside = tmp_path / "sibling-repo"
+    outside.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    if not make_link(project / "linked", outside):
+        pytest.fail("could not create a junction/symlink for this test")
+    assert relative_to_root(project / "linked", project) == "linked"
+
+
+def test_relative_to_root_falls_back_to_resolving_both_sides(tmp_path):
+    """A path reachable only once a symlink/junction *on the root side* is followed (the root
+    itself is given via an alias, the path via its real location) is still found nested --
+    this is the second tier, tried only after the unresolved check fails."""
+    real_root = tmp_path / "real-project"
+    (real_root / "sub").mkdir(parents=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    if not make_link(project / "alias-root", real_root):
+        pytest.fail("could not create a junction/symlink for this test")
+    assert relative_to_root(real_root / "sub" / "file.md", project / "alias-root") == \
+        "sub/file.md"
+
+
+def test_relative_to_root_falls_back_to_absolute_when_truly_outside(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    outside = tmp_path / "elsewhere" / "file.md"
+    assert relative_to_root(outside, root) == outside.resolve().as_posix()

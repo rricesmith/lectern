@@ -1,7 +1,8 @@
 # lectern HTTP API and CLI
 
 The server binds 127.0.0.1 only and reads everything from disk on every request. Every
-response carries `Cache-Control: no-store`. Errors are JSON `{"error": "message"}`.
+response carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Errors are
+JSON `{"error": "message"}`.
 
 | Status | Meaning |
 |---|---|
@@ -17,7 +18,7 @@ response carries `Cache-Control: no-store`. Errors are JSON `{"error": "message"
 |---|---|
 | `GET /api/project` | `{name, title, reviewer, people: [{key, name, role}], modules: [{name, title}]}` |
 | `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` |
-| `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text}], figures: [...]}`) |
+| `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, module, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text}], figures: [...]}`) |
 | `GET /api/threads?target=A&target=B&waiting_on=P&state=open\|resolved\|all` | `{threads: [Thread], targets: [{address, file, sha}]}` (no `target`: every item of every module) |
 | `GET /files/<root>/<path>` | a file inside a configured root (containment checked after resolving links) |
 | `GET /`, `/web/...`, `/modules/<name>/...` | the shell and module assets |

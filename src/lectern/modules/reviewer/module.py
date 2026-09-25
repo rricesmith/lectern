@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ...address import valid_item_id
 from ...errors import ConfigError, NotFound
+from ...files import relative_to_root
 from ...plugins import module
 from ..base import Module
 from .figures import slot
@@ -91,10 +92,7 @@ class ReviewerModule(Module):
                 "owner": text("owner"), "links": links}
 
     def _rel(self, path: Path) -> str:
-        try:
-            return path.resolve().relative_to(self.ctx.root.resolve()).as_posix()
-        except ValueError:
-            return path.resolve().as_posix()
+        return relative_to_root(path, self.ctx.root)
 
     def items(self) -> list:
         out = []

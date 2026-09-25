@@ -25,6 +25,9 @@ def test_index_page_contract():
                    '<div id="comment-button" hidden>'):
         assert needle in html, needle
     assert "http://" not in html and "https://" not in html  # no CDN
+    # The name lives in one place (lectern/__init__.py): the static page's title/brand are a
+    # neutral placeholder, immediately overwritten by shell.js with the project's own title.
+    assert "lectern" not in html.lower()
 
 
 def test_theme_layout_contract():
@@ -36,7 +39,8 @@ def test_theme_layout_contract():
     assert "@media (prefers-color-scheme: dark)" in css
     assert ':root[data-theme="dark"]' in css
     assert "@media (max-width: 1100px)" in css
-    assert ".thread.in-view::before" in css and "@keyframes lectern-flash" in css
+    assert ".thread.in-view::before" in css and "@keyframes flash-ring" in css
+    assert "lectern" not in css.lower()
 
 
 def test_no_script_calls_scroll_into_view():

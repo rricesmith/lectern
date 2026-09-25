@@ -1,4 +1,4 @@
-/* lectern theme: tokens (light and dark), the shell layout, the thread panel and shared
+/* Shared theme: tokens (light and dark), the shell layout, the thread panel and shared
    widgets. A module's view adds its own stylesheet (/modules/<name>/view.css). */
 :root {
   --bg:#f5f6f8; --panel:#ffffff; --panel-2:#fbfcfd;
@@ -141,15 +141,15 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
 .hl { background: color-mix(in srgb, var(--accent-2) 22%, transparent); border-radius: 2px; cursor: pointer; }
 .hl.resolved { background: color-mix(in srgb, var(--good) 16%, transparent); }
 .hl.focus { background: color-mix(in srgb, var(--accent-2) 42%, transparent); }
-@keyframes lectern-flash-ring {
+@keyframes flash-ring {
   from { outline-color: var(--accent-2); }
   to { outline-color: transparent; }
 }
-@keyframes lectern-flash-bg {
+@keyframes flash-bg {
   from { background-color: color-mix(in srgb, var(--accent-2) 55%, transparent); }
 }
-.thread.flash { outline: 2px solid transparent; outline-offset: 2px; animation: lectern-flash-ring 1.2s ease-out; }
-.hl.flash, [data-pid].flash { animation: lectern-flash-bg 1.2s ease-out; }
+.thread.flash { outline: 2px solid transparent; outline-offset: 2px; animation: flash-ring 1.2s ease-out; }
+.hl.flash, [data-pid].flash { animation: flash-bg 1.2s ease-out; }
 
 /* ---- comment button and toasts ---- */
 #comment-button {
