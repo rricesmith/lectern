@@ -138,7 +138,7 @@ def test_bom_document_reads_like_plain_utf8(docs):
     plain = [b.text for b in r.load(by_id["03"]).blocks]
     bom = [b.text for b in r.load(by_id["05"]).blocks]
     assert plain == bom
-    assert "﻿" not in bom[0]
+    assert "\ufeff" not in bom[0]
 
 
 def test_crlf_document_reads_like_lf(docs):

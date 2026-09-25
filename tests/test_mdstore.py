@@ -58,7 +58,7 @@ def test_round_trip_is_byte_identical_and_boundaries_are_right(text):
 def test_bom_on_the_first_line_does_not_hide_the_first_thread():
     # No preamble: the BOM lands directly on the "## " header line. Decoded (as safewrite
     # does, plain utf-8 not utf-8-sig) it survives as a literal U+FEFF character.
-    text = "﻿## ¶1\n\n**AB:** a question\n\n**AI:** a reply\n"
+    text = "\ufeff## ¶1\n\n**AB:** a question\n\n**AI:** a reply\n"
     tf = mdstore.parse(text, SPEAKERS)
     assert [t.header for t in tf.threads] == ["¶1"]
     assert tf.threads[0].entries[0].speaker == "AB"

@@ -34,12 +34,18 @@ Every comment is a thread in a markdown file (see "Where things live"):
 - A thread waits on the reviewer after an agent entry, and on the agents after a reviewer
   entry. `{{name}} threads --waiting-on {{agent}}` lists what you owe.
 - Prefer `{{name}} reply` / `{{name}} comment` over editing a thread file by hand. Hand edits
-  are allowed at any time -- e.g. moving resolved threads to an archive file -- because the
-  sha check makes a stale write fail with 409 instead of silently overwriting one; but
-  archiving renumbers the remaining thread ids, so re-list (`{{name}} threads --json`) and
-  pass the fresh `--sha` before replying to anything that could have shifted.
+  are allowed at any time -- e.g. moving resolved threads to an archive file. The sha check
+  only protects `{{name}}`'s own writes from silently overwriting a hand edit they have not
+  seen yet (a stale write gets a 409 instead); it does not work the other way -- a hand edit
+  made from a stale editor buffer will happily overwrite whatever `{{name}}` wrote in between,
+  with no warning at all. So re-read the thread file immediately before making a hand edit,
+  and afterward -- archiving renumbers the remaining thread ids -- re-list
+  (`{{name}} threads --json`) and pass the fresh `--sha` before replying to anything that
+  could have shifted.
 - {{name}} never edits documents. When a thread asks for a change, make it in the document
   yourself, then reply in the thread saying what changed.
+- A `*.md.lock` file next to a thread file is transient (created and removed around each
+  write); projects may add `*.md.lock` to `.gitignore`.
 
 ## Commands
 

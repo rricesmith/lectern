@@ -117,12 +117,6 @@ def verdict_of(text: str):
     return "approved" if m.group(1).upper().startswith("APPROVE") else "rejected"
 
 
-def looks_like_a_verdict(text: str) -> bool:
-    """True if `text` would itself resolve a thread (an APPROVED/REJECTED/RESOLVED opener) --
-    used by the CLI to refuse a plain --text that should have been --verdict instead."""
-    return isinstance(text, str) and bool(VERDICT_RE.match(text) or RESOLVED_NOTE_RE.match(text))
-
-
 def _anchor(raw: str):
     m = ANCHOR_RE.search(raw)
     if not m:
@@ -139,7 +133,7 @@ def _header_content(index: int, line: str) -> str:
     read as plain UTF-8 (not utf-8-sig, to keep parse->serialize byte-exact) carries a literal
     U+FEFF there, which must not hide a header that starts on line 1."""
     content = _content(line)
-    if index == 0 and content.startswith("﻿"):
+    if index == 0 and content.startswith("\ufeff"):
         return content[1:]
     return content
 

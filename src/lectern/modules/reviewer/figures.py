@@ -83,7 +83,7 @@ def parse_figure_list(block: str) -> list:
         return base if seen[base] == 1 else f"{base}-{seen[base]}"
 
     # split_lines(), not str.splitlines(): the latter also breaks on \x1c-\x1e, \x85 and
-    #  / , which would silently cut a caption containing one of those in two.
+    # \u2028/\u2029, which would silently cut a caption containing one of those in two.
     for raw in (line.rstrip("\r\n") for line in split_lines(block)):
         stripped = raw.strip()
         if in_comment:

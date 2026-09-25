@@ -12,7 +12,7 @@ from .address import parse_address, parse_thread_id
 from .context import load_context
 from .errors import BadRequest, LecternError, NotFound
 from .threads.anchors import make_anchor
-from .threads.mdstore import looks_like_a_verdict
+from .threads.mdstore import VERDICT_RE
 
 
 def _utf8_stdio() -> None:
@@ -74,9 +74,12 @@ def cmd_threads(args) -> int:
 def cmd_reply(args) -> int:
     if args.text is None and args.verdict is None:
         raise BadRequest("give --text, --verdict, or both")
-    if args.text and looks_like_a_verdict(args.text):
-        raise BadRequest(f"--text {args.text!r} starts with a verdict word; "
-                         "use --verdict approved|rejected instead")
+    if args.text and VERDICT_RE.match(args.text):
+        # Only an APPROVED/REJECTED opener is refused here -- the documented "RESOLVED <date>"
+        # closing note is an ordinary reply, not an approve/reject act, and is allowed through.
+        raise BadRequest(f"--text {args.text!r} starts with an approve/reject word; approving "
+                         "or rejecting is the reviewer's act -- use --verdict only when "
+                         "acting as the reviewer")
     ctx = _ctx(args)
     tid = parse_thread_id(args.thread_id)
     sha = args.sha if args.sha is not None else ctx.threads.target(str(tid.address))["sha"]
