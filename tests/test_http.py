@@ -72,18 +72,25 @@ def test_files_and_web_routes_reject_absolute_and_drive_paths(served, shape):
     assert raw_request(port, "GET", f"/web/{encoded}")[0] == 404
 
 
-def test_files_html_and_svg_are_sandboxed_but_images_are_not(served):
+def test_files_are_sandboxed_by_default_except_pdf(served):
     _ctx, port, root = served
     (root / "data" / "page.html").write_text("<script>1</script>", encoding="utf-8")
+    (root / "data" / "page.xhtml").write_text(
+        "<html xmlns='http://www.w3.org/1999/xhtml'><script>1</script></html>",
+        encoding="utf-8")
+    (root / "data" / "doc.xml").write_text("<root/>", encoding="utf-8")
     (root / "data" / "pic.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>",
                                            encoding="utf-8")
     (root / "data" / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-    for name in ("page.html", "pic.svg"):
+    (root / "data" / "doc.pdf").write_bytes(b"%PDF-1.4\n")
+    # Every type below is sandboxed -- .xhtml/.xht (application/xhtml+xml) and .xml/.xsl
+    # (text/xml) execute script just like .html does, and a plain data/image type (.png, .csv)
+    # is sandboxed too even though it makes no functional difference to how it renders.
+    for name in ("page.html", "page.xhtml", "doc.xml", "pic.svg", "pic.png", "table.csv"):
         _status, headers, _ = raw_request(port, "GET", f"/files/data/{name}")
         assert headers.get("Content-Security-Policy") == "sandbox", name
-    _status, headers, _ = raw_request(port, "GET", "/files/data/pic.png")
-    assert "Content-Security-Policy" not in headers
-    _status, headers, _ = raw_request(port, "GET", "/files/data/table.csv")
+    # application/pdf is the one exception.
+    _status, headers, _ = raw_request(port, "GET", "/files/data/doc.pdf")
     assert "Content-Security-Policy" not in headers
 
 

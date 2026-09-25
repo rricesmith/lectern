@@ -18,11 +18,16 @@ ITEM_RE = re.compile(r"/api/([^/]+)/items/([^/]+)")
 
 # Shell and module static (our own JS/CSS/HTML): a real script-src policy.
 SHELL_CSP = "script-src 'self'; object-src 'none'; frame-ancestors 'none'"
-# HTML/SVG served from a configured file root (arbitrary project content): fully sandboxed
-# with no allow-same-origin, so a script in a project file can never reach the API. Other
-# file types (images, csv, ...) carry no CSP -- they cannot execute script anyway.
+# Every file served from a configured file root (arbitrary project content) is fully sandboxed
+# by default -- no allow-same-origin, so a script in a project file (not just .html/.svg but
+# also .xhtml/.xht, which browsers execute as application/xhtml+xml, and .xml/.xsl, which can
+# carry an embedded stylesheet or script) can never reach the API. The one exception is
+# application/pdf: browsers do not execute script from a bare PDF response the way they do from
+# an HTML-family document, and some PDF viewers behave oddly under a sandboxed response. Plain
+# data/image types (csv, png, ...) get the header too, harmlessly -- it does not affect how an
+# <img> or a table renders.
 SANDBOX_CSP = "sandbox"
-_SANDBOXED_TYPES = ("text/html", "image/svg+xml")
+_UNSANDBOXED_TYPES = ("application/pdf",)
 
 
 def _shell_response(path: Path):
@@ -38,7 +43,7 @@ def _static(base: Path, rel: str, *, shell: bool):
     if shell:
         return _shell_response(target)
     response = file_response(target)
-    if response.content_type.split(";")[0].strip() in _SANDBOXED_TYPES:
+    if response.content_type.split(";")[0].strip() not in _UNSANDBOXED_TYPES:
         response.headers["Content-Security-Policy"] = SANDBOX_CSP
     return response
 
