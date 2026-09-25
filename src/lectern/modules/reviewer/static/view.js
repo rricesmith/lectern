@@ -1,0 +1,330 @@
+/* The reviewer view: every reviewer item on one page -- contents on the left, the document in
+   the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
+import { pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
+import { anchorFromSelection, rangeFor, sectionBlocks } from "./text.js";
+
+function h(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text !== undefined && text !== null) el.textContent = text;
+  return el;
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/* caption_html comes from the server already escaped, with math and cites as spans. */
+function figureHtml(f) {
+  const caption = "<figcaption><b>Figure " + f.number + "</b> " + f.caption_html + "</figcaption>";
+  if (f.kind === "file") {
+    return '<figure class="figure" data-fid="' + esc(f.fid) + '"><img src="' + esc(f.src) +
+      '" alt="' + esc(f.fid) + '">' + caption + "</figure>";
+  }
+  if (f.kind === "gallery") {
+    const items = f.images.map((im) => '<figure class="gallery-item"><img src="' + esc(im.src) +
+      '" alt="' + esc(im.name) + '"><figcaption class="filename">' + esc(im.name) +
+      "</figcaption></figure>").join("");
+    return '<figure class="figure gallery" data-fid="' + esc(f.fid) + '">' +
+      '<div class="figure-gallery"><p class="gallery-note">Candidate plots found in this ' +
+      "directory — the document has not yet named which one belongs here.</p>" + items +
+      "</div>" + caption + "</figure>";
+  }
+  return '<figure class="figure placeholder' + (f.parsed ? "" : " unparsed") + '" data-fid="' +
+    esc(f.fid) + '"><div class="figure-placeholder">Figure not yet made<span class="want">' +
+    esc(f.wanted) + "</span></div>" + caption + "</figure>";
+}
+
+function ensureStylesheet(href) {
+  if (document.querySelector('link[href="' + href + '"]')) return Promise.resolve();
+  return new Promise((resolve) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.addEventListener("load", resolve, { once: true });
+    link.addEventListener("error", resolve, { once: true });
+    document.head.appendChild(link);
+  });
+}
+
+function scrollsItself(el) {
+  return el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY);
+}
+
+const view = {
+  ctx: null,
+  el: null,
+  items: [],
+  blockCache: new Map(),
+
+  async render(el, route, ctx) {
+    this.ctx = ctx;
+    this.el = el;
+    this.blockCache = new Map();
+    await ensureStylesheet("/modules/reviewer/view.css");
+    const summaries = await ctx.api.get("/api/reviewer/items");
+    this.items = await Promise.all(summaries.map(
+      (s) => ctx.api.get("/api/reviewer/items/" + encodeURIComponent(s.id))));
+    const badges = new Map(summaries.map((s) => [s.id, s.badges || []]));
+
+    const wrap = h("div", "reviewer");
+    const toc = h("nav", "toc");
+    toc.dataset.scrollKey = "toc";
+    const list = h("ol");
+    const doc = h("div", "doc");
+    doc.dataset.scrollKey = "doc";
+    doc.dataset.primaryPane = "";
+    doc.tabIndex = -1;
+    for (const item of this.items) {
+      list.appendChild(this.tocEntry(item, badges.get(item.id) || []));
+      doc.appendChild(this.renderItem(item));
+    }
+    toc.appendChild(list);
+    const actions = h("div", "toc-actions");
+    const expand = h("button", null, "expand all");
+    expand.type = "button";
+    expand.id = "expand-all";
+    const collapse = h("button", null, "collapse all");
+    collapse.type = "button";
+    collapse.id = "collapse-all";
+    actions.append(expand, collapse);
+    toc.appendChild(actions);
+    wrap.append(toc, doc);
+    el.appendChild(wrap);
+
+    // Math first: KaTeX rewrites the DOM, and anchoring must see the final text.
+    ctx.renderMath(doc);
+    this.wireCollapse();
+    this.wireDblclick(doc);
+    await ctx.imagesSettled(doc);
+    if (route.item) this.scrollToItem(route.item, false);
+  },
+
+  tocEntry(item, badges) {
+    const li = h("li");
+    const a = h("a");
+    a.href = this.ctx.link(item.address);
+    a.dataset.item = item.id;
+    a.append(h("span", "toc-id", item.id), " ", h("span", "toc-title", item.title));
+    const open = badges.find((b) => b.kind === "open-threads");
+    if (open && open.count) a.appendChild(h("span", "count", String(open.count)));
+    // replaceState, not a hash change: the page stays rendered, the URL still bookmarks.
+    a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      this.scrollToItem(item.id, true);
+      history.replaceState(null, "", this.ctx.link(item.address));
+    });
+    li.appendChild(a);
+    return li;
+  },
+
+  renderItem(item) {
+    const sec = h("section", "doc-item" + (item.stub ? " stub" : ""));
+    sec.id = "item-" + item.id;
+    sec.dataset.address = item.address;
+    sec.dataset.item = item.id;
+    const head = h("header", "item-head");
+    const title = h("h2");
+    title.append(h("span", "item-id", item.id), " ", h("span", "item-title", item.title));
+    head.appendChild(title);
+    const meta = item.meta || {};
+    if (meta.status) {
+      const pill = h("span", "pill", meta.status);
+      pill.dataset.status = meta.status;
+      head.appendChild(pill);
+    }
+    head.appendChild(h("span", "touched", meta.touched || "—"));
+    if (meta.owner) {
+      const owner = h("span", "owner", meta.owner);
+      owner.title = meta.owner;
+      head.appendChild(owner);
+    }
+    for (const link of meta.links || []) {
+      const a = h("a", "meta-link", link.label);
+      a.href = link.href;
+      a.target = "_blank";
+      a.rel = "noopener";
+      head.appendChild(a);
+    }
+    sec.appendChild(head);
+    if (item.stub) {
+      sec.appendChild(h("p", "stub-note", "Not drafted yet."));
+      return sec;
+    }
+    // Figures go after the block that first refers to them; the rest at the end, in order.
+    const after = new Map();
+    const tail = [];
+    for (const f of item.figures) {
+      if (f.after_pid) {
+        if (!after.has(f.after_pid)) after.set(f.after_pid, []);
+        after.get(f.after_pid).push(f);
+      } else {
+        tail.push(f);
+      }
+    }
+    let html = "";
+    for (const b of item.blocks) {
+      html += b.html;
+      for (const f of after.get(b.pid) || []) html += figureHtml(f);
+    }
+    for (const f of tail) html += figureHtml(f);
+    const prose = h("div", "prose");
+    prose.innerHTML = html;
+    sec.appendChild(prose);
+    return sec;
+  },
+
+  /* ------------------------------------------------------------ collapse */
+
+  collapsedKey() {
+    return this.ctx.storageKey("reviewer:collapsed");
+  },
+
+  collapsedSet() {
+    try { return new Set(JSON.parse(localStorage.getItem(this.collapsedKey()) || "[]")); }
+    catch (e) { return new Set(); }
+  },
+
+  saveCollapsed(set) {
+    try { localStorage.setItem(this.collapsedKey(), JSON.stringify([...set])); }
+    catch (e) { /* storage unavailable */ }
+  },
+
+  setCollapsed(sec, on) {
+    sec.classList.toggle("collapsed", on);
+    const set = this.collapsedSet();
+    if (on) set.add(sec.dataset.item); else set.delete(sec.dataset.item);
+    this.saveCollapsed(set);
+  },
+
+  wireCollapse() {
+    const collapsed = this.collapsedSet();
+    this.el.querySelectorAll("section.doc-item").forEach((sec) => {
+      if (collapsed.has(sec.dataset.item) || sec.classList.contains("stub")) {
+        sec.classList.add("collapsed");
+      }
+      sec.querySelector(".item-head").addEventListener("click", (ev) => {
+        if (ev.target.closest("a")) return;
+        this.setCollapsed(sec, !sec.classList.contains("collapsed"));
+      });
+    });
+    this.el.querySelector("#expand-all").addEventListener("click", () => {
+      this.el.querySelectorAll("section.doc-item").forEach((s) => s.classList.remove("collapsed"));
+      this.saveCollapsed(new Set());
+    });
+    this.el.querySelector("#collapse-all").addEventListener("click", () => {
+      const set = new Set();
+      this.el.querySelectorAll("section.doc-item").forEach((s) => {
+        s.classList.add("collapsed");
+        set.add(s.dataset.item);
+      });
+      this.saveCollapsed(set);
+    });
+  },
+
+  /* A double-click on a paragraph (nothing else) comments on the whole paragraph. A browser
+     selects the double-clicked word first, so drop that selection. An open draft with typed
+     text wins: the double-click was most likely to copy a word, so touch nothing. */
+  wireDblclick(doc) {
+    doc.addEventListener("dblclick", (ev) => {
+      const panel = this.ctx.panel;
+      if (panel.hasTypedDraft()) return;
+      const sel = window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+      panel.hideButton();
+      if (ev.target.closest(".hl")) return;
+      const block = ev.target.closest(".prose [data-pid]");
+      const sec = block && block.closest("section.doc-item");
+      if (!block || !sec) return;
+      const pid = block.dataset.pid;
+      panel.openDraft({ address: sec.dataset.address,
+                        anchor: { pid: pid, quote: "", prefix: "", suffix: "" },
+                        key: [pidOrdinal(pid), -1] });
+    });
+  },
+
+  section(address) {
+    return this.el && this.el.querySelector(
+      'section.doc-item[data-address="' + CSS.escape(address) + '"]');
+  },
+
+  scrollToItem(itemId, smooth) {
+    const sec = this.el.querySelector("#item-" + CSS.escape(itemId));
+    const pane = this.el.querySelector(".doc");
+    if (!sec || !pane) return;
+    const behavior = smooth ? "smooth" : "instant";
+    if (scrollsItself(pane)) {
+      const top = sec.getBoundingClientRect().top - pane.getBoundingClientRect().top +
+        pane.scrollTop - 24;
+      pane.scrollTo({ top: Math.max(0, top), behavior: behavior });
+    } else {
+      window.scrollTo({ top: Math.max(0, sec.getBoundingClientRect().top + window.scrollY - 24),
+                        behavior: behavior });
+    }
+  },
+
+  /* ------------------------------------------------------------ view contract */
+
+  threadTargets(route) {
+    return this.items.map((item) => ({ address: item.address, title: item.id + " " + item.title }));
+  },
+
+  blocks(address) {
+    if (!this.blockCache.has(address)) {
+      const sec = this.section(address);
+      this.blockCache.set(address, sec ? sectionBlocks(sec) : []);
+    }
+    return this.blockCache.get(address);
+  },
+
+  /* Where a thread's anchor points: a Range to paint for span statuses, else the element to
+     scroll to -- the pid's block for paragraph-level and orphaned anchors (the pid is a
+     hint), the item head when even that is gone or there is no anchor. */
+  locate(anchor, address) {
+    const sec = this.section(address);
+    if (!sec) return null;
+    const head = sec.querySelector(".item-head");
+    const blocks = this.blocks(address);
+    const blockOf = (pid) => (pid && blocks.find((b) => b.pid === pid)) || null;
+    anchor = anchor || {};
+    if (!anchor.quote) {
+      const b = blockOf(anchor.pid);
+      return { status: anchor.pid ? (b ? "block" : "orphan") : null, res: null, range: null,
+               target: b ? b.el : head };
+    }
+    const res = resolveAnchor(anchor, blocks);
+    if (res.status === "orphan" || !res.pid) {
+      const b = blockOf(anchor.pid);
+      return { status: "orphan", res: res, range: null, target: b ? b.el : head };
+    }
+    const block = blockOf(res.pid);
+    const range = rangeFor(block.el, res.start, res.end);
+    if (!range) {
+      const b = blockOf(anchor.pid);
+      return { status: "orphan", res: null, range: null, target: b ? b.el : head };
+    }
+    return { status: res.status, res: res, range: range, target: block.el };
+  },
+
+  orderKey(thread, loc) {
+    return threadSortKey(loc ? loc.res : null, thread.anchor || {});
+  },
+
+  selectionAnchor() {
+    const s = anchorFromSelection(window.getSelection());
+    if (!s) return null;
+    const sec = s.block.closest("section.doc-item");
+    if (!sec || !this.el || !this.el.contains(sec)) return null;
+    // Clone: the selection's range is live and the next click can change it.
+    return { target: { address: sec.dataset.address, anchor: s.anchor, key: s.key },
+             range: s.range.cloneRange ? s.range.cloneRange() : s.range };
+  },
+
+  reveal(address) {
+    const sec = this.section(address);
+    if (sec && sec.classList.contains("collapsed")) this.setCollapsed(sec, false);
+  },
+};
+
+export default view;
