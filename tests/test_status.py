@@ -1,0 +1,89 @@
+import pytest
+
+from helpers import get_json, running_server
+from lectern.context import load_context
+from lectern.errors import ConfigError
+from lectern.plugins import Registry, module
+from lectern.status import home, status
+
+CP = "checkpoints/2026-01-12-a"
+
+
+def test_status_for_the_example_project(example_project):
+    data = status(load_context(example_project))
+    ab, ai = data["people"]
+    assert (ab["key"], ab["name"], ab["role"]) == ("AB", "A. Researcher", "reviewer")
+    assert ab["owes"] == [
+        {"kind": "threads", "what": "2 threads on Overview", "address": "reviewer/01",
+         "count": 2},
+        {"kind": "threads", "what": "3 threads on Results", "address": "reviewer/03",
+         "count": 3},
+        {"kind": "decide", "what": "Decide: Use the 1991–2020 mean as the reference period.",
+         "address": CP, "n": 1},
+        {"kind": "decide", "what": "Decide: Drop the 1978 station record.", "address": CP,
+         "n": 2},
+        {"kind": "declared", "what": "send the station list to the co-author.",
+         "address": CP},
+    ]
+    assert ai["owes"] == [
+        {"kind": "threads", "what": "1 thread on Onset series extended", "address": CP,
+         "count": 1},
+        {"kind": "threads", "what": "1 thread on Overview", "address": "reviewer/01",
+         "count": 1},
+        {"kind": "threads", "what": "1 thread on Results", "address": "reviewer/03",
+         "count": 1},
+        {"kind": "threads", "what": "1 thread on Discussion", "address": "reviewer/04",
+         "count": 1},
+        {"kind": "apply", "what": "Apply: Show the trend line on the results figure.",
+         "address": CP, "n": 3},
+        {"kind": "declared", "what": "regenerate the cover figure with the new reference period.",
+         "address": CP},
+    ]
+
+
+def test_a_project_without_checkpoints_still_has_status_and_home(notes_project):
+    ctx = load_context(notes_project)
+    assert status(ctx) == {"people": [
+        {"key": "AB", "name": "A. Researcher", "role": "reviewer", "owes": []},
+        {"key": "AI", "name": "Assistant", "role": "agent", "owes": []}]}
+    ctx.threads.create("notes/alpha", text="Question?", author="AB", sha="")
+    data = home(ctx)
+    assert data["cards"] == []
+    assert data["status"]["people"][1]["owes"] == [
+        {"kind": "threads", "what": "1 thread on Alpha", "address": "notes/alpha", "count": 1}]
+
+
+def test_home_cards_in_nav_order(example_project):
+    data = home(load_context(example_project))
+    assert [c["module"] for c in data["cards"]] == ["checkpoints", "reviewer"]
+    review = data["cards"][1]
+    assert review["title"] == "Reviewer"
+    assert review["rows"][0] == {"label": "01 Overview", "detail": "drafting",
+                                 "address": "reviewer/01",
+                                 "badges": [{"kind": "open-threads", "count": 3}]}
+    assert [r["label"] for r in review["rows"]] == ["01 Overview", "02 Methods", "03 Results",
+                                                    "04 Discussion", "05 Appendix"]
+    assert data["cards"][0]["checkpoint"]["id"] == "2026-01-12-a"
+
+
+def test_status_and_home_over_http(example_project):
+    ctx = load_context(example_project)
+    with running_server(ctx) as port:
+        code, body = get_json(port, "/api/status")
+        assert code == 200 and [p["key"] for p in body["people"]] == ["AB", "AI"]
+        code, body = get_json(port, "/api/home")
+        assert code == 200 and set(body) == {"status", "cards"}
+
+
+def test_home_is_a_reserved_module_name(notes_project):
+    cfg = notes_project / "lectern.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8") + "\n[modules.home]\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="reserved"):
+        load_context(notes_project)
+
+    @module
+    class Home:
+        name = "home"
+
+    with pytest.raises(ConfigError, match="reserved"):
+        Registry().add(Home, "plugin x.py")

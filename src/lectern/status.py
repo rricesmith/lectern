@@ -1,0 +1,57 @@
+"""Who owes what, across every module, and the data behind the home page.
+
+Per person, in [people] order: open threads waiting on them (grouped by item, in the order
+list_threads returns items), then whatever each enabled module's owes() says they owe (e.g.
+checkpoint decisions to make or to apply). Read from disk on every call.
+"""
+from __future__ import annotations
+
+from .address import parse_address
+from .errors import LecternError
+
+
+def _title(ctx, address: str, cache: dict) -> str:
+    addr = parse_address(address)
+    if addr.module not in cache:
+        try:
+            cache[addr.module] = {s["id"]: s.get("title") for s in
+                                  ctx.module(addr.module).items()}
+        except LecternError:
+            cache[addr.module] = {}
+    return cache[addr.module].get(addr.item) or address
+
+
+def status(ctx) -> dict:
+    module_owes = []
+    for module in ctx.modules.values():
+        module_owes.extend(module.owes())
+    titles, people = {}, []
+    for person in ctx.people.values():
+        counts = {}
+        for thread in ctx.threads.list_threads(waiting_on=person.key)["threads"]:
+            counts[thread["address"]] = counts.get(thread["address"], 0) + 1
+        owes = []
+        for address, count in counts.items():
+            noun = "thread" if count == 1 else "threads"
+            owes.append({"kind": "threads",
+                         "what": f"{count} {noun} on {_title(ctx, address, titles)}",
+                         "address": address, "count": count})
+        for owe in module_owes:
+            if owe.get("who") != person.key:
+                continue
+            entry = {"kind": owe["kind"], "what": owe["what"], "address": owe["address"]}
+            if "n" in owe:
+                entry["n"] = owe["n"]
+            owes.append(entry)
+        people.append({"key": person.key, "name": person.name, "role": person.role,
+                       "owes": owes})
+    return {"people": people}
+
+
+def home(ctx) -> dict:
+    cards = []
+    for module in ctx.modules.values():
+        card = module.home_card()
+        if card is not None:
+            cards.append(card)
+    return {"status": status(ctx), "cards": cards}

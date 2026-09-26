@@ -129,6 +129,12 @@ class ReviewerModule(Module):
             "meta": self._meta_json(meta), "blocks": blocks, "figures": figures,
         }
 
+    def home_card(self) -> dict:
+        """One row per document: its status and open-thread badge."""
+        rows = [{"label": f"{s['id']} {s['title']}", "detail": s["status"] or "",
+                 "address": s["address"], "badges": s["badges"]} for s in self.items()]
+        return {"module": "reviewer", "title": self.title, "rows": rows}
+
     def check(self) -> list:
         problems = list(self.reader.check())
         if self.meta_reader is not None:

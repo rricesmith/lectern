@@ -18,6 +18,7 @@ MODULE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 TOP_LEVEL_KEYS = ("project", "people", "roots", "modules")
 PROJECT_KEYS = ("title", "plugins")
 PERSON_KEYS = ("name", "role")
+RESERVED_MODULE_NAMES = ("home",)   # "#/" is the home page, never a module
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,8 @@ def load_config(path: Path) -> Config:
         where = f"modules.{name}"
         if not MODULE_NAME_RE.match(name):
             raise ConfigError(f"{where}: module names must match {MODULE_NAME_RE.pattern}")
+        if name in RESERVED_MODULE_NAMES:
+            raise ConfigError(f"{where}: the name {name!r} is reserved for the home page")
         options = dict(_table(entry, where))
         enabled = options.pop("enabled", None)
         if enabled is not None and not isinstance(enabled, bool):

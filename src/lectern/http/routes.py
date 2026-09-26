@@ -116,6 +116,12 @@ def _get(req):
         return _static(root, m.group(2), shell=False)
     if p == "/api/project":
         return _project(ctx)
+    if p == "/api/status":
+        from ..status import status
+        return json_response(status(ctx))
+    if p == "/api/home":
+        from ..status import home
+        return json_response(home(ctx))
     if p == "/api/threads":
         q = req.query
         return json_response(ctx.threads.list_threads(
