@@ -16,7 +16,7 @@ from .threads.mdstore import VERDICT_RE
 
 
 def _utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError, io.UnsupportedOperation):
@@ -121,6 +121,213 @@ def cmd_comment(args) -> int:
     return 0
 
 
+# -- status and checkpoints ---------------------------------------------------------------
+
+DRAFT_TEMPLATE = {
+    "title": "One line, at most 120 characters",
+    "summary": "One to three lines of plain text.",
+    "done": [{"text": "What was done.",
+              "evidence": ["path/relative/to/the/project", "repo@0123abc", "module/item",
+                           "https://example.org/page"]}],
+    "decisions": [{"text": "A choice for the reviewer to approve or reject."}],
+    "owes": [{"who": "<person key>", "what": "What they owe next."}],
+    "touched": ["module/item"],
+    "next": ["What the next session should start with."],
+    "commits": [{"repo": "<repo name>", "sha": "0123abc", "subject": "The commit subject"}],
+}
+BADGE_WORDS = {"open-threads": ("open thread", "open threads"),
+               "pending-decisions": ("pending decision", "pending decisions")}
+
+
+def _dump(data) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def cmd_status(args) -> int:
+    from .status import status
+    data = status(_ctx(args))
+    if args.json:
+        _dump(data)
+        return 0
+    for person in data["people"]:
+        print(f"{person['key']}  {person['name']} ({person['role']})")
+        if not person["owes"]:
+            print("    nothing")
+        for owe in person["owes"]:
+            where = owe["address"] + (f", decision {owe['n']}" if "n" in owe else "")
+            print(f"    {owe['what']}  ({where})")
+    return 0
+
+
+def _checkpoints(args):
+    ctx = _ctx(args)
+    return ctx.module("checkpoints")
+
+
+def _read_draft(source: str):
+    try:
+        raw = (sys.stdin.read() if source == "-"
+               else Path(source).read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        raise BadRequest(f"--input: cannot read {source} ({exc.strerror or exc})") from None
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise BadRequest(f"--input: not valid JSON ({exc})") from None
+
+
+def _written(args, item: dict, message: str) -> int:
+    if args.json:
+        _dump({"item": item})
+    else:
+        print(message)
+    return 0
+
+
+def _sha_for(module, args) -> str:
+    return args.sha if args.sha is not None else module.item(args.id)["sha"]
+
+
+def format_checkpoint(item: dict) -> str:
+    from .modules.checkpoints.records import Decision, marker
+    if item["history"]:
+        state = "history"
+    elif item["acknowledged"]:
+        state = (f"acknowledged by {item['acknowledged']['by']} on "
+                 f"{item['acknowledged']['date']}")
+    else:
+        state = "not acknowledged"
+    out = [f"{item['id']}  {item['title']}",
+           f"date {item['date']}" + (f" · author {item['author']}" if item["author"] else "")
+           + f" · {state}",
+           f"source {item['source']} · sha {item['sha'][:12]}"]
+
+    def section(name: str, lines: list) -> None:
+        out.extend(["", name])
+        out.extend(f"  {line}" for line in lines or ["none"])
+
+    section("Summary", item["summary"].split("\n") if item["summary"] else [])
+    section("Done", [d["text"] + (f"  [evidence: {', '.join(e['ref'] for e in d['evidence'])}]"
+                                  if d["evidence"] else "") for d in item["done"]])
+    section("Decisions", [f"{d['n']}. [{marker(Decision(**d))}] {d['text']}"
+                          for d in item["decisions"]])
+    section("Owes", [f"{o['who']}: {o['what']}" for o in item["owes"]])
+    section("Touched", [t["address"] + (f" ({t['title']})" if t["title"] else "")
+                        for t in item["touched"]])
+    section("Next", item["next"])
+    section("Commits", [f"{c['repo']} {c['sha']} {c['subject']}" for c in item["commits"]])
+    return "\n".join(out)
+
+
+def cmd_checkpoint_template(args) -> int:
+    _dump(DRAFT_TEMPLATE)
+    return 0
+
+
+def cmd_checkpoint_new(args) -> int:
+    module = _checkpoints(args)
+    item = module.create(_read_draft(args.input), args.author)
+    return _written(args, item, f"created {item['address']} ({item['source']})")
+
+
+def cmd_checkpoint_show(args) -> int:
+    item = _checkpoints(args).item(args.id)
+    if args.json:
+        _dump(item)
+    else:
+        print(format_checkpoint(item))
+    return 0
+
+
+def cmd_checkpoint_list(args) -> int:
+    items = _checkpoints(args).items()
+    if args.json:
+        _dump(items)
+        return 0
+    if not items:
+        print("no checkpoints")
+    for s in items:
+        badges = ", ".join(f"{b['count']} {BADGE_WORDS[b['kind']][b['count'] != 1]}"
+                           for b in s["badges"] if b["kind"] in BADGE_WORDS)
+        print(f"{s['id']}  {s['status']:<12}  {s['title']}" + (f"  [{badges}]" if badges else ""))
+    return 0
+
+
+def cmd_checkpoint_ack(args) -> int:
+    module = _checkpoints(args)
+    item = module.acknowledge(args.id, args.author, _sha_for(module, args))
+    return _written(args, item, f"acknowledged {item['address']}")
+
+
+def cmd_checkpoint_decide(args) -> int:
+    module = _checkpoints(args)
+    item = module.decide(args.id, args.n, args.verdict, args.author, _sha_for(module, args),
+                         args.reason)
+    return _written(args, item, f"{args.verdict} decision {args.n} of {item['address']}")
+
+
+def cmd_checkpoint_applied(args) -> int:
+    module = _checkpoints(args)
+    item = module.mark_applied(args.id, args.n, args.author, _sha_for(module, args), args.note)
+    return _written(args, item, f"marked decision {args.n} of {item['address']} applied")
+
+
+def _add_checkpoint_parser(sub) -> None:
+    sha_help = ("the sha from `checkpoint show --json` (recommended for agents): used instead of "
+                "a fresh read, so a record that changed since is refused with 409")
+    cp = sub.add_parser("checkpoint", help="write, read and review checkpoint records")
+    csub = cp.add_subparsers(dest="checkpoint_command")
+
+    def help_and_fail(_args) -> int:
+        cp.print_help()
+        return 2
+    cp.set_defaults(func=help_and_fail)
+
+    p = csub.add_parser("template", help="print a draft JSON skeleton")
+    p.set_defaults(func=cmd_checkpoint_template)
+
+    p = csub.add_parser("new", help="write a new checkpoint record from a draft")
+    p.add_argument("--as", dest="author", required=True, help="speaker key from [people]")
+    p.add_argument("--input", default="-", help="the draft JSON file, or - for stdin (default)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_checkpoint_new)
+
+    p = csub.add_parser("show", help="one checkpoint (default: the latest)")
+    p.add_argument("id", nargs="?", default="latest", help="a checkpoint id, or latest")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_checkpoint_show)
+
+    p = csub.add_parser("list", help="every checkpoint, newest first")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_checkpoint_list)
+
+    p = csub.add_parser("ack", help="acknowledge a checkpoint (the reviewer's act)")
+    p.add_argument("id")
+    p.add_argument("--as", dest="author", required=True)
+    p.add_argument("--sha", help=sha_help)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_checkpoint_ack)
+
+    p = csub.add_parser("decide", help="approve or reject a proposed decision (the reviewer's act)")
+    p.add_argument("id")
+    p.add_argument("n", type=int, help="the decision's number (1 = first)")
+    p.add_argument("--as", dest="author", required=True)
+    p.add_argument("--verdict", choices=("approved", "rejected"), required=True)
+    p.add_argument("--reason")
+    p.add_argument("--sha", help=sha_help)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_checkpoint_decide)
+
+    p = csub.add_parser("applied", help="mark an approved decision as carried out (an agent's act)")
+    p.add_argument("id")
+    p.add_argument("n", type=int, help="the decision's number (1 = first)")
+    p.add_argument("--as", dest="author", required=True)
+    p.add_argument("--note", help="what you did")
+    p.add_argument("--sha", help=sha_help)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_checkpoint_applied)
+
+
 def cmd_init(args) -> int:
     from .config import AGENT_GUIDE_FILENAME, CONFIG_FILENAME
     from .guide import render_agent_guide, render_config
@@ -194,6 +401,12 @@ def build_parser() -> argparse.ArgumentParser:
                                  "is refused with 409 instead of silently retrying")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_comment)
+
+    p = sub.add_parser("status", help="who owes what: threads, decisions, declared owes")
+    p.add_argument("--json", action="store_true", help="print the API's JSON")
+    p.set_defaults(func=cmd_status)
+
+    _add_checkpoint_parser(sub)
     return parser
 
 
@@ -207,5 +420,8 @@ def main(argv=None) -> int:
     try:
         return args.func(args)
     except LecternError as exc:
-        print(f"{NAME}: {exc}", file=sys.stderr)
+        if getattr(args, "json", False):
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"{NAME}: {exc}", file=sys.stderr)
         return 1
