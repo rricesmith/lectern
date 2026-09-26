@@ -4,6 +4,11 @@ A local web workspace for a research project run by one human with one or more A
 human reads the project's documents in a browser and comments on them; agents read and answer the
 same threads through the CLI, the HTTP API or the files.
 
+At the end of a session an agent writes a checkpoint record (`lectern checkpoint new`); the home
+page opens on the latest one, with who owes what. The human reads it, comments on any line,
+acknowledges it and approves or rejects each proposed decision; `lectern status` tells an agent
+what it owes as a result.
+
 ## Quick start
 
     pip install -e <path-to-lectern>

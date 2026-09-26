@@ -9,7 +9,7 @@ JSON `{"error": "message"}`.
 | 400 | invalid input; the message names the field |
 | 403 | wrong `Host` header, or a cross-origin write |
 | 404 | unknown module, item, thread, file or route |
-| 409 | the thread file changed since you read its sha; nothing was written |
+| 409 | the file (thread file or checkpoint record) changed since you read its sha; nothing was written |
 | 500 | server error; details are on the server console only |
 
 ## Reads
@@ -17,6 +17,8 @@ JSON `{"error": "message"}`.
 | Request | Returns |
 |---|---|
 | `GET /api/project` | `{name, title, reviewer, people: [{key, name, role}], modules: [{name, title}]}` |
+| `GET /api/status` | who owes what: `{people: [{key, name, role, owes: [{kind, what, address, count?, n?}]}]}` |
+| `GET /api/home` | `{status, cards: [card]}`: the status above plus one card per enabled module that has one, in nav order |
 | `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` |
 | `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, module, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text}], figures: [...]}`) |
 | `GET /api/threads?target=A&target=B&waiting_on=P&state=open\|resolved\|all` | `{threads: [Thread], targets: [{address, file, sha}]}` (no `target`: every item of every module) |
@@ -40,6 +42,51 @@ the file does not exist yet); a mismatch is a 409. `author` defaults to the revi
 
 An anchor is `{pid, quote, prefix, suffix}`; `quote: ""` anchors the whole block.
 
+## Who owes what
+
+`owes` entries, per person in `[people]` order: first `{kind: "threads", what: "<n> threads on
+<item title>", address, count}` for every item with open threads waiting on them; then each
+enabled module's own entries. The checkpoints module adds `{kind: "decide", n}` (a proposed
+decision, owed by the reviewer), `{kind: "apply", n}` (an approved decision not yet applied,
+owed by every agent) and `{kind: "declared"}` (the latest record's Owes lines).
+
+## Checkpoints
+
+One markdown record per checkpoint, `<dir>/<YYYY-MM-DD-letter>.md` (format:
+`docs/specs/2026-09-26-p2-checkpoints-design.md` §2). `GET /api/checkpoints/items` lists
+`{address, module, id, title, date, status: new|acknowledged|history, history, badges}` newest
+first; `GET /api/checkpoints/items/<id>` (or `latest`) returns the full item:
+
+```
+{address, module, id, title, date, author, history, source, sha, writable,
+ acknowledged: {by, date} | null, summary,
+ done: [{text, evidence: [{ref, kind: url|commit|address|path, href|null}]}],
+ decisions: [{n, text, state: proposed|approved|applied|rejected, by, date, reason,
+              applied_by, applied_date, note}],
+ owes: [{who, what}], touched: [{address, title|null}], next: [str],
+ commits: [{repo, sha, subject}],
+ blocks: [{pid, tag, html, text, section, index}]}
+```
+
+`blocks` is the text layer anchored comments attach to (pids `<id>-p<n>`).
+
+| Request | Body | Returns |
+|---|---|---|
+| `POST /api/checkpoints` | `{draft, author?}` | `{item}`; a bad draft is a 400 listing every problem |
+| `POST /api/checkpoints/<id>/ack` | `{sha, author?}` | `{item}`; acknowledging again is a no-op |
+| `POST /api/checkpoints/<id>/decisions/<n>` | `{verdict: approved\|rejected, reason?, sha, author?}` | `{item}` |
+| `POST /api/checkpoints/<id>/decisions/<n>/applied` | `{note?, sha, author}` | `{item}` |
+
+`author` defaults to the reviewer (required on `applied`). Acknowledge and decide need role
+`reviewer`; applied needs role `agent`. `sha` is the record's sha as you last read it; a
+mismatch is a 409. A decision that is not proposed (decide) or not approved (applied) is a
+400; `<id>` may be `latest`; history items are read-only (400).
+
+The draft: `{title, summary, done: [{text, evidence: [ref]}], decisions: [{text, state?, by?,
+reason?}], owes: [{who, what}], touched: [address], next: [str], commits: [{repo, sha,
+subject}]}`. Evidence refs are URLs, commits (`repo@sha`), addresses (`module/item`) or paths
+relative to the project root that exist inside a configured file root.
+
 ## CLI
 
 All commands take `--root DIR` before the command name (default: the nearest directory upward
@@ -53,10 +100,23 @@ holding `lectern.toml`; for `init`, the current directory).
 | `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object |
 | `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply or give a verdict |
 | `lectern comment ADDRESS --as P --text T [--pid PID [--quote Q]] [--header H] [--sha SHA] [--json]` | start a thread |
+| `lectern status [--json]` | who owes what (`--json`: the `/api/status` object) |
+| `lectern checkpoint template` | print a draft JSON skeleton |
+| `lectern checkpoint new --as P [--input FILE\|-] [--json]` | write a record from a draft (stdin by default) |
+| `lectern checkpoint show [ID\|latest] [--json]` | one checkpoint (default: the latest) |
+| `lectern checkpoint list [--json]` | every checkpoint, newest first |
+| `lectern checkpoint ack ID --as P [--sha S] [--json]` | acknowledge (reviewer) |
+| `lectern checkpoint decide ID N --as P --verdict approved\|rejected [--reason R] [--sha S] [--json]` | approve or reject decision N (reviewer) |
+| `lectern checkpoint applied ID N --as P [--note T] [--sha S] [--json]` | mark decision N carried out (agent) |
+
+With `--json`, a command's error is printed to stdout as `{"error": "message"}` (exit code 1);
+without it, errors go to stderr.
 
 `python -m lectern` works everywhere the `lectern` script is not on PATH.
 
-`--sha` is optional on both `reply` and `comment`: without it, the CLI does a fresh read of the
+`--sha` is optional on `reply`, `comment` and the checkpoint writes (`ack`, `decide`,
+`applied`; there the sha is the record's, from `checkpoint show --json`): without it, the CLI
+does a fresh read of the
 target's current sha before writing, same as always. **Pass `--sha` (the value `threads --json`
 last gave you) when scripting a sequence of calls from a saved thread listing** -- otherwise a
 file that changed on disk in between (for example: threads archived by hand, which renumbers

@@ -18,6 +18,12 @@ role = "agent"
 [roots]
 project = "."
 
+# Checkpoints: one record per working session; the latest one opens the home page.
+# (Modules appear in the navigation, and on the home page, in the order listed here.)
+[modules.checkpoints]
+enabled = true
+dir = "checkpoints"
+
 [modules.reviewer]
 enabled = true
 reader = "markdown-documents"

@@ -57,7 +57,7 @@ Every comment is a thread in a markdown file (see "Where things live"):
 | `python -m {{name}} threads --target reviewer/<id> --json` | one item's threads as JSON |
 | `python -m {{name}} reply <thread_id> --as {{agent}} --text "…" --sha <sha>` | reply to a thread |
 | `python -m {{name}} comment reviewer/<id> --as {{agent}} --text "…" --sha <sha> [--pid P --quote Q]` | start a thread |
-
+{{checkpoint_commands}}
 **Pass `--sha`** (the value `threads --json` just gave you for that target) on `reply` and
 `comment` -- the recommended form for agents. Without it the CLI does a fresh read instead,
 which can silently retarget a write if the file changed underneath you (for example, threads
@@ -74,7 +74,7 @@ Trigger: the start of any working session.
 
 1. `python -m {{name}} check`; fix or report anything it lists.
 2. `python -m {{name}} threads --waiting-on {{agent}}` to see what you owe.
-
+{{session_checkpoints}}
 ### Reply to waiting threads
 
 Trigger: `threads --waiting-on {{agent}}` lists anything.
@@ -92,3 +92,4 @@ Trigger: you make or update a plot.
 1. Save it as SVG and as PNG, side by side, with the same name, so a person can edit the SVG
    without asking for a regeneration.
 2. Reference it from the document's figure list by a path under one of the file roots.
+{{checkpoint_actions}}

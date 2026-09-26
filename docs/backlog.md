@@ -46,7 +46,6 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
   draft is treated as a heading).
 
 ### CLI and docs
-- CLI errors are plain text even under `--json`; agents may want JSON errors (revisit in P2).
 - `init` branch "config absent, guide present" is untested.
 
 ### Before publishing the repo

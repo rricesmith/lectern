@@ -28,11 +28,12 @@ def test_init_in_an_empty_directory(tmp_path, capsys):
     assert b"\r\n" not in config
     assert b'title = "fresh project"' in config
     ctx = load_context(project)
-    assert list(ctx.modules) == ["reviewer"]
+    assert list(ctx.modules) == ["checkpoints", "reviewer"]
     assert check_project(ctx) == []
     guide = (project / "LECTERN.md").read_text(encoding="utf-8")
     assert "python -m lectern threads --waiting-on AI" in guide
     assert "reviews/reviewer/{item}.md" in guide
+    assert "python -m lectern checkpoint show latest" in guide and "### Checkpoint\n" in guide
 
 
 def test_init_never_overwrites(tmp_path, capsys):
@@ -55,7 +56,17 @@ def test_guide_is_generated_from_an_existing_config(example_project, capsys):
                      "`/files/figures/`", "**AB:**", "--waiting-on AI",
                      "Prefer `lectern reply` / `lectern comment`", "archiving renumbers",
                      "lectern threads --json", "protects", "overwriting a hand edit",
-                     "stale editor buffer", "gitignore"):
+                     "stale editor buffer", "gitignore",
+                     "| Checkpoints: records | `checkpoints/` |",
+                     "`checkpoints/{item}-review.md`",
+                     "3. `python -m lectern status`: what you owe",
+                     "4. `python -m lectern checkpoint show latest`",
+                     "| `python -m lectern checkpoint new --as AI --input draft.json` |",
+                     "### Apply approved decisions", "### Checkpoint\n",
+                     "checkpoint applied <id> <n> --as AI",
+                     "| `python -m lectern checkpoint ack …, checkpoint decide …` | the reviewer's acts",
+                     "is not evidence", "Do not stop to ask", "\"by\": \"AB\"",
+                     "Checkpoint complete — review it on the home page"):
         assert expected in guide, expected
     assert "never hand-edit" not in guide.lower()
     ctx = load_context(example_project)
@@ -78,3 +89,12 @@ def test_agent_guide_shows_a_junction_root_by_its_own_name_not_an_absolute_path(
     guide = render_agent_guide(ctx)
     assert "`linked`" in guide
     assert str(outside.resolve()) not in guide
+
+
+def test_agent_guide_has_no_checkpoint_parts_without_the_module(notes_project):
+    guide = render_agent_guide(load_context(notes_project))
+    for absent in ("checkpoint", "Checkpoint", "lectern status", "records |"):
+        assert absent not in guide, absent
+    assert "to see what you owe.\n\n### Reply to waiting threads" in guide
+    assert "| start a thread |\n\n**Pass `--sha`**" in guide
+    assert guide.endswith("under one of the file roots.\n")

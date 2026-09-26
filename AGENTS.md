@@ -7,9 +7,10 @@ fixtures or docs. Paper- or project-specific behaviour belongs in the adopting p
 ## Layout
 
 - `src/lectern/` — the package. `config.py`, `plugins.py`, `context.py`, `address.py`,
-  `safewrite.py`, `threads/` (thread format, anchors, store, service), `http/` (server + routes),
-  `cli.py`, `check.py`, `guide.py`, `templates/`, `modules/` (one package per module), `web/`
-  (shell, API client, thread panel, anchors mirror, theme, vendored KaTeX).
+  `safewrite.py`, `threads/` (thread format, anchors, store, service), `status.py` (who owes
+  what, home cards), `http/` (server + routes), `cli.py`, `check.py`, `guide.py`, `templates/`,
+  `modules/` (one package per module: `reviewer/`, `checkpoints/`), `web/` (shell, API client,
+  thread panel, anchors mirror, theme, vendored KaTeX).
 - `tests/` — pytest, hermetic. `tests/fixtures/example-project/` is the generic example project.
 - `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`).
 - `docs/specs/` — design specs; `docs/plans/` — implementation plans; `docs/api.md` — API + CLI.
@@ -40,6 +41,9 @@ JS tests need `node` (22+); they fail, never skip, when it is missing.
   under the directory named by `[project] plugins`.
 - Module: subclass `modules.base.Module`, decorate with `@module`, set `name`, `title`,
   `default_enabled`, `static_dir` (holding `view.js`), implement `items()` and `item(id)`.
+  Optional: `owes()` (entries for `lectern status`), `home_card()` (a card for the home page),
+  `routes()`, `check()`. The name `home` is reserved.
+- Dates written into records come from `modules/checkpoints/records.today()`; tests patch it.
 
 ## Renaming
 
