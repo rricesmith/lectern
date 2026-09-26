@@ -80,7 +80,7 @@ process.stdout.write(JSON.stringify(out));
 BLOCK_TEXT = """
 import fs from "node:fs";
 """ + FAKE_DOM + """
-const { blockText } = await import("./modules/reviewer/text.js");
+const { blockText } = await import("./web/text.js");
 const { makeAnchor } = await import("./web/anchors.js");
 const input = JSON.parse(fs.readFileSync(process.argv[2], "utf-8"));
 const out = {};
@@ -104,7 +104,7 @@ process.stdout.write(JSON.stringify(out));
 SELECTION = """
 import fs from "node:fs";
 """ + FAKE_DOM + """
-const { anchorFromSelection } = await import("./modules/reviewer/text.js");
+const { anchorFromSelection } = await import("./web/text.js");
 const input = JSON.parse(fs.readFileSync(process.argv[2], "utf-8"));
 const out = {};
 for (const [name, sc] of Object.entries(input)) {
@@ -258,7 +258,9 @@ def test_view_contract_and_styles():
 def test_view_assets_are_served(example_project):
     ctx = load_context(example_project)
     with running_server(ctx) as port:
-        for name, ctype in (("view.js", "text/javascript"), ("text.js", "text/javascript"),
-                            ("view.css", "text/css")):
+        for name, ctype in (("view.js", "text/javascript"), ("view.css", "text/css")):
             status, headers, _ = raw_request(port, "GET", "/modules/reviewer/" + name)
             assert status == 200 and headers["Content-Type"].startswith(ctype)
+        assert raw_request(port, "GET", "/modules/reviewer/text.js")[0] == 404
+        status, headers, _ = raw_request(port, "GET", "/web/text.js")
+        assert status == 200 and headers["Content-Type"].startswith("text/javascript")

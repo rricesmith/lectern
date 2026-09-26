@@ -1,6 +1,7 @@
-/* The browser shell: project header, module navigation, hash router (#/module/item),
-   pane positions across reloads. A module's view is loaded from /modules/<name>/view.js
-   and the shared thread panel is shown beside it. */
+/* The browser shell: project header, module navigation, hash router (#/module/item; #/ is
+   the home page), pane positions across reloads. A module's view is loaded from
+   /modules/<name>/view.js, the home view from /web/home.js, and the shared thread panel is
+   shown beside it. */
 import { api, toast } from "./api.js";
 import { renderMath } from "./math.js";
 import { ThreadPanel } from "./threads.js";
@@ -35,7 +36,15 @@ function makeCtx() {
     project: state.project,
     link: (address) => "#/" + address,
     storageKey,
+    refresh,
   };
+}
+
+/* Re-render the current route in place, e.g. after a write: pane positions are kept, and
+   typed thread drafts survive because the panel persists them. */
+function refresh() {
+  savePanes();
+  return show(parseRoute(location.hash)).catch(fail);
 }
 
 /* Chromium restores the window's scroll position on reload but never an inner scroll
@@ -76,17 +85,15 @@ function finish(message) {
 async function show(route) {
   document.body.dataset.ready = "";
   const modules = state.project.modules;
-  if (!route.module) {
-    if (modules.length) { location.replace("#/" + modules[0].name); return; }
-    return finish("No modules are enabled in this project.");
-  }
-  if (!modules.some((m) => m.name === route.module)) {
-    return finish("No module named “" + route.module + "” is enabled.");
+  const name = route.module || "home";
+  if (name !== "home" && !modules.some((m) => m.name === name)) {
+    return finish("No module named “" + name + "” is enabled.");
   }
   document.querySelectorAll(".modnav a").forEach((a) => {
-    a.classList.toggle("here", a.dataset.module === route.module);
+    a.classList.toggle("here", a.dataset.module === name);
   });
-  const view = (await import("/modules/" + route.module + "/view.js")).default;
+  const url = name === "home" ? "/web/home.js" : "/modules/" + name + "/view.js";
+  const view = (await import(url)).default;
   viewEl.replaceChildren();
   const ctx = makeCtx();
   await view.render(viewEl, route, ctx);
@@ -112,9 +119,9 @@ async function boot() {
   document.title = state.project.title;
   document.querySelector(".brand").textContent = state.project.title;
   const nav = document.querySelector(".modnav");
-  state.project.modules.forEach((m) => {
+  [{ name: "home", title: "Home" }].concat(state.project.modules).forEach((m) => {
     const a = document.createElement("a");
-    a.href = "#/" + m.name;
+    a.href = m.name === "home" ? "#/" : "#/" + m.name;
     a.textContent = m.title;
     a.dataset.module = m.name;
     nav.appendChild(a);

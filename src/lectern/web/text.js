@@ -1,8 +1,9 @@
-/* DOM <-> plain text for the reviewer's text blocks. Offsets are computed over exactly the
-   text the server's Block.text holds: the block's text nodes, excluding math. span.math is
-   skipped whole (rendered or not), and so are .katex-mathml and any aria-hidden subtree, as
-   defence in depth should the KaTeX output option ever change. */
-import { makeAnchor, pidOrdinal } from "../../web/anchors.js";
+/* DOM <-> plain text for commentable text blocks (the reviewer's documents, checkpoint
+   records). Offsets are computed over exactly the text the server's block `text` holds: the
+   block's text nodes, excluding math. span.math is skipped whole (rendered or not), and so
+   are .katex-mathml and any aria-hidden subtree, as defence in depth should the KaTeX output
+   option ever change. */
+import { makeAnchor, pidOrdinal } from "./anchors.js";
 
 export function blockText(el) {
   const walker = document.createTreeWalker(

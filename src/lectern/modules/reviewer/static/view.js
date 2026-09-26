@@ -1,7 +1,7 @@
 /* The reviewer view: every reviewer item on one page -- contents on the left, the document in
    the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
 import { pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
-import { anchorFromSelection, rangeFor, sectionBlocks } from "./text.js";
+import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);

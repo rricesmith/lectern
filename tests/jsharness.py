@@ -1,7 +1,7 @@
 """Run the browser's ES modules under Node for tests.
 
 The JS is copied into a temp tree that mirrors the server's URL layout (web/...,
-modules/reviewer/...) with a package.json marking .js files as ES modules, so the modules'
+modules/<name>/...) with a package.json marking .js files as ES modules, so the modules'
 own relative imports resolve exactly as they do in the browser. A missing `node` FAILS the test
 (it never skips), so a run that could not execute the JS never looks like a pass."""
 from __future__ import annotations
@@ -32,10 +32,10 @@ def stage(tmp: Path) -> Path:
     (tmp / "web").mkdir(parents=True, exist_ok=True)
     for f in WEB.glob("*.js"):
         shutil.copy(f, tmp / "web" / f.name)
-    if REVIEWER_STATIC.is_dir():
-        dest = tmp / "modules" / "reviewer"
+    for static in sorted((PKG / "modules").glob("*/static")):
+        dest = tmp / "modules" / static.parent.name
         dest.mkdir(parents=True, exist_ok=True)
-        for f in REVIEWER_STATIC.glob("*.js"):
+        for f in static.glob("*.js"):
             shutil.copy(f, dest / f.name)
     katex = WEB / "katex" / "katex.min.js"
     if katex.is_file():

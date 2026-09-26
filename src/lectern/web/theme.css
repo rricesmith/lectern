@@ -179,8 +179,44 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
   font: 13px var(--sans);
 }
 
+/* ---- the home page (web/home.js): the first card full width, then a grid of the status
+   panel and the other cards. It scrolls on its own, like every pane. ---- */
+.home {
+  height: 100%; min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px 0;
+}
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  padding: 16px 18px; box-shadow: var(--shadow); min-width: 0;
+}
+.home-main { margin-bottom: 18px; }
+.home-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 18px; align-items: start;
+}
+.card-title {
+  font: 600 11.5px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--ink-dim); margin: 0 0 10px;
+}
+.card-empty, .owes-none { color: var(--ink-dim); font-size: 13px; margin: 0; }
+.card-rows, .owes-list { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+.card-rows li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; min-width: 0; }
+.card-rows .row-label { text-decoration: none; min-width: 0; overflow-wrap: anywhere; }
+.row-detail { color: var(--ink-dim); font-size: 12px; }
+.card .count { margin-left: auto; color: var(--accent-2); font-size: 12px;
+  font-variant-numeric: tabular-nums; }
+.owes-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.owes-col h3 { font: 600 14px/1.4 var(--sans); margin: 0 0 6px; }
+.owes-name { font-weight: 400; color: var(--ink-dim); font-size: 12.5px; }
+.owes-list li { margin-bottom: 6px; line-height: 1.45; overflow-wrap: anywhere; }
+.owes-list a { color: var(--ink); text-decoration: none; }
+.owes-list a:hover { color: var(--accent); }
+
 /* Narrow: one flowing column; the page scrolls again and the panes do not. */
 @media (max-width: 1100px) {
   .app { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; padding: 0 24px 24px; }
   .view, .thread-panel { overflow: visible; padding: 0; }
+  .home { height: auto; overflow: visible; padding: 0; }
 }

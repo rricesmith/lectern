@@ -9,8 +9,8 @@ fixtures or docs. Paper- or project-specific behaviour belongs in the adopting p
 - `src/lectern/` — the package. `config.py`, `plugins.py`, `context.py`, `address.py`,
   `safewrite.py`, `threads/` (thread format, anchors, store, service), `status.py` (who owes
   what, home cards), `http/` (server + routes), `cli.py`, `check.py`, `guide.py`, `templates/`,
-  `modules/` (one package per module: `reviewer/`, `checkpoints/`), `web/` (shell, API client,
-  thread panel, anchors mirror, theme, vendored KaTeX).
+  `modules/` (one package per module: `reviewer/`, `checkpoints/`), `web/` (shell, home page,
+  API client, thread panel, shared text layer `text.js`, anchors mirror, theme, vendored KaTeX).
 - `tests/` — pytest, hermetic. `tests/fixtures/example-project/` is the generic example project.
 - `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`).
 - `docs/specs/` — design specs; `docs/plans/` — implementation plans; `docs/api.md` — API + CLI.
