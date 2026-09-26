@@ -12,13 +12,15 @@ item, commit) is a commentable text block, rendered by the reviewer's escaping i
 """
 from __future__ import annotations
 
+import urllib.parse
 from pathlib import Path
 
 from ...address import parse_address, valid_item_id
 from ...errors import BadRequest, ConfigError, LecternError, NotFound
 from ...files import relative_to_root
+from ...http.server import json_response
 from ...plugins import module
-from ..base import Module
+from ..base import Module, Route
 from ..reviewer.documents import html_text
 from ..reviewer.figures import caption_html
 from . import records
@@ -231,3 +233,74 @@ class CheckpointsModule(Module):
             problems.extend(rdr.check())
         problems.extend(self._collect()[1])
         return problems
+
+    # -- writes: shared by the HTTP routes and the CLI; each returns the item after it ----
+    def _writer(self):
+        if not getattr(self.reader, "writable", False):
+            raise BadRequest("this project's checkpoint reader is read-only")
+        return self.reader
+
+    def _record_id(self, item_id) -> str:
+        if not isinstance(item_id, str):
+            raise NotFound(f"no item checkpoints/{item_id}")
+        rec, rdr = self.resolve(item_id)
+        if rec.history or rdr is not self.reader:
+            raise BadRequest(f"checkpoints/{rec.id} is a history item and read-only")
+        return rec.id
+
+    def create(self, draft, author) -> dict:
+        return self.item(self._writer().create(draft, author).id)
+
+    def acknowledge(self, item_id, author, sha) -> dict:
+        item_id = self._record_id(item_id)
+        self._writer().acknowledge(item_id, author, sha)
+        return self.item(item_id)
+
+    def decide(self, item_id, n: int, verdict, author, sha, reason=None) -> dict:
+        item_id = self._record_id(item_id)
+        self._writer().decide(item_id, n, verdict, author, reason, sha)
+        return self.item(item_id)
+
+    def mark_applied(self, item_id, n: int, author, sha, note=None) -> dict:
+        item_id = self._record_id(item_id)
+        self._writer().applied(item_id, n, author, note, sha)
+        return self.item(item_id)
+
+    # -- HTTP -----------------------------------------------------------------------------
+    def routes(self) -> list:
+        base = "/api/checkpoints"
+        return [Route("POST", base, self._post_new),
+                Route("POST", base + r"/([^/]+)/ack", self._post_ack),
+                Route("POST", base + r"/([^/]+)/decisions/([0-9]+)", self._post_decide),
+                Route("POST", base + r"/([^/]+)/decisions/([0-9]+)/applied",
+                      self._post_applied)]
+
+    def _author(self, body: dict, required: bool = False) -> str:
+        author = body.get("author")
+        if author is None:
+            if required:
+                raise BadRequest("author: required (the agent who applied the decision)")
+            return self.ctx.config.reviewer.key
+        if not isinstance(author, str) or author not in self.ctx.people:
+            raise BadRequest(f"author: {author!r} is not in [people]")
+        return author
+
+    def _post_new(self, req, _m):
+        return json_response({"item": self.create(req.body.get("draft"),
+                                                  self._author(req.body))})
+
+    def _post_ack(self, req, m):
+        return json_response({"item": self.acknowledge(
+            urllib.parse.unquote(m.group(1)), self._author(req.body), req.body.get("sha"))})
+
+    def _post_decide(self, req, m):
+        body = req.body
+        return json_response({"item": self.decide(
+            urllib.parse.unquote(m.group(1)), int(m.group(2)), body.get("verdict"),
+            self._author(body), body.get("sha"), body.get("reason"))})
+
+    def _post_applied(self, req, m):
+        body = req.body
+        return json_response({"item": self.mark_applied(
+            urllib.parse.unquote(m.group(1)), int(m.group(2)),
+            self._author(body, required=True), body.get("sha"), body.get("note"))})
