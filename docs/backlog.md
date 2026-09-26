@@ -17,6 +17,11 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
 
 ### Backlog
 
+- **F1's fault isolation also covers the main reader** (`module.py` `_collect()`): the
+  `try/except Exception` is not gated on history readers, so a failing main reader's records
+  vanish with only a stderr trace and a `check` problem. That is harmless today
+  (`MarkdownCheckpoints.entries()` already skips unreadable files), but it is untested. Either
+  gate it on history readers or add a test that pins the wider behaviour.
 - **The record id comes from front matter, not the file stem.**
   - `records.py:231` prefers the front-matter id over the file stem.
   - `acknowledge` writes through `rec.source`, while `decide` and `applied` write through
