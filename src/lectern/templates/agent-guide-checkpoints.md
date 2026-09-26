@@ -26,6 +26,8 @@ Trigger: the end of a working session, or when the reviewer asks for one.
    - A decision the reviewer has not approved is `proposed`. Record one as approved
      (`"state": "approved", "by": "{{reviewer}}"`) only if the reviewer approved it in this
      session.
+   - Checkpoint text renders `$…$` as math, so never write a bare `$` for money or anything
+     else non-math — write "USD 40", not "$40".
 4. Commit the record, and push if the project keeps a remote. **Do not stop to ask.** The
    reviewer reviews the committed checkpoint afterwards, and a revert is the safety net.
 5. End with one line: *"Checkpoint complete — review it on the home page (checkpoint `<id>`,

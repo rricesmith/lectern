@@ -66,7 +66,8 @@ def test_guide_is_generated_from_an_existing_config(example_project, capsys):
                      "checkpoint applied <id> <n> --as AI",
                      "| `python -m lectern checkpoint ack …, checkpoint decide …` | the reviewer's acts",
                      "is not evidence", "Do not stop to ask", "\"by\": \"AB\"",
-                     "Checkpoint complete — review it on the home page"):
+                     "Checkpoint complete — review it on the home page",
+                     "renders `$…$` as math", "never write a bare `$`"):
         assert expected in guide, expected
     assert "never hand-edit" not in guide.lower()
     ctx = load_context(example_project)
@@ -93,7 +94,8 @@ def test_agent_guide_shows_a_junction_root_by_its_own_name_not_an_absolute_path(
 
 def test_agent_guide_has_no_checkpoint_parts_without_the_module(notes_project):
     guide = render_agent_guide(load_context(notes_project))
-    for absent in ("checkpoint", "Checkpoint", "lectern status", "records |"):
+    for absent in ("checkpoint", "Checkpoint", "lectern status", "records |",
+                   "renders `$…$` as math"):
         assert absent not in guide, absent
     assert "to see what you owe.\n\n### Reply to waiting threads" in guide
     assert "| start a thread |\n\n**Pass `--sha`**" in guide

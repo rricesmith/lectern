@@ -5,15 +5,19 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
 
 ## From the P2 final review (2026-09-26)
 
-### Waiting on the project owner's decision
+### Done
 
-- **Per-module isolation in `status()`/`home()` (review I1, option C).** Catch each module's
-  `owes()`/`home_card()` failure, log it to the console, add
-  `errors: [{module, error}]` to `/api/status` with a CLI warning line, and emit an error card
-  `{module, title, error}`. In `home.js` `renderCard`, wrap `homeCard` in try/catch and render the
-  error inside that card. This is a spec change (§5 shapes), so it is not done without approval.
-- **`$` in checkpoint text renders as math (plan decision 3).** For example, "cut cost from $40
-  to $12". Options: accept it and document it in the guide, or support `\$`.
+- **Per-module isolation in `status()`/`home()` (review I1, option C).** Owner-approved (decision
+  2 of checkpoint 2026-09-26-a) and implemented on branch `apply-p2-decisions`: `status()`/`home()`
+  catch each module's `owes()`/`home_card()` failure, log it to stderr, add
+  `errors: [{module, error}]` to `/api/status`/`lectern status` (with a CLI warning line per
+  entry), and emit an error card `{module, title, error}` in `/api/home`. `home.js`'s `renderCard`
+  renders that card generically without calling the module's `homeCard`, and separately wraps a
+  successful `homeCard(el, card, ctx)` call in try/catch so a client-side throw shows inline
+  instead of taking down the rest of the home page. Spec `2026-09-26-p2-checkpoints-design.md` §4.4/§5/§10 amended.
+- **`$` in checkpoint text renders as math (plan decision 3).** Owner-approved (decision 3 of
+  checkpoint 2026-09-26-a): no rendering change; documented in
+  `templates/agent-guide-checkpoints.md` and spec §8 on branch `apply-p2-decisions`.
 
 ### Backlog
 

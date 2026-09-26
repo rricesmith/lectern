@@ -272,19 +272,22 @@ Both hooks below are optional and default to "nothing".
     recent: [<up to 5 summary items>]}`.
   - **Reviewer card:** `{module, title, rows: [{label, detail, address, badges}]}`, one row per
     document with its status and open-thread badge.
+  - **Error card:** `{module, title, error}` when the module's own `home_card()` raised — see
+    "Module failure isolation" under §5.
 
 ## 5. Status and the home page (core)
 
 **`lectern status` and `GET /api/status`** return who owes what:
 
 ```
-{ people: [{key, name, role, owes: [{kind, what, address, count?}]}] }
+{ people: [{key, name, role, owes: [{kind, what, address, count?}]}], errors: [{module, error}] }
 ```
 
 - **Thread owes** come first. They are grouped by item (`kind: "threads"`, `count`, and `what` =
   "<n> thread(s) on <item title>"), from `list_threads(waiting_on=P)` over every item.
 - **Module owes** follow, taken from every enabled module's `owes()`.
 - A person who owes nothing is listed with an empty list.
+- **`errors`** is always present, empty when nothing failed — see "Module failure isolation" below.
 
 **`GET /api/home`** returns `{status, cards: [card per enabled module, in nav order]}`.
 
@@ -295,12 +298,33 @@ Both hooks below are optional and default to "nothing".
 - The home view is core (`web/home.js`). It renders the first card full width, then a grid of the
   status panel ("Who owes what", one column per person) and the remaining cards.
 - **Card rendering:** a module whose `view.js` exports `homeCard(el, card, ctx)` renders its own
-  card. Otherwise the shell renders the generic `rows` shape.
+  card. Otherwise the shell renders the generic `rows` shape. A card carrying `error` (see below)
+  is rendered as a generic error card instead — its own `homeCard` is never called.
 - **`homeCard` may return hooks** `{threadTargets, locate, selectionAnchor, orderKey}`. The home
   view merges them, so the checkpoints card keeps anchored comments and click-sync on the home page
   itself.
 - A project without the checkpoints module still gets a home page: the status panel plus the other
   cards.
+
+**Module failure isolation (amended 2026-09-26: module failure isolation, owner-approved decision
+2 of checkpoint 2026-09-26-a).** A module's `owes()` or `home_card()` can raise. Core catches each
+call per module, logs the exception to the console (stderr), and keeps going with the other
+modules — one broken module never takes down `status`, `/api/status`, the home page or
+`lectern status`.
+
+- An `owes()` failure is dropped from the aggregation and recorded as `{module, error}` in the
+  `errors` list above (`error` is a short string: exception type + message). The other modules'
+  owes, and all thread owes, are unaffected.
+- A `home_card()` failure yields an error card `{module, title, error}` at that module's position
+  in `/api/home`'s `cards`, in place of its normal card; the other cards render normally. `title`
+  is the module's own title, the same one its cards otherwise carry.
+- In the browser, `web/home.js`'s `renderCard` renders a card with `error` as a generic error card
+  (module title/name and the error text) without importing or calling the module's `view.js`.
+  Otherwise it calls the module's own `homeCard(el, card, ctx)` and, if that throws client-side
+  (a bug in the module's own rendering code, not a server-side failure), shows the error inside
+  the card the module had already started drawing. Either way the rest of the home page renders.
+- `lectern status`'s human output prints one warning line per entry in `errors`; `--json` output
+  carries the `errors` list as-is.
 
 ## 6. The checkpoints views
 
@@ -373,6 +397,9 @@ for one.
      the file or output it verified. A number cites the file it was read from.
    - A decision the reviewer has not approved is `proposed`. Record one as approved (with `by`)
      only if the reviewer approved it in this session.
+   - Checkpoint text renders `$…$` as math, so never write a bare `$` for money or anything else
+     non-math — write "USD 40", not "$40". (Amended 2026-09-26: `$…$` renders as math, owner-approved
+     decision 3 of checkpoint 2026-09-26-a.)
 4. Commit the record, and push if the project keeps a remote. **Do not stop to ask.** The reviewer
    reviews the committed checkpoint afterwards, and a revert is the safety net.
 5. End with one line: *"Checkpoint complete — review it on the home page (checkpoint `<id>`, dated
@@ -402,6 +429,12 @@ for one.
 - **Plugins and the guide:** the `journal-log` history plugin; the guide renders the checkpoint
   actions only when the module is enabled.
 - **Parity:** the reviewer unchanged after the `text.js` move (the existing suite).
+- **Module failure isolation (added 2026-09-26, decision 2):** a module whose `owes()` raises
+  still lets the other modules' owes through and reports one `errors` entry; a module whose
+  `home_card()` raises yields an error card in its place with the other cards intact; the
+  no-failure case yields an empty `errors` list; `lectern status`'s human output prints the
+  warning line and `--json` carries `errors`. `web/home.js`'s `renderCard`/`runHomeCard` are
+  covered under the Node harness (`tests/test_web_shell.py`).
 
 **Example project fixture:**
 
