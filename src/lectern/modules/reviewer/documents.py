@@ -137,6 +137,16 @@ class _Tagger(HTMLParser):
         self._emit()
 
 
+def html_text(fragment: str) -> str:
+    """The text the browser's blockText() reads from an inline HTML fragment placed inside one
+    block element: its text nodes in order, entities decoded, span.math excluded. The same
+    _Tagger that computes Block.text for documents, so the two can never disagree."""
+    tagger = _Tagger("x")
+    tagger.feed("<span>" + fragment + "</span>")
+    tagger.close()
+    return tagger.blocks[0].text if tagger.blocks else ""
+
+
 def _prepare(raw: str) -> str:
     raw = raw.replace("\r\n", "\n")
     raw = RE_FRONTMATTER.sub("", raw, count=1)

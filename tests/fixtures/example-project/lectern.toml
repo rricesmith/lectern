@@ -14,6 +14,17 @@ role = "agent"
 project = "."
 figures = "figures"
 
+[modules.checkpoints]
+enabled = true
+dir = "checkpoints"
+
+[[modules.checkpoints.history]]
+reader = "journal-log"
+source = "journal.md"
+
+[modules.checkpoints.threads]
+live = "checkpoints/{item}-review.md"
+
 [modules.reviewer]
 enabled = true
 reader = "markdown-documents"

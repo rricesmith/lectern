@@ -54,7 +54,13 @@ class Module:
         return self._store
 
     def home_card(self):
+        """A card for the home page ({module, title, ...}), or None for no card."""
         return None
+
+    def owes(self) -> list:
+        """What people owe on this module's items, beyond open threads:
+        [{"who", "what", "address", "kind"}] (kinds "decide" and "apply" also carry "n")."""
+        return []
 
     def check(self) -> list:
         return []
