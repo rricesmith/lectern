@@ -21,6 +21,17 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
 
 ### Backlog
 
+- **The project-mode browser check depends on the real project's decision state.** Checks (2c)
+  Approve, (2d) Reject-with-reason and (2h) 409-toast need a `[proposed]` decision in the latest
+  real checkpoint; once the reviewer has decided them all, `run_check.py --project …` reports 3
+  failures with no code change (seen 2026-09-26 on the first adopting project, identical on main
+  39df83b and on 98515b3). Fix: in project mode, seed the throwaway copy with a synthetic latest
+  record that carries one proposed decision, or skip those three checks with a stated reason
+  when the latest record has none.
+- **Error cards have no browser check.** Both `home.js` branches are covered only by the Node
+  harness test (`test_web_shell.py::test_home_card_error_isolation`); an end-to-end check needs a
+  broken-module fixture that `run_check.py` can load without changing the example project's card
+  list.
 - **F1's fault isolation also covers the main reader** (`module.py` `_collect()`): the
   `try/except Exception` is not gated on history readers, so a failing main reader's records
   vanish with only a stderr trace and a `check` problem. That is harmless today
