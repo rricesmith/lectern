@@ -28,8 +28,17 @@
      (w) a stale create-sha 409 refreshes and retries, posting exactly once
      (x) a reply whose thread got archived away restores as an unsent notice, not misplaced
      (y) a reply box's Cancel button clears it, and it does not return after a reload
+     (2a) the home page renders the latest checkpoint, the status panel and the reviewer card
+     (2b) Acknowledge persists across a reload                 (2b-2h: only when the project
+     (2c) Approve moves a decision from the reviewer's owes     enables the checkpoints module)
+          to the agent's
+     (2h) a 409 on a checkpoint write shows the checkpoint toast and re-renders
+     (2d) Reject with a reason writes the reason
+     (2e) a double-click comment on a record line lands in the thread file and the panel
+     (2f) a history item shows no buttons
+     (2g) the checkpoint list shows every item, newest first, with its status
      (g) under 1100 px: one column, a card click scrolls the window
-     (no uncaught page errors)
+     (no uncaught page errors: reviewer, home, list and record pages)
 
      node check.js <url> <screenshot-dir> <primary-item> <secondary-item> <project-dir>       */
 const { spawn } = require('child_process');
@@ -239,6 +248,23 @@ window.__rc = {
   group(id) { return document.querySelector('.thread-group[data-address="reviewer/' + id + '"]'); },
   anchorOf(card) { try { return JSON.parse(card.dataset.anchor || '{}') || {}; } catch (e) { return {}; } },
   reset() { getSelection().removeAllRanges(); document.getElementById('expand-all').click(); },
+};
+window.__cp = {
+  async until(fn, ms) {
+    const end = Date.now() + (ms || 5000);
+    while (Date.now() < end) {
+      const value = fn();
+      if (value) return value;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    return null;
+  },
+  owes(person) {
+    const col = document.querySelector('.status-card .owes-col[data-person="' + person + '"]');
+    return col ? [...col.querySelectorAll('li')].map(li => ({ kind: li.dataset.kind,
+      n: li.dataset.n || null, href: li.querySelector('a').getAttribute('href') })) : [];
+  },
+  item(id) { return fetch('/api/checkpoints/items/' + encodeURIComponent(id)).then(r => r.json()); },
 };
 true`;
 
@@ -1132,6 +1158,281 @@ async function checkReplyCancelClearsStorage(cdp, report) {
   }
 }
 
+/* ------------------------------------------------------ P2: the home page and checkpoints
+   These navigate by hash. go() clears body[data-ready] first, so waitReady() waits for the
+   NEW render, and re-renders the current route when the hash is already the one wanted. A
+   write re-renders through ctx.refresh(), which also sets data-ready again when it is done. */
+
+async function go(cdp, hash) {
+  await evaluate(cdp, `(() => {
+    document.body.dataset.ready = '';
+    if (location.hash === ${JSON.stringify(hash)}) window.dispatchEvent(new HashChangeEvent('hashchange'));
+    else location.hash = ${JSON.stringify(hash)};
+    return true;
+  })()`);
+  await waitReady(cdp);
+  await sleep(200);
+}
+
+async function checkHome(cdp, report) {
+  const name = '(2a) the home page renders the latest checkpoint, the status panel and the reviewer card';
+  try {
+    await go(cdp, '#/');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.home .status-card'));
+      const project = await (await fetch('/api/project')).json();
+      const names = project.modules.map(m => m.name);
+      const detail = {
+        cols: [...document.querySelectorAll('.status-card .owes-col')].map(c => c.dataset.person),
+        people: project.people.map(p => p.key),
+        homeNav: !!document.querySelector('.modnav a[data-module="home"].here'),
+      };
+      let ok = JSON.stringify(detail.cols) === JSON.stringify(detail.people) && detail.homeNav;
+      if (names.includes('reviewer')) {
+        const card = document.querySelector('.home section.card[data-module="reviewer"]');
+        detail.reviewerRows = card ? card.querySelectorAll('.card-rows li').length : 0;
+        ok = ok && detail.reviewerRows > 0;
+      }
+      if (names.includes('checkpoints')) {
+        const latest = await __cp.item('latest');
+        const main = document.querySelector('.home > .home-main');
+        const rec = main && main.querySelector('article.cp-record.compact');
+        detail.latest = latest.id;
+        detail.shown = rec ? rec.dataset.id : null;
+        detail.folded = rec ? [...rec.querySelectorAll('details.cp-section')].map(d => d.dataset.section) : [];
+        detail.panelGroup = !!document.querySelector('#thread-panel .thread-group[data-address="' + latest.address + '"]');
+        detail.highlights = rec ? rec.querySelectorAll('.hl').length : 0;
+        ok = ok && main.dataset.module === 'checkpoints' && detail.shown === latest.id &&
+          JSON.stringify(detail.folded) === '["done","next","commits"]' && detail.panelGroup;
+      }
+      return { ok, detail };
+    })()`);
+    report(name, res);
+    await shot(cdp, '2a-home.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkAcknowledge(cdp, report) {
+  const name = '(2b) Acknowledge persists across a reload';
+  try {
+    await go(cdp, '#/');
+    const clicked = await evaluate(cdp, `(async () => {
+      const btn = await __cp.until(() => document.querySelector('.home-main .cp-ack'));
+      if (!btn) return { ok: false, detail: 'no Acknowledge button on the home card' };
+      document.body.dataset.ready = '';
+      btn.click();
+      return { ok: true };
+    })()`);
+    if (!clicked.ok) { report(name, clicked); return; }
+    await waitReady(cdp);
+    await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
+    const res = await evaluate(cdp, `(async () => {
+      const project = await (await fetch('/api/project')).json();
+      const head = await __cp.until(() => document.querySelector('.home-main .cp-head'));
+      const chip = head && head.querySelector('.cp-chip');
+      const item = await __cp.item('latest');
+      const detail = { chip: chip ? chip.dataset.state : null,
+        button: !!(head && head.querySelector('.cp-ack')), acknowledged: item.acknowledged };
+      return { ok: detail.chip === 'acknowledged' && !detail.button && !!item.acknowledged &&
+        item.acknowledged.by === project.reviewer, detail };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkApprove(cdp, report) {
+  const name = "(2c) Approve moves a decision out of the reviewer's owes and into the agent's";
+  try {
+    await go(cdp, '#/');
+    const setup = await evaluate(cdp, `(async () => {
+      const project = await (await fetch('/api/project')).json();
+      const agent = (project.people.find(p => p.role === 'agent') || {}).key;
+      const latest = await __cp.item('latest');
+      const li = await __cp.until(() => document.querySelector('.home-main li.cp-decision[data-state="proposed"]'));
+      if (!li || !agent) return { ok: false, detail: 'no proposed decision on the home card, or no agent' };
+      const n = li.dataset.n, href = '#/' + latest.address;
+      const count = (person, kind) => __cp.owes(person).filter(o => o.kind === kind && o.n === n && o.href === href).length;
+      const before = { reviewer: count(project.reviewer, 'decide'), agent: count(agent, 'apply') };
+      document.body.dataset.ready = '';
+      li.querySelector('.cp-approve').click();
+      return { ok: true, n, href, reviewer: project.reviewer, agent, before };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await waitReady(cdp);
+    const res = await evaluate(cdp, `(async () => {
+      const n = ${JSON.stringify(setup.n)}, href = ${JSON.stringify(setup.href)};
+      const count = (person, kind) => __cp.owes(person).filter(o => o.kind === kind && o.n === n && o.href === href).length;
+      const li = await __cp.until(() => document.querySelector('.home-main li.cp-decision[data-n="' + n + '"]'));
+      return { detail: { reviewer: count(${JSON.stringify(setup.reviewer)}, 'decide'),
+        agent: count(${JSON.stringify(setup.agent)}, 'apply'), state: li ? li.dataset.state : null } };
+    })()`);
+    res.detail.before = setup.before;
+    res.ok = setup.before.reviewer === 1 && setup.before.agent === 0 &&
+      res.detail.reviewer === 0 && res.detail.agent === 1 && res.detail.state === 'approved';
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkConflictToast(cdp, report) {
+  const name = '(2h) a 409 on a checkpoint write shows the checkpoint toast and re-renders';
+  try {
+    const latest = await evaluate(cdp, `__cp.item('latest').then(i => i.id)`);
+    await go(cdp, '#/checkpoints/' + latest);
+    const res = await evaluate(cdp, `(async () => {
+      const li = await __cp.until(() => document.querySelector('.cp-page li.cp-decision[data-state="proposed"]'));
+      if (!li) return { ok: false, detail: 'no proposed decision on the record page' };
+      const n = li.dataset.n;
+      // Answer every POST with a 409 (nothing is written); reads go through.
+      const realFetch = window.fetch;
+      let posts = 0;
+      window.fetch = function (u, init) {
+        if (init && init.method === 'POST') {
+          posts++;
+          return Promise.resolve({ status: 409, ok: false, json: () => Promise.resolve({}) });
+        }
+        return realFetch(u, init);
+      };
+      document.body.dataset.ready = '';
+      li.querySelector('.cp-approve').click();
+      const rerendered = await __cp.until(() => document.body.dataset.ready === '1' && !li.isConnected);
+      window.fetch = realFetch;
+      const toasts = [...document.querySelectorAll('.toast')].map(t => t.textContent);
+      const again = document.querySelector('.cp-page li.cp-decision[data-n="' + n + '"]');
+      const detail = { posts, rerendered: !!rerendered, toasts, state: again ? again.dataset.state : null };
+      return { ok: posts === 1 && detail.rerendered && detail.state === 'proposed' &&
+        toasts.includes('This checkpoint changed on disk — showing the current version.'), detail };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkReject(cdp, report) {
+  const name = '(2d) Reject with a reason writes the reason';
+  const REASON = 'keep it for now (check 2d)';
+  try {
+    const latest = await evaluate(cdp, `__cp.item('latest').then(i => i.id)`);
+    await go(cdp, '#/checkpoints/' + latest);
+    const setup = await evaluate(cdp, `(async () => {
+      const li = await __cp.until(() => document.querySelector('.cp-page li.cp-decision[data-state="proposed"]'));
+      if (!li) return { ok: false, detail: 'no proposed decision left on the record page' };
+      li.querySelector('.cp-reject').click();
+      const input = await __cp.until(() => li.querySelector('.cp-reason-box input'));
+      if (!input) return { ok: false, detail: 'Reject did not open a reason field' };
+      input.value = ${JSON.stringify(REASON)};
+      document.body.dataset.ready = '';
+      li.querySelector('.cp-reject-confirm').click();
+      return { ok: true, n: li.dataset.n };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await waitReady(cdp);
+    const res = await evaluate(cdp, `(async () => {
+      const n = ${JSON.stringify(setup.n)};
+      const item = await __cp.item(${JSON.stringify(latest)});
+      const d = item.decisions.find(x => String(x.n) === n);
+      const li = await __cp.until(() => document.querySelector('.cp-page li.cp-decision[data-n="' + n + '"][data-state="rejected"]'));
+      const chip = li && li.querySelector('.cp-chip');
+      const detail = { state: d && d.state, reason: d && d.reason, chip: chip ? chip.textContent : null };
+      return { ok: detail.state === 'rejected' && detail.reason === ${JSON.stringify(REASON)} &&
+        !!detail.chip && detail.chip.includes(${JSON.stringify(REASON)}), detail };
+    })()`);
+    report(name, res);
+    await shot(cdp, '2d-record.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkDblclickComment(cdp, report) {
+  const name = '(2e) a double-click comment on a record line lands in the thread file and the panel';
+  const TEXT = 'a double-click comment on a record line (check 2e)';
+  try {
+    const latest = await evaluate(cdp, `__cp.item('latest').then(i => ({ id: i.id, address: i.address }))`);
+    await go(cdp, '#/checkpoints/' + latest.id);
+    const setup = await evaluate(cdp, `(async () => {
+      const block = await __cp.until(() => document.querySelector('.cp-page section[data-section="next"] [data-pid]'));
+      if (!block) return { ok: false, detail: 'no Next block on the record page' };
+      block.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const draft = await __cp.until(() => document.querySelector('#thread-panel .thread.draft'));
+      if (!draft) return { ok: false, detail: 'the double-click opened no draft' };
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TEXT)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, pid: block.dataset.pid, draftAddress: draft.dataset.address,
+               draftPid: draft.dataset.targetPid };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    // Save writes the thread, then the panel reloads the page.
+    await loadAndPrepare(cdp, () => evaluate(cdp,
+      `(() => { document.querySelector('#thread-panel .thread.draft .save').click(); return true; })()`));
+    const res = await evaluate(cdp, `(async () => {
+      const data = await (await fetch('/api/threads?target=' + encodeURIComponent(${JSON.stringify(latest.address)}))).json();
+      const onDisk = data.threads.filter(t => t.entries.length &&
+        t.entries[t.entries.length - 1].text === ${JSON.stringify(TEXT)});
+      const card = await __cp.until(() => [...document.querySelectorAll('#thread-panel .thread')]
+        .find(c => c.textContent.includes(${JSON.stringify(TEXT)})));
+      return { detail: { onDisk: onDisk.length, pid: onDisk.length ? onDisk[0].anchor.pid : null,
+        file: onDisk.length ? onDisk[0].file : null, inPanel: !!card } };
+    })()`);
+    res.detail.expected = setup;
+    res.ok = setup.draftAddress === latest.address && setup.draftPid === setup.pid &&
+      res.detail.onDisk === 1 && res.detail.pid === setup.pid && res.detail.inPanel;
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkHistoryReadOnly(cdp, report) {
+  const name = '(2f) a history item shows no buttons';
+  try {
+    const id = await evaluate(cdp, `fetch('/api/checkpoints/items').then(r => r.json())
+      .then(items => (items.find(i => i.history) || {}).id || null)`);
+    if (!id) { console.log('SKIP  ' + name + '  (this project has no history items)'); return; }
+    await go(cdp, '#/checkpoints/' + id);
+    const res = await evaluate(cdp, `(async () => {
+      const rec = await __cp.until(() => document.querySelector('.cp-page article.cp-record'));
+      const chip = rec && rec.querySelector('.cp-head .cp-chip');
+      const detail = { id: rec ? rec.dataset.id : null,
+        history: !!(rec && rec.classList.contains('history')),
+        buttons: rec ? rec.querySelectorAll('button').length : -1,
+        chip: chip ? chip.dataset.state : null };
+      return { ok: detail.id === ${JSON.stringify(id)} && detail.history && detail.buttons === 0 &&
+        detail.chip === 'history', detail };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkList(cdp, report) {
+  const name = '(2g) the checkpoint list shows every item, newest first, with its status';
+  try {
+    await go(cdp, '#/checkpoints');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.cp-page .cp-list'));
+      const items = await (await fetch('/api/checkpoints/items')).json();
+      const rows = [...document.querySelectorAll('.cp-page .cp-list > li.cp-row')].map(li => ({
+        id: li.dataset.id, chip: (li.querySelector('.cp-chip') || {}).textContent }));
+      const ok = rows.length === items.length && rows.length > 0 &&
+        rows.every((r, i) => r.id === items[i].id && r.chip === items[i].status);
+      return { ok, detail: { rows: rows.map(r => r.id + ':' + r.chip) } };
+    })()`);
+    report(name, res);
+    await shot(cdp, '2g-list.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -1169,6 +1470,25 @@ async function checkReplyCancelClearsStorage(cdp, report) {
     await checkCreateRetrySucceedsPostingExactlyOnce(cdp, report);
     await checkArchivedReplyBecomesUnsentThenDiscardable(cdp, report);
     await checkReplyCancelClearsStorage(cdp, report);
+
+    // P2: the home page for every project; the checkpoint views where the module is enabled.
+    await checkHome(cdp, report);
+    const modules = await evaluate(cdp,
+      `fetch('/api/project').then(r => r.json()).then(p => p.modules.map(m => m.name))`);
+    if (modules.includes('checkpoints')) {
+      await checkAcknowledge(cdp, report);
+      await checkApprove(cdp, report);
+      await checkConflictToast(cdp, report);
+      await checkReject(cdp, report);
+      await checkDblclickComment(cdp, report);
+      await checkHistoryReadOnly(cdp, report);
+      await checkList(cdp, report);
+    } else {
+      console.log('SKIP  (2b)-(2h) the checkpoints module is not enabled in this project');
+    }
+    // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
+    await go(cdp, '#/reviewer');
+    await ensureSettled(cdp);
 
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await sleep(300);
