@@ -61,7 +61,7 @@ def test_guide_is_generated_from_an_existing_config(example_project, capsys):
                      "`checkpoints/{item}-review.md`",
                      "3. `python -m lectern status`: what you owe",
                      "4. `python -m lectern checkpoint show latest`",
-                     "| `python -m lectern checkpoint new --as AI --input draft.json` |",
+                     "| `python -m lectern checkpoint new --as AI --input -` |",
                      "### Apply approved decisions", "### Checkpoint\n",
                      "checkpoint applied <id> <n> --as AI",
                      "| `python -m lectern checkpoint ack …, checkpoint decide …` | the reviewer's acts",

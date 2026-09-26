@@ -3,6 +3,60 @@
 Known follow-ups from the P1 reviews, not yet scheduled. Newest phase first. Each item names where the
 problem is and the proposed fix. Promote an item into a phase plan when it is picked up.
 
+## From the P2 final review (2026-09-26)
+
+### Waiting on the project owner's decision
+
+- **Per-module isolation in `status()`/`home()` (review I1, option C).** Catch each module's
+  `owes()`/`home_card()` failure, log it to the console, add
+  `errors: [{module, error}]` to `/api/status` with a CLI warning line, and emit an error card
+  `{module, title, error}`. In `home.js` `renderCard`, wrap `homeCard` in try/catch and render the
+  error inside that card. This is a spec change (§5 shapes), so it is not done without approval.
+- **`$` in checkpoint text renders as math (plan decision 3).** For example, "cut cost from $40
+  to $12". Options: accept it and document it in the guide, or support `\$`.
+
+### Backlog
+
+- **The record id comes from front matter, not the file stem.**
+  - `records.py:231` prefers the front-matter id over the file stem.
+  - `acknowledge` writes through `rec.source`, while `decide` and `applied` write through
+    `_path(item_id)`.
+  - So a hand-edited front-matter id that differs from the stem yields live buttons that 404.
+  - Fix: in `markdown-checkpoints` the stem is the id, or every write goes through `rec.source`.
+- **Parse and edit disagree on decision lines.**
+  - `_bullets` accepts `-  [proposed]` (two spaces).
+  - `decide` requires an exact `- [proposed] `.
+  - Fix: one shared matcher for parse and both edits. This also resolves the decide/applied
+    marker-check asymmetry.
+- **`owes()` checks reader identity instead of `writable`** (`module.py:201`, spec §4.4 "any
+  writable record").
+- **`status.py:31` runs `list_threads` once per person;** a single scan grouped by `waiting_on`
+  would do.
+- **`status()` passes only `n` through from module owes;** pass every key except `who`, so that
+  P3/P4 owes entries can carry fields without a core change.
+- **`cli.py` is 427 lines;** split the checkpoint commands into their own module when P3 adds
+  commands.
+- **`serialize()` with an empty summary emits a double blank line** (unreachable through
+  `new`).
+- **`Decision.to_json` has no direct test.**
+- **The reader has a dead `self.where` attribute;** `path_in_root` resolves and stats twice.
+- **`home_card`/`owes` call `_collect()` twice per request.**
+- **`status._title` does not guard `parse_address`;** `routes.py` has needless local imports.
+- **HTTP: author is validated before the id** (a 400 masks a 404); the read-only `_writer` 400
+  names no field; no HTTP test sends malformed body types.
+- **CLI:** `_sha_for` builds the full item just to read its sha (`module.resolve(id)[0].sha`
+  would do); `list` prints "no checkpoints" and then runs an empty loop.
+- **Guide:** the session-start steps hardcode the numbers `3.`/`4.`.
+- **Web:**
+  - the home DOM shape is covered only by the browser check;
+  - `h()` is duplicated in `home.js`, `view.js` and `record.js` (move it to `web/dom.js` when P3
+    adds a copy);
+  - `encodeURIComponent` is used in the home import but not in the shell's import;
+  - `test_view_contract` checks strings only;
+  - `wireDblclick` duplicates the reviewer's version (move it to `web/text.js` when a third view
+    needs it).
+- **Browser check:** the (2c) header wording differs from its name.
+
 ## From the P1 final review (2026-09-25)
 
 ### Thread panel (web/threads.js)

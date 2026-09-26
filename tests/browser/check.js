@@ -1291,17 +1291,21 @@ async function checkConflictToast(cdp, report) {
       // Answer every POST with a 409 (nothing is written); reads go through.
       const realFetch = window.fetch;
       let posts = 0;
-      window.fetch = function (u, init) {
-        if (init && init.method === 'POST') {
-          posts++;
-          return Promise.resolve({ status: 409, ok: false, json: () => Promise.resolve({}) });
-        }
-        return realFetch(u, init);
-      };
-      document.body.dataset.ready = '';
-      li.querySelector('.cp-approve').click();
-      const rerendered = await __cp.until(() => document.body.dataset.ready === '1' && !li.isConnected);
-      window.fetch = realFetch;
+      let rerendered = false;
+      try {
+        window.fetch = function (u, init) {
+          if (init && init.method === 'POST') {
+            posts++;
+            return Promise.resolve({ status: 409, ok: false, json: () => Promise.resolve({}) });
+          }
+          return realFetch(u, init);
+        };
+        document.body.dataset.ready = '';
+        li.querySelector('.cp-approve').click();
+        rerendered = await __cp.until(() => document.body.dataset.ready === '1' && !li.isConnected);
+      } finally {
+        window.fetch = realFetch;
+      }
       const toasts = [...document.querySelectorAll('.toast')].map(t => t.textContent);
       const again = document.querySelector('.cp-page li.cp-decision[data-n="' + n + '"]');
       const detail = { posts, rerendered: !!rerendered, toasts, state: again ? again.dataset.state : null };

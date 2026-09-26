@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from . import NAME
+from .config import RESERVED_MODULE_NAMES
 from .errors import ConfigError
 
 SHAPES = ("document", "document-meta", "thread-store", "checkpoint", "figure", "artifact",
@@ -90,8 +91,9 @@ class Registry:
             name = getattr(klass, "name", "")
             if not name:
                 raise ConfigError(f"{origin}: module class {klass.__name__} has no name")
-            if name == "home":
-                raise ConfigError(f"{origin}: module name 'home' is reserved for the home page")
+            if name in RESERVED_MODULE_NAMES:
+                raise ConfigError(f"{origin}: the module name {name!r} is reserved for the "
+                                  "home page")
             self._put(self.modules, "module", name, klass, origin)
 
     def _put(self, table: dict, kind: str, name: str, klass, origin: str) -> None:

@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from lectern import safewrite
 from lectern.cli import main
 from lectern.modules.checkpoints import records
 from lectern.modules.checkpoints.reader import DRAFT_KEYS
@@ -131,3 +132,31 @@ def test_json_errors_for_every_command(capsys, example_project, notes_project):
 def test_checkpoint_without_a_subcommand_prints_help(capsys):
     code, out, _ = run(capsys, "checkpoint")
     assert code == 2 and "template" in out and "applied" in out
+
+
+def _locked(*_args, **_kwargs):
+    raise OSError("locked")
+
+
+def test_new_json_error_for_a_plain_oserror(capsys, example_project, monkeypatch):
+    monkeypatch.setattr(safewrite, "update", _locked)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(DRAFT)))
+    code, out, err = run(capsys, "--root", str(example_project), "checkpoint", "new", "--as",
+                         "AI", "--json")
+    assert code == 1 and err == ""
+    assert json.loads(out) == {"error": "locked"}
+
+
+def test_new_oserror_without_json_goes_to_stderr(capsys, example_project, monkeypatch):
+    monkeypatch.setattr(safewrite, "update", _locked)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(DRAFT)))
+    code, out, err = run(capsys, "--root", str(example_project), "checkpoint", "new", "--as",
+                         "AI")
+    assert code == 1 and out == "" and err == "lectern: locked\n"
+
+
+def test_new_from_stdin_with_a_leading_bom(capsys, example_project, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\ufeff" + json.dumps(DRAFT)))
+    code, out, _ = run(capsys, "--root", str(example_project), "checkpoint", "new", "--as",
+                       "AI", "--json")
+    assert code == 0 and json.loads(out)["item"]["id"] == "2026-01-13-a"

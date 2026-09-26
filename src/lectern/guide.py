@@ -29,7 +29,8 @@ CHECKPOINT_COMMANDS = (
     ("checkpoint show latest", "the latest checkpoint (`--json` for the item and its sha)"),
     ("checkpoint list", "every checkpoint, newest first"),
     ("checkpoint template", "print a draft skeleton (JSON)"),
-    ("checkpoint new --as {agent} --input draft.json", "write a checkpoint record from a draft"),
+    ("checkpoint new --as {agent} --input -", "write a checkpoint record from a draft piped "
+                                              "on stdin"),
     ('checkpoint applied <id> <n> --as {agent} --note "…" --sha <sha>',
      "mark approved decision `n` of a checkpoint as carried out"),
     ("checkpoint ack …, checkpoint decide …", "the reviewer's acts (acknowledge; approve or "

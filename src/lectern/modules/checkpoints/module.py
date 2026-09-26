@@ -12,6 +12,7 @@ item, commit) is a commentable text block, rendered by the reviewer's escaping i
 """
 from __future__ import annotations
 
+import traceback
 import urllib.parse
 from pathlib import Path
 
@@ -92,7 +93,13 @@ class CheckpointsModule(Module):
         for rdr in [self.reader] + self.history:
             label = getattr(rdr, "reader_name", type(rdr).__name__)
             is_history = rdr is not self.reader
-            for rec in rdr.entries():
+            try:
+                entries = rdr.entries()
+            except Exception as exc:
+                traceback.print_exc()
+                problems.append(f"{label}: entries() failed: {exc!r}")
+                continue
+            for rec in entries:
                 if is_history:
                     rec.history = True
                     if records.RECORD_ID_RE.match(rec.id):
@@ -102,8 +109,10 @@ class CheckpointsModule(Module):
                     problems.append(f"{label}: invalid item id {rec.id!r} (skipped)")
                     continue
                 if rec.id in seen:
-                    problems.append(f"duplicate checkpoint id {rec.id!r} from {label}; the "
-                                    f"item from {seen[rec.id]} is shown")
+                    where = (f" ({relative_to_root(rec.source, self.ctx.root)})"
+                             if rec.source else "")
+                    problems.append(f"duplicate checkpoint id {rec.id!r} from {label}{where}; "
+                                    f"the item from {seen[rec.id]} is shown")
                     continue
                 seen[rec.id] = label
                 pairs.append((rec, rdr))
@@ -112,6 +121,13 @@ class CheckpointsModule(Module):
 
     def resolve(self, item_id: str) -> tuple:
         """(Record, reader) for an id or the `latest` alias."""
+        if isinstance(item_id, str) and item_id != LATEST and records.RECORD_ID_RE.match(item_id):
+            try:
+                rec = self.reader.get(item_id)
+            except NotFound:
+                rec = None
+            if rec is not None and rec.id == item_id:
+                return rec, self.reader
         pairs = self._collect()[0]
         if item_id == LATEST:
             main = [p for p in pairs if p[1] is self.reader and not p[0].history]
@@ -222,8 +238,8 @@ class CheckpointsModule(Module):
             latest = self.item(LATEST)
         except NotFound:
             latest = None
-        recent = [self._summary(rec) for rec, _rdr in pairs
-                  if latest is None or rec.id != latest["id"]][:5]
+        others = [pair for pair in pairs if latest is None or pair[0].id != latest["id"]]
+        recent = [self._summary(rec) for rec, _rdr in others[:5]]
         return {"module": "checkpoints", "title": "Latest checkpoint", "checkpoint": latest,
                 "recent": recent}
 

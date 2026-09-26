@@ -170,6 +170,8 @@ def _read_draft(source: str):
                else Path(source).read_text(encoding="utf-8-sig"))
     except OSError as exc:
         raise BadRequest(f"--input: cannot read {source} ({exc.strerror or exc})") from None
+    if raw.startswith("\ufeff"):
+        raw = raw[1:]
     try:
         return json.loads(raw)
     except ValueError as exc:
@@ -419,7 +421,7 @@ def main(argv=None) -> int:
         return 2
     try:
         return args.func(args)
-    except LecternError as exc:
+    except (LecternError, OSError) as exc:
         if getattr(args, "json", False):
             print(json.dumps({"error": str(exc)}, ensure_ascii=False))
         else:

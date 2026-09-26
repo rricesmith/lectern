@@ -7,6 +7,26 @@ from lectern.errors import ConfigError, NotFound
 from lectern.modules.checkpoints.module import build_blocks
 from lectern.modules.checkpoints.records import Decision, Record
 from lectern.modules.reviewer.documents import html_text
+from lectern.status import home, status
+
+FAULTY_HISTORY_PLUGIN = '''\
+"""A checkpoint history reader whose entries() always fails, for the F1 isolation test."""
+from lectern.plugins import reader
+
+
+@reader("faulty-history", shape="checkpoint")
+class FaultyHistory:
+    writable = False
+
+    def __init__(self, ctx, options, where):
+        pass
+
+    def entries(self):
+        raise ValueError("boom")
+
+    def check(self):
+        return []
+'''
 
 LATEST = "2026-01-12-a"
 ITEM_KEYS = {"address", "module", "id", "title", "date", "author", "history", "source", "sha",
@@ -119,8 +139,25 @@ def test_home_card(ctx):
     card = ctx.module("checkpoints").home_card()
     assert card["module"] == "checkpoints" and card["title"] == "Latest checkpoint"
     assert card["checkpoint"]["id"] == LATEST and set(card["checkpoint"]) == ITEM_KEYS
-    assert [s["id"] for s in card["recent"]] == ["2026-01-10-a", "journal-2026-01-05",
-                                                 "journal-2025-12-20", "journal-2025-12-15"]
+    recent_ids = [s["id"] for s in card["recent"]]
+    assert recent_ids == ["2026-01-10-a", "journal-2026-01-05",
+                          "journal-2025-12-20", "journal-2025-12-15"]
+    assert LATEST not in recent_ids and len(card["recent"]) <= 5
+
+
+def test_home_card_recent_summarizes_only_the_five_it_keeps(ctx, example_project, monkeypatch):
+    journal = example_project / "journal.md"
+    extra = "".join(f"\n## 2025-11-0{d} — Extra entry {d}\n\nNote.\n" for d in range(1, 5))
+    journal.write_text(journal.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    ctx2 = load_context(example_project)
+    cp = ctx2.module("checkpoints")
+    calls = []
+    original = cp._summary
+    monkeypatch.setattr(cp, "_summary", lambda rec: (calls.append(rec.id), original(rec))[1])
+    card = cp.home_card()
+    assert len(calls) == 5
+    recent_ids = [s["id"] for s in card["recent"]]
+    assert LATEST not in recent_ids and len(recent_ids) <= 5
 
 
 def test_the_anchored_checkpoint_thread(ctx):
@@ -143,7 +180,9 @@ def test_check_is_clean_then_reports_collisions(ctx, example_project):
         '[[modules.checkpoints.history]]\nreader = "journal-log"\nsource = "journal.md"\n\n'
         '[modules.checkpoints.threads]'), encoding="utf-8")
     problems = check_project(load_context(example_project))
-    assert sum("duplicate checkpoint id" in p for p in problems) == 3
+    dupes = [p for p in problems if "duplicate checkpoint id" in p]
+    assert len(dupes) == 3
+    assert all("journal.md" in p for p in dupes)
     bad = example_project / "checkpoints" / "2026-01-11-a.md"
     bad.write_text("---\nid: 2026-01-11-a\n---\n\n## Owes\n\n- ZZ: x\n", encoding="utf-8")
     problems = check_project(load_context(example_project))
@@ -165,6 +204,33 @@ def test_module_config_errors(example_project):
         cfg.write_text(text.replace(old, new, 1), encoding="utf-8")
         with pytest.raises(ConfigError, match=needle):
             load_context(example_project)
+
+
+def test_a_faulty_history_reader_is_isolated(example_project, capsys):
+    (example_project / ".lectern" / "plugins" / "faulty.py").write_text(
+        FAULTY_HISTORY_PLUGIN, encoding="utf-8")
+    cfg = example_project / "lectern.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace(
+        'reader = "journal-log"\nsource = "journal.md"', 'reader = "faulty-history"'),
+        encoding="utf-8")
+    ctx2 = load_context(example_project)
+    cp = ctx2.module("checkpoints")
+    assert [i["id"] for i in cp.items()] == [LATEST, "2026-01-10-a"]
+    assert status(ctx2)["people"]
+    assert home(ctx2)["cards"]
+    problems = cp.check()
+    assert any("entries() failed" in p and "ValueError" in p and "boom" in p for p in problems)
+    assert "ValueError" in capsys.readouterr().err
+
+
+def test_resolve_by_id_skips_the_full_collect(ctx, monkeypatch):
+    cp = ctx.module("checkpoints")
+
+    def boom():
+        raise AssertionError("_collect should not be called")
+    monkeypatch.setattr(cp, "_collect", boom)
+    rec, rdr = cp.resolve(LATEST)
+    assert rec.id == LATEST and rdr is cp.reader
 
 
 def test_blocks_escape_and_protect_math():

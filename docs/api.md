@@ -44,8 +44,9 @@ An anchor is `{pid, quote, prefix, suffix}`; `quote: ""` anchors the whole block
 
 ## Who owes what
 
-`owes` entries, per person in `[people]` order: first `{kind: "threads", what: "<n> threads on
-<item title>", address, count}` for every item with open threads waiting on them; then each
+`owes` entries, per person in `[people]` order: first `{kind: "threads", what, address, count}`
+for every item with open threads waiting on them, one entry per item; `what` reads `1 thread on
+<item title>` for a single open thread, `<n> threads on <item title>` otherwise. Then each
 enabled module's own entries. The checkpoints module adds `{kind: "decide", n}` (a proposed
 decision, owed by the reviewer), `{kind: "apply", n}` (an approved decision not yet applied,
 owed by every agent) and `{kind: "declared"}` (the latest record's Owes lines).
