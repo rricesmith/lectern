@@ -792,12 +792,25 @@ async function checkDraftSurvivesNavigatingAway(cdp, report) {
 async function openTrustedDraft(cdp, typed) {
   await evaluate(cdp, `(async () => { __rc.reset(); await __rc.sleep(200); })()`);
   const coords = await evaluate(cdp, `(() => {
-    const p = [...__rc.sec(${P}).querySelectorAll('.prose > p[data-pid]')]
-      .find(el => !el.querySelector('.hl, .math') && el.textContent.trim().length > 40);
-    if (!p) return null;
+    // Only .math is excluded here, not .hl: a real draft this project already saved (checks u,
+    // v and w each save one for real) paints a highlight over the substring it selected, and a
+    // real document's plain-paragraph supply is finite -- excluding any paragraph that has an
+    // .hl *anywhere* in it exhausts that supply after 1-2 real saves on a short section. The
+    // per-text-node scan below only ever picks a direct text-node CHILD of the paragraph, which
+    // is structurally never inside an .hl span (surroundContents() splits the original text
+    // node around the highlighted run, leaving the untouched remainder as a sibling text node)
+    // or a .math span, so this stays exactly as safe as the stricter check for what it actually
+    // needs -- a plain run of real text to select from -- while surviving reuse of the same
+    // paragraph by several checks in one run.
+    const candidates = [...__rc.sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+      .filter(el => !el.querySelector('.math') && el.textContent.trim().length > 40);
+    let p = null, tn = null;
+    for (const cand of candidates) {
+      const found = [...cand.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 30);
+      if (found) { p = cand; tn = found; break; }
+    }
+    if (!p || !tn) return null;
     p.scrollIntoView({ block: 'center' });
-    const tn = [...p.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 30);
-    if (!tn) return null;
     const r1 = document.createRange(); r1.setStart(tn, 0); r1.setEnd(tn, 1);
     const r2 = document.createRange(); r2.setStart(tn, 24); r2.setEnd(tn, 25);
     const b1 = r1.getBoundingClientRect(), b2 = r2.getBoundingClientRect();
@@ -935,11 +948,19 @@ async function checkCreateRetrySucceedsPostingExactlyOnce(cdp, report) {
   try {
     const setup = await evaluate(cdp, `(async () => {
       const { sec, sleep } = __rc; __rc.reset(); await sleep(200);
-      const plain = [...sec(${P}).querySelectorAll('.prose > p[data-pid]')]
-        .find(p => !p.querySelector('.hl, .math') && p.textContent.trim().length > 40);
-      if (!plain) return { ok: false, detail: 'no plain primary paragraph' };
-      const tn = [...plain.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
-      if (!tn) return { ok: false, detail: 'no text node' };
+      // Only .math is excluded (not .hl) and every candidate paragraph is tried, not just the
+      // first -- checks (u) and (v) already saved real comments earlier in this run, painting a
+      // highlight over the text each one selected, so requiring a paragraph with NO .hl
+      // anywhere exhausts a short real section's supply of plain paragraphs by the time this
+      // check runs. See openTrustedDraft's own comment for why dropping .hl is still safe.
+      const candidates = [...sec(${P}).querySelectorAll('.prose > p[data-pid]')]
+        .filter(p => !p.querySelector('.math') && p.textContent.trim().length > 40);
+      let plain = null, tn = null;
+      for (const cand of candidates) {
+        const found = [...cand.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 20);
+        if (found) { plain = cand; tn = found; break; }
+      }
+      if (!plain || !tn) return { ok: false, detail: 'no plain primary paragraph' };
       const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 15);
       getSelection().removeAllRanges(); getSelection().addRange(r);
       document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
@@ -1017,16 +1038,22 @@ async function checkArchivedReplyBecomesUnsentThenDiscardable(cdp, report) {
     const afterArchive = await evaluate(cdp, `(() => {
       const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(${JSON.stringify(setup.threadId)}) + '"]');
       const box = card ? card.querySelector('.reply-box textarea') : null;
-      const notice = document.querySelector('.unsent-reply');
+      // Matched by content, not "the first .unsent-reply on the page": a real project can carry
+      // an unrelated unsent notice from an earlier check's own leftover session-storage entry
+      // (e.g. check (r) types a reply and never discards it -- an out-of-band archive on this
+      // same secondary item, like the one this check just ran, can legitimately orphan THAT
+      // reply too, which is correct app behaviour, not this check's business).
+      const notices = [...document.querySelectorAll('.unsent-reply')];
+      const matchingNotice = notices.find(d => d.textContent.indexOf(${JSON.stringify(TYPED)}) !== -1);
       return {
         cardHeader: card ? card.querySelector('.thread-head').textContent : null,
         cardHasTypedBox: !!box && box.value === ${JSON.stringify(TYPED)},
-        noticeShown: !!notice,
-        noticeHasText: !!notice && notice.textContent.indexOf(${JSON.stringify(TYPED)}) !== -1,
+        matchingNoticeShown: !!matchingNotice,
+        totalNotices: notices.length,
       };
     })()`);
     const misplaced = afterArchive.cardHasTypedBox;
-    const shownAsUnsent = afterArchive.noticeShown && afterArchive.noticeHasText;
+    const shownAsUnsent = afterArchive.matchingNoticeShown;
     const headerChanged = afterArchive.cardHeader !== setup.header;
     if (misplaced || !shownAsUnsent || !headerChanged) {
       report(name, { ok: false, detail: Object.assign({ step: 'after-archive', headerChanged }, afterArchive) });
@@ -1048,12 +1075,16 @@ async function checkArchivedReplyBecomesUnsentThenDiscardable(cdp, report) {
     phase = 'read-after-discard';
     const afterDiscard = await evaluate(cdp, `(() => {
       const bodyText = document.body.textContent;
+      const notices = [...document.querySelectorAll('.unsent-reply')];
       return {
         stillInBody: bodyText.indexOf(${JSON.stringify(TYPED)}) !== -1,
-        noticeShown: !!document.querySelector('.unsent-reply'),
+        // Specific to THIS check's own notice, same reasoning as after-archive above: another
+        // unrelated .unsent-reply can legitimately still be on the page.
+        matchingNoticeShown: notices.some(d => d.textContent.indexOf(${JSON.stringify(TYPED)}) !== -1),
+        totalNotices: notices.length,
       };
     })()`);
-    const ok = !afterDiscard.stillInBody && !afterDiscard.noticeShown;
+    const ok = !afterDiscard.stillInBody && !afterDiscard.matchingNoticeShown;
     report(name, { ok, detail: Object.assign({ step: 'after-discard' }, afterDiscard) });
   } catch (e) {
     report(name, { ok: false, detail: 'phase=' + phase + ': ' + String(e) });
