@@ -42,7 +42,9 @@ JS tests need `node` (22+); they fail, never skip, when it is missing.
 - Module: subclass `modules.base.Module`, decorate with `@module`, set `name`, `title`,
   `default_enabled`, `static_dir` (holding `view.js`), implement `items()` and `item(id)`.
   Optional: `owes()` (entries for `lectern status`), `home_card()` (a card for the home page),
-  `routes()`, `check()`. The name `home` is reserved.
+  `routes()`, `check()`. The name `home` is reserved. A card is drawn from its generic `rows`
+  unless the module's `view.js` exports `async homeCard(el, card, ctx)`, which may return
+  thread-panel hooks (`threadTargets`, `locate`, `orderKey`, `selectionAnchor`, `reveal`).
 - Dates written into records come from `modules/checkpoints/records.today()`; tests patch it.
 
 ## Renaming

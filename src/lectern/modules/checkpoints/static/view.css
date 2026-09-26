@@ -1,0 +1,84 @@
+/* The checkpoints views: the list, one record, and the compact record on the home card. */
+.cp-page {
+  height: 100%; min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px 0;
+}
+.cp-page-title { font: 600 20px/1.3 var(--sans); margin: 0 0 16px; }
+.cp-back { margin: 0 0 12px; font-size: 13px; }
+
+.cp-list { list-style: none; margin: 0; padding: 0; max-width: 46em; }
+.cp-row a {
+  display: flex; gap: 10px; align-items: baseline; min-width: 0;
+  padding: 5px 8px; border-radius: 5px; color: var(--ink); text-decoration: none;
+}
+.cp-row a:hover { background: var(--panel-2); }
+.cp-row-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cp-row .count { color: var(--accent-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cp-date { color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+
+.cp-chip {
+  font: 11px/1.6 var(--sans); padding: 0 8px; border-radius: 999px; white-space: nowrap;
+  color: var(--ink-soft); border: 1px solid var(--line);
+}
+.cp-chip[data-state="new"] { color: var(--accent-2); border-color: var(--accent-2); }
+.cp-chip[data-state="proposed"] { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
+.cp-chip[data-state="acknowledged"], .cp-chip[data-state="approved"],
+.cp-chip[data-state="applied"] { color: var(--good); border-color: var(--good); background: var(--good-bg); }
+.cp-chip[data-state="rejected"] { color: var(--stop); border-color: var(--stop); background: var(--stop-bg); }
+.cp-chip[data-state="history"] { color: var(--ink-dim); }
+
+.cp-record { max-width: 46em; }
+.cp-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; min-width: 0;
+  padding-bottom: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--line);
+}
+.cp-title {
+  font: 600 20px/1.3 var(--sans); margin: 0; flex: 1 1 auto; min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cp-record.compact .cp-title { font-size: 17px; }
+.cp-title .cp-date { font-weight: 400; }
+.cp-title a { color: var(--ink); text-decoration: none; }
+.cp-author { font-size: 12px; color: var(--ink-dim); }
+.cp-record button {
+  font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer;
+  background: var(--panel-2); color: var(--ink-soft);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.cp-record button:disabled { opacity: .6; cursor: default; }
+.cp-record .cp-ack, .cp-record .cp-approve { color: var(--good); border-color: var(--good); }
+.cp-record .cp-reject, .cp-record .cp-reject-confirm { color: var(--stop); border-color: var(--stop); }
+
+.cp-section { margin: 0 0 14px; }
+.cp-section-title {
+  font: 600 11.5px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--ink-dim); margin: 0 0 6px;
+}
+details.cp-section > summary { cursor: pointer; }
+.cp-summary p { margin: 0 0 .6em; font: 16px/1.6 var(--serif); }
+.cp-items { margin: 0; padding-left: 1.4em; font-size: 14.5px; }
+.cp-items li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.cp-evidence { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
+.cp-marker { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.cp-reason-box { display: flex; gap: 6px; margin-top: 6px; max-width: 32em; }
+.cp-reason-box input {
+  flex: 1 1 auto; min-width: 0; font: inherit; font-size: 13px; padding: 3px 7px;
+  background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.cp-who { font-weight: 600; }
+.cp-link { font-size: 12.5px; }
+.cp-none { color: var(--ink-dim); font-size: 13px; margin: 0; }
+.cp-record .math { font-family: var(--mono); font-size: .93em; }
+.cp-record .cite { color: var(--ink-dim); font-size: .85em; }
+
+.cp-card-head { display: flex; align-items: baseline; gap: 12px; }
+.cp-card-head .card-title { margin-right: auto; }
+.cp-all { font-size: 12.5px; }
+.cp-recent { margin-top: 16px; }
+
+@media (max-width: 1100px) {
+  .cp-page { height: auto; overflow: visible; padding: 0; }
+}
