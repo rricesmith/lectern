@@ -1,12 +1,42 @@
 import pytest
 
-from helpers import get_json, running_server
+from helpers import get_json, running_server, with_broken_module
 from lectern.context import load_context
 from lectern.errors import ConfigError
 from lectern.plugins import Registry, module
 from lectern.status import home, status
 
 CP = "checkpoints/2026-01-12-a"
+
+
+def test_a_failing_owes_is_isolated(example_project, capsys):
+    ctx = with_broken_module(example_project, ["owes"])
+    data = status(ctx)
+    assert data["errors"] == [{"module": "broken", "error": "ValueError: boom"}]
+    ab = data["people"][0]
+    assert {"kind": "decide", "what": "Decide: Use the 1991–2020 mean as the reference period.",
+            "address": CP, "n": 1} in ab["owes"]
+    err = capsys.readouterr().err
+    assert "ValueError" in err and "boom" in err
+
+
+def test_a_failing_home_card_is_isolated(example_project):
+    ctx = with_broken_module(example_project, ["home_card"])
+    data = home(ctx)
+    assert data["status"]["errors"] == []
+    modules = [c["module"] for c in data["cards"]]
+    assert modules == ["checkpoints", "reviewer", "broken"]
+    broken_card = data["cards"][modules.index("broken")]
+    assert broken_card == {"module": "broken", "title": "Broken", "error": "ValueError: boom"}
+    # the other cards are intact
+    assert data["cards"][0]["checkpoint"]["id"] == "2026-01-12-a"
+    assert data["cards"][1]["title"] == "Reviewer"
+
+
+def test_no_failures_yields_an_empty_errors_list(example_project):
+    ctx = with_broken_module(example_project, [])
+    assert status(ctx)["errors"] == []
+    assert home(ctx)["status"]["errors"] == []
 
 
 def test_status_for_the_example_project(example_project):
@@ -45,7 +75,7 @@ def test_a_project_without_checkpoints_still_has_status_and_home(notes_project):
     ctx = load_context(notes_project)
     assert status(ctx) == {"people": [
         {"key": "AB", "name": "A. Researcher", "role": "reviewer", "owes": []},
-        {"key": "AI", "name": "Assistant", "role": "agent", "owes": []}]}
+        {"key": "AI", "name": "Assistant", "role": "agent", "owes": []}], "errors": []}
     ctx.threads.create("notes/alpha", text="Question?", author="AB", sha="")
     data = home(ctx)
     assert data["cards"] == []

@@ -3,7 +3,13 @@
    GET /api/home in nav order. A module whose view.js exports homeCard(el, card, ctx) draws
    its own card and may return thread-panel hooks {threadTargets, locate, orderKey,
    selectionAnchor, reveal}; this view merges them, so such a card keeps anchored comments and
-   click-sync here too. Any other card is drawn from its generic `rows`. */
+   click-sync here too. Any other card is drawn from its generic `rows`.
+
+   A module's owes()/home_card() can fail server-side; such a card arrives as
+   {module, title, error} and is rendered as a generic error card, no import attempted (decision
+   2 of checkpoint 2026-09-26-a). A module's own homeCard() can also throw client-side after a
+   successful home_card(); that is caught in runHomeCard() and the error is shown inside the
+   card the module had already started drawing. Either way the rest of the home page renders. */
 import { NO_POSITION } from "./anchors.js";
 
 function h(tag, cls, text) {
@@ -110,6 +116,11 @@ const home = {
 
   async renderCard(el, card, ctx) {
     el.dataset.module = card.module;
+    if (card.error) {
+      el.appendChild(h("h2", "card-title", card.title || card.module));
+      el.appendChild(h("p", "card-error", card.error));
+      return;
+    }
     let mod = null;
     try {
       mod = await import("/modules/" + encodeURIComponent(card.module) + "/view.js");
@@ -117,10 +128,23 @@ const home = {
       mod = null;   // a module without a view: the generic card
     }
     if (mod && typeof mod.homeCard === "function") {
-      const hooks = await mod.homeCard(el, card, ctx);
+      const hooks = await this.runHomeCard(mod, el, card, ctx);
       if (hooks) this.hooks.push(hooks);
     } else {
       renderRows(el, card, ctx);
+    }
+  },
+
+  /* Calls a module's own client-side homeCard(); on an exception, logs it and leaves an error
+     message inside the card el (which may already carry whatever homeCard drew before it
+     threw), instead of taking down the rest of the home page. */
+  async runHomeCard(mod, el, card, ctx) {
+    try {
+      return await mod.homeCard(el, card, ctx);
+    } catch (e) {
+      console.error(e);
+      el.appendChild(h("p", "card-error", String((e && e.message) || e)));
+      return null;
     }
   },
 

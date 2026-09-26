@@ -130,6 +130,59 @@ def test_home_merges_the_card_hooks(tmp_path):
     assert out["calls"] == ["a:checkpoints/x"]
 
 
+DOM_STUB = """
+function makeEl(tag) {
+  return {
+    tagName: String(tag).toUpperCase(), className: "", textContent: null, children: [],
+    dataset: {},
+    appendChild(child) { this.children.push(child); return child; },
+    append(...items) { for (const it of items) this.children.push(it); },
+  };
+}
+globalThis.document = { createElement: (tag) => makeEl(tag) };
+"""
+
+HOME_CARD_ERRORS = DOM_STUB + """
+const home = (await import("./web/home.js")).default;
+const ctx = { link: (a) => "#/" + a };
+function texts(el) { return el.children.map((c) => c.textContent).filter(Boolean); }
+
+/* A module whose home_card() failed server-side: a ready-made error card, no import attempted. */
+const errEl = document.createElement("section");
+await home.renderCard(errEl, { module: "broken", title: "Broken", error: "ValueError: boom" }, ctx);
+
+/* A module whose own client-side homeCard() throws after a successful home_card(). */
+const throwEl = document.createElement("section");
+const throwHooks = await home.runHomeCard(
+  { homeCard: () => { throw new Error("client boom"); } }, throwEl, { module: "y" }, ctx);
+
+/* The success path is unaffected: hooks pass through and nothing extra is appended. */
+const okEl = document.createElement("section");
+const okHooks = await home.runHomeCard(
+  { homeCard: async (el) => { el.appendChild(document.createElement("span")); return { orderKey: () => [1] }; } },
+  okEl, { module: "x" }, ctx);
+
+process.stdout.write(JSON.stringify({
+  errCardModule: errEl.dataset.module,
+  errTexts: texts(errEl),
+  throwHooks,
+  throwTexts: texts(throwEl),
+  okHooksOrderKey: okHooks.orderKey(),
+  okChildCount: okEl.children.length,
+}));
+"""
+
+
+def test_home_card_error_isolation(tmp_path):
+    out = run_node(tmp_path, HOME_CARD_ERRORS)
+    assert out["errCardModule"] == "broken"
+    assert out["errTexts"] == ["Broken", "ValueError: boom"]
+    assert out["throwHooks"] is None
+    assert out["throwTexts"] == ["client boom"] or "client boom" in out["throwTexts"][0]
+    assert out["okHooksOrderKey"] == [1]
+    assert out["okChildCount"] == 1
+
+
 def test_shell_routes_home_and_offers_refresh():
     js = (WEB / "shell.js").read_text(encoding="utf-8")
     assert '"/web/home.js"' in js and "refresh" in js

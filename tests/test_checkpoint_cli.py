@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from helpers import with_broken_module
 from lectern import safewrite
 from lectern.cli import main
 from lectern.modules.checkpoints import records
@@ -39,6 +40,16 @@ def test_status(capsys, example_project):
 def test_status_for_someone_who_owes_nothing(capsys, notes_project):
     code, out, _ = run(capsys, "--root", str(notes_project), "status")
     assert code == 0 and out.count("nothing") == 2
+
+
+def test_status_warns_about_a_failed_module(capsys, example_project):
+    with_broken_module(example_project, ["owes"])
+    code, out, _ = run(capsys, "--root", str(example_project), "status")
+    assert code == 0
+    assert "WARNING" in out and "broken" in out and "ValueError: boom" in out
+    code, out, _ = run(capsys, "--root", str(example_project), "status", "--json")
+    data = json.loads(out)
+    assert data["errors"] == [{"module": "broken", "error": "ValueError: boom"}]
 
 
 def test_template(capsys):

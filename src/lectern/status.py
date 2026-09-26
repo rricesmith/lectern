@@ -3,8 +3,14 @@
 Per person, in [people] order: open threads waiting on them (grouped by item, in the order
 list_threads returns items), then whatever each enabled module's owes() says they owe (e.g.
 checkpoint decisions to make or to apply). Read from disk on every call.
+
+A module's owes() or home_card() may raise: the failure is logged to stderr and isolated so the
+other modules still render. status() collects such failures into `errors` (used by owes());
+home() turns a failing home_card() into an error card in its place, at the same position.
 """
 from __future__ import annotations
+
+import traceback
 
 from .address import parse_address
 from .errors import LecternError
@@ -21,10 +27,25 @@ def _title(ctx, address: str, cache: dict) -> str:
     return cache[addr.module].get(addr.item) or address
 
 
+def _call(name: str, hook):
+    """(value, None) on success, (None, {module, error}) on a caught exception, logged to
+    stderr."""
+    try:
+        return hook(), None
+    except Exception as exc:
+        traceback.print_exc()
+        return None, {"module": name, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def status(ctx) -> dict:
     module_owes = []
-    for module in ctx.modules.values():
-        module_owes.extend(module.owes())
+    errors = []
+    for name, module in ctx.modules.items():
+        owes, err = _call(name, module.owes)
+        if err is not None:
+            errors.append(err)
+        else:
+            module_owes.extend(owes)
     titles, people = {}, []
     for person in ctx.people.values():
         counts = {}
@@ -45,13 +66,15 @@ def status(ctx) -> dict:
             owes.append(entry)
         people.append({"key": person.key, "name": person.name, "role": person.role,
                        "owes": owes})
-    return {"people": people}
+    return {"people": people, "errors": errors}
 
 
 def home(ctx) -> dict:
     cards = []
-    for module in ctx.modules.values():
-        card = module.home_card()
-        if card is not None:
+    for name, module in ctx.modules.items():
+        card, err = _call(name, module.home_card)
+        if err is not None:
+            cards.append({"module": name, "title": module.title, "error": err["error"]})
+        elif card is not None:
             cards.append(card)
     return {"status": status(ctx), "cards": cards}

@@ -149,6 +149,8 @@ def cmd_status(args) -> int:
     if args.json:
         _dump(data)
         return 0
+    for err in data.get("errors", []):
+        print(f"WARNING: module {err['module']!r} failed: {err['error']}")
     for person in data["people"]:
         print(f"{person['key']}  {person['name']} ({person['role']})")
         if not person["owes"]:

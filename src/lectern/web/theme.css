@@ -201,6 +201,7 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
   color: var(--ink-dim); margin: 0 0 10px;
 }
 .card-empty, .owes-none { color: var(--ink-dim); font-size: 13px; margin: 0; }
+.card-error { color: var(--warn); font-size: 13px; margin: 0; }
 .card-rows, .owes-list { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
 .card-rows li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; min-width: 0; }
 .card-rows .row-label { text-decoration: none; min-width: 0; overflow-wrap: anywhere; }

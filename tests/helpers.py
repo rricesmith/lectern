@@ -6,6 +6,7 @@ import http.client
 import json
 import threading
 
+from lectern.context import load_context
 from lectern.http.server import make_server
 
 
@@ -60,3 +61,47 @@ def post_json(port, path, obj, headers=None):
         return status, json.loads(body.decode("utf-8")) if body else None
     except ValueError:
         return status, None
+
+
+# -- a module whose owes()/home_card() can be told to fail, for the decision-2 isolation tests --
+
+BROKEN_MODULE_PLUGIN = '''\
+"""A module whose owes()/home_card() fail on request, for the decision-2 isolation tests."""
+from lectern.modules.base import Module
+from lectern.plugins import module
+
+
+@module
+class BrokenModule(Module):
+    name = "broken"
+    title = "Broken"
+
+    def items(self):
+        return []
+
+    def item(self, item_id):
+        raise NotImplementedError
+
+    def owes(self):
+        if "owes" in self.options.get("fail", []):
+            raise ValueError("boom")
+        return []
+
+    def home_card(self):
+        if "home_card" in self.options.get("fail", []):
+            raise ValueError("boom")
+        return {"module": "broken", "title": "Broken", "rows": []}
+'''
+
+
+def with_broken_module(project, fail):
+    """Add the BrokenModule plugin to `project` (a copy of example_project) and load it,
+    configured to fail the hooks named in `fail` ("owes", "home_card")."""
+    (project / ".lectern" / "plugins" / "broken.py").write_text(BROKEN_MODULE_PLUGIN,
+                                                                encoding="utf-8")
+    cfg = project / "lectern.toml"
+    fail_list = ", ".join(f'"{f}"' for f in fail)
+    cfg.write_text(cfg.read_text(encoding="utf-8") +
+                   f"\n[modules.broken]\nenabled = true\nfail = [{fail_list}]\n",
+                   encoding="utf-8")
+    return load_context(project)
