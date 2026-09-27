@@ -1,10 +1,15 @@
 """Tests for path resolution (resolve.py) and the figures module's items (module.py)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from helpers import get_json, running_server
+from lectern.check import check_project
 from lectern.context import load_context
 from lectern.errors import ConfigError, NotFound
+from lectern.modules.figures import module as figures_module
 from lectern.modules.figures.manifest import FigurePath
 from lectern.modules.figures.resolve import images_in, resolve
 
@@ -238,3 +243,65 @@ def test_config_errors(project, extra, message):
     (project / "lectern.toml").write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError, match=message):
         load_context(project)
+
+
+def test_unclaimed(project):
+    got = load_context(project).module("figures").unclaimed()
+    flat = {(g["dir"], im["path"]) for g in got["groups"] for im in g["images"]}
+    # Claimed: ref/a.png, ref/b.png (reference) and the whole out/sweep/ directory (candidate).
+    # out/final.png is named without a root prefix, so it claims nothing. .hidden is skipped.
+    assert flat == {("out:", "final.png"), ("out:", "loose.png")}
+    assert got["truncated"] is False
+
+
+def test_unclaimed_cap(project, monkeypatch):
+    monkeypatch.setattr(figures_module, "MAX_SCAN", 1)
+    got = load_context(project).module("figures").unclaimed()
+    assert got["truncated"] is True
+    assert sum(len(g["images"]) for g in got["groups"]) == 1
+
+
+def test_route(project):
+    ctx = load_context(project)
+    with running_server(ctx) as port:
+        status, body = get_json(port, "/api/figures/unclaimed")
+    assert status == 200 and body["truncated"] is False and body["groups"]
+
+
+def test_home_card(project):
+    (project / "docs" / "02-methods.md").write_text(DOC2, encoding="utf-8")
+    card = load_context(project).module("figures").home_card()
+    rows = {r["label"]: r["detail"] for r in card["rows"]}
+    assert card["module"] == "figures" and card["title"] == "Figures"
+    assert rows == {"Final": "1", "Candidate": "1", "To make": "1", "Unplaced": "1",
+                    "Key": "1", "Problems": rows["Problems"]}
+    assert int(rows["Problems"]) >= 3
+    assert all(r["address"] == "figures" for r in card["rows"])
+
+
+def test_check(project):
+    (project / "docs" / "02-methods.md").write_text(DOC2, encoding="utf-8")
+    problems = load_context(project).module("figures").check()
+    joined = "\n".join(problems)
+    assert "done: `out/final.png` has no root: prefix" in joined
+    assert "pick: not found: out:gone.png" in joined
+    assert "later: unknown root 'nowhere'" in joined
+    assert "reviewer/02 cites Figure ghost, which the manifest lacks" in joined
+    assert any(p.startswith("modules.figures: ") for p in check_project(load_context(project)))
+
+
+def test_check_and_items_with_reviewer_disabled(project):
+    # Task 3's review flagged this path as untested: with the reviewer module off entirely,
+    # `_all_uses()` returns {} (module.py already guards `reviewer is None`), so items() should
+    # fall back to manifest order with no used_in, and check() should raise no "cites Figure"
+    # cross-check problems (there is nothing to cross-check against).
+    text = (project / "lectern.toml").read_text(encoding="utf-8")
+    (project / "lectern.toml").write_text(
+        text.replace("[modules.reviewer]\nenabled = true", "[modules.reviewer]\nenabled = false"),
+        encoding="utf-8")
+    fig = load_context(project).module("figures")
+    summaries = fig.items()
+    assert [s["id"] for s in summaries] == ["done", "pick", "later"]
+    assert all(s["used_in"] == [] for s in summaries)
+    problems = fig.check()
+    assert not any("cites Figure" in p for p in problems)

@@ -2,16 +2,19 @@
 figure is used in the reviewer's documents, and the images no figure claims."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ...errors import ConfigError, NotFound
 from ...files import relative_to_root
+from ...http.server import json_response
 from ...plugins import module
-from ..base import Module
+from ..base import Module, Route
 from ..reviewer.figures import caption_html
-from .resolve import resolve
+from .resolve import image, images_in, resolve
 
 MODULE_KEYS = ("reader", "threads", "scan", "reference_label", "current_label")
+MAX_SCAN = 5000
 
 
 def _scan_dirs(value, roots: dict, where: str) -> list:
@@ -162,3 +165,85 @@ class FiguresModule(Module):
                             module="figures", source=self.manifest_rel,
                             used_in=list(self._uses().get(entry.id, [])))
         raise NotFound(f"no item figures/{item_id}")
+
+    # -- unclaimed images -----------------------------------------------------------------
+    def _claimed(self) -> set:
+        """Resolved absolute paths of every file a manifest path names (SVG siblings too)."""
+        claimed = set()
+        for entry in self._entries():
+            for im in self._resolve_all(entry.reference + entry.candidates + entry.final):
+                if not im["src"]:
+                    continue
+                root = Path(self.ctx.roots[im["root"]])
+                claimed.add((root / im["path"]).resolve())
+                if im["svg_path"]:
+                    claimed.add((root / im["svg_path"]).resolve())
+        return claimed
+
+    def unclaimed(self) -> dict:
+        """Images under the `scan` directories that no manifest path names (spec §6.3)."""
+        claimed = self._claimed()
+        groups, seen, count = {}, set(), 0
+        for root_name, rel in self.scan:
+            base = Path(self.ctx.roots[root_name]).resolve()
+            start = (base / rel).resolve() if rel else base
+            if not start.is_dir() or not (start == base or start.is_relative_to(base)):
+                continue
+            for dirpath, dirnames, _files in os.walk(start):
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+                here = Path(dirpath)
+                for main, svg in images_in(here):
+                    resolved = main.resolve()
+                    if resolved in seen or resolved in claimed or \
+                            (svg is not None and svg.resolve() in claimed):
+                        continue
+                    if count >= MAX_SCAN:
+                        return {"groups": self._group_list(groups), "truncated": True}
+                    seen.add(resolved)
+                    count += 1
+                    rel_main = resolved.relative_to(base).as_posix()
+                    rel_svg = svg.resolve().relative_to(base).as_posix() if svg else None
+                    key = (root_name, here.resolve().relative_to(base).as_posix())
+                    groups.setdefault(key, []).append(image(root_name, rel_main, "", rel_svg))
+        return {"groups": self._group_list(groups), "truncated": False}
+
+    @staticmethod
+    def _group_list(groups: dict) -> list:
+        return [{"dir": f"{root}:{'' if rel == '.' else rel}", "images": images}
+                for (root, rel), images in groups.items()]
+
+    def routes(self) -> list:
+        return [Route("GET", r"/api/figures/unclaimed", self._get_unclaimed)]
+
+    def _get_unclaimed(self, _req, _m):
+        return json_response(self.unclaimed())
+
+    # -- home card and check --------------------------------------------------------------
+    def home_card(self) -> dict:
+        entries, uses = self._entries(), self._uses()
+        counts = {
+            "Final": sum(e.status == "final" for e in entries),
+            "Candidate": sum(e.status == "candidate" for e in entries),
+            "To make": sum(e.status == "to-make" for e in entries),
+            "Unplaced": sum(e.id not in uses for e in entries),
+            "Key": sum(e.key for e in entries),
+            "Problems": len(self.check()),
+        }
+        rows = [{"label": label, "detail": str(n), "address": "figures", "badges": []}
+                for label, n in counts.items() if n]
+        return {"module": "figures", "title": self.title, "rows": rows}
+
+    def check(self) -> list:
+        problems = list(self.reader.check())
+        known = set()
+        for entry in self._entries():
+            known.add(entry.id)
+            for im in self._resolve_all(entry.reference + entry.candidates + entry.final):
+                if im["error"]:
+                    problems.append(f"{entry.id}: {im['error']}")
+        for fid, uses in sorted(self._all_uses().items()):
+            if fid not in known:
+                for use in uses:
+                    problems.append(f"{use['address']} cites Figure {fid}, which the manifest "
+                                    "lacks")
+        return problems
