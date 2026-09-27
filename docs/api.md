@@ -94,14 +94,16 @@ The `figures` module reads a manifest of the project's figures (format:
 `docs/specs/2026-09-26-p3-figures-design.md` §2), cited from documents as `**Figure <id>**`.
 `GET /api/figures/items` lists summary items; `GET /api/figures/items/<id>` returns the full item.
 
-**Resolved image:** `{root, path, note, src | null, svg_src | null, name, error | null}`. `src` is
-the `/files/<root>/<path>` URL, `svg_src` the SVG sibling's URL when one exists, `name` the file
-name. An unresolved path has `src: null` and an `error` string; it is still listed.
+**Resolved image:** `{root, path, note, note_html, name, src | null, svg_src | null,
+svg_path | null, error | null}`. `src` is the `/files/<root>/<path>` URL, `svg_src` the SVG
+sibling's URL when one exists (`svg_path` its path in the root), `name` the file name, and
+`note_html` the note rendered by `caption_html`. An unresolved path has `src: null` and an `error`
+string; it is still listed.
 
 **Summary item:**
 
 ```
-{address, module: "figures", id, title, status, key, used_in: [{address, title}],
+{address, module: "figures", id, title, status, key, used_in: [{address, title, number}],
  thumb: {reference: image | null, current: image | null}, problems: n, badges}
 ```
 

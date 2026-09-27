@@ -140,7 +140,7 @@ validated at startup like the reviewer's `figure_roots`.
 **Resolved image** (used everywhere below):
 
 ```
-{ root, path, note, src | null, svg_src | null, name, error | null }
+{ root, path, note, note_html, name, src | null, svg_src | null, svg_path | null, error | null }
 ```
 
 `src` is the `/files/<root>/<path>` URL, `svg_src` the SVG sibling's URL when one exists, `name` the
@@ -149,7 +149,7 @@ file name. An unresolved path has `src: null` and an `error` string; it is still
 **Summary item:**
 
 ```
-{ address, module: "figures", id, title, status, key, used_in: [{address, title}],
+{ address, module: "figures", id, title, status, key, used_in: [{address, title, number}],
   thumb: {reference: image | null, current: image | null}, problems: n, badges }
 ```
 
