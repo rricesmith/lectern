@@ -1,0 +1,126 @@
+/* Figure slots and cards (lectern P3): pure HTML builders shared by the reviewer view and the
+   figures views, so both draw a figure the same way. Inputs are the server's shapes (P3 spec
+   §3.3, §4.2). Every string is escaped here except the *_html fields, which the server has
+   already escaped (caption_html: HTML-escaped, math kept as spans). */
+
+export const FIGURE_CSS = "/web/figure.css";
+
+export function esc(s) {
+  return String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/* One image: the SVG when there is one (the raster stays linked), else the file itself. An
+   unresolved path is an error tile naming it. */
+export function imageTile(im) {
+  if (!im.src) {
+    return '<div class="fig-tile fig-error">missing: <code>' + esc(im.root + ":" + im.path) +
+      "</code>" + (im.error ? '<span class="fig-error-why">' + esc(im.error) + "</span>" : "") +
+      "</div>";
+  }
+  const shown = im.svg_src || im.src;
+  const alt = im.svg_src
+    ? ' <a class="fig-alt" href="' + esc(im.src) + '" target="_blank" rel="noopener">raster</a>'
+    : "";
+  const note = im.note_html ? ' <span class="fig-note">' + im.note_html + "</span>" : "";
+  return '<figure class="fig-tile"><a class="fig-open" href="' + esc(shown) +
+    '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(shown) + '" alt="' +
+    esc(im.name) + '"></a><figcaption><span class="fig-file">' + esc(im.name) + "</span>" +
+    alt + note + "</figcaption></figure>";
+}
+
+export function statusChip(status) {
+  const s = status || "none";
+  return '<span class="fig-chip fig-status" data-status="' + esc(s) + '">' +
+    esc(status || "no status") + "</span>";
+}
+
+function keyStar(fig) {
+  return fig.key ? '<span class="fig-key" title="key plot">★ key</span>' : "";
+}
+
+/* The reference column beside the current column (spec §5). */
+export function columnsHtml(fig) {
+  const ref = fig.reference.length
+    ? fig.reference.map(imageTile).join("")
+    : '<p class="fig-empty">None</p>';
+  const cur = fig.current;
+  let body;
+  if (cur.mode === "to-make") {
+    body = '<div class="fig-tomake"><b>Not made yet</b>' +
+      (fig.to_make ? '<div class="fig-tomake-note">' + fig.to_make + "</div>" : "") + "</div>" +
+      cur.images.map(imageTile).join("");
+  } else {
+    body = (cur.mode === "final" ? '<span class="fig-chip fig-final">final</span>' : "") +
+      '<div class="fig-grid' + (cur.images.length > 1 ? " multi" : "") + '">' +
+      cur.images.map(imageTile).join("") + "</div>";
+  }
+  return '<div class="fig-cols"><div class="fig-col fig-ref"><h4 class="fig-col-title">' +
+    esc(fig.labels.reference) + "</h4>" + ref + '</div><div class="fig-col fig-cur">' +
+    '<h4 class="fig-col-title">' + esc(fig.labels.current) + "</h4>" + body + "</div></div>";
+}
+
+function threadCount(n) {
+  if (!n) return "";
+  return '<span class="fig-threads">' + n + (n === 1 ? " thread" : " threads") + "</span>";
+}
+
+export function manifestSlotHtml(slot) {
+  const f = slot.figure;
+  const head = '<header class="fig-head"><b class="fig-num">Figure ' + slot.number + "</b>" +
+    statusChip(f.status) + keyStar(f) + '<a class="fig-id" href="#/figures/' +
+    encodeURIComponent(f.id) + '">' + esc(f.id) + "</a>" + threadCount(slot.open_threads) +
+    '<button type="button" class="fig-comment" data-address="' + esc(slot.address) +
+    '">Comment</button></header>';
+  return '<figure class="figure manifest" data-fid="' + esc(slot.fid) + '" data-address="' +
+    esc(slot.address) + '">' + head + columnsHtml(f) + "<figcaption>" + slot.caption_html +
+    "</figcaption></figure>";
+}
+
+export function tableSlotHtml(slot) {
+  return '<figure class="figure table-slot" data-fid="' + esc(slot.fid) + '">' +
+    '<div class="table-box">Table ' + slot.number + "</div><figcaption><b>Table " +
+    slot.number + "</b> " + slot.caption_html + "</figcaption></figure>";
+}
+
+export function missingSlotHtml(slot) {
+  return '<figure class="figure placeholder missing" data-fid="' + esc(slot.fid) + '">' +
+    '<div class="figure-placeholder">Figure “' + esc(slot.wanted) +
+    "” is not in the manifest</div><figcaption><b>Figure " + slot.number + "</b> " +
+    slot.caption_html + "</figcaption></figure>";
+}
+
+function thumb(im) {
+  if (!im) return '<div class="fig-thumb fig-thumb-empty">—</div>';
+  if (!im.src) return '<div class="fig-thumb fig-thumb-error">missing</div>';
+  return '<div class="fig-thumb"><img loading="lazy" src="' + esc(im.svg_src || im.src) +
+    '" alt="' + esc(im.name) + '"></div>';
+}
+
+/* One row of the figures list (spec §6.1). `link` maps an address to an href. */
+export function figureCardHtml(s, link) {
+  const uses = s.used_in.map((u) => '<a href="' + esc(link(u.address)) + '">' + esc(u.title) +
+    " · Fig. " + u.number + "</a>").join(", ");
+  const open = (s.badges || []).find((b) => b.kind === "open-threads");
+  return '<li class="fig-card" data-id="' + esc(s.id) + '">' +
+    '<div class="fig-thumbs">' + thumb(s.thumb.reference) + thumb(s.thumb.current) + "</div>" +
+    '<div class="fig-card-body"><div class="fig-card-head"><a class="fig-id" href="' +
+    esc(link(s.address)) + '">' + esc(s.id) + "</a>" + statusChip(s.status) + keyStar(s) +
+    (open && open.count ? '<span class="count">' + open.count + "</span>" : "") + "</div>" +
+    '<div class="fig-card-title">' + esc(s.title) + "</div>" +
+    '<div class="fig-card-uses">' + (uses || '<span class="fig-unplaced">unplaced</span>') +
+    "</div>" + (s.problems ? '<div class="fig-card-problems">' + s.problems +
+    (s.problems === 1 ? " problem" : " problems") + "</div>" : "") + "</div></li>";
+}
+
+/* The unclaimed-images list (spec §6.3), drawn inside a closed <details>. */
+export function unclaimedHtml(data) {
+  const n = data.groups.reduce((a, g) => a + g.images.length, 0);
+  const groups = data.groups.map((g) => '<section class="fig-unclaimed-group"><h4>' +
+    esc(g.dir || "(root)") + "</h4><ul>" + g.images.map((im) => "<li>" + thumb(im) +
+    '<code class="fig-path">' + esc(im.root + ":" + im.path) + "</code></li>").join("") +
+    "</ul></section>").join("");
+  return '<details class="fig-unclaimed"><summary>Unclaimed images (' + n +
+    (data.truncated ? "+, scan stopped at the cap" : "") + ")</summary>" + groups +
+    "</details>";
+}
