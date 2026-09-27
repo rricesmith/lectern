@@ -150,6 +150,27 @@ def test_crlf_document_reads_like_lf(docs):
     assert lf == crlf
 
 
+def test_load_caches_the_document_and_reloads_on_change(docs):
+    # F2: repeated calls for the same entry must not re-parse the file; a change to its content
+    # (and therefore its size and mtime) must be picked up.
+    r = reader(docs)
+    entry = r.entries()[1]
+    first = r.load(entry)
+    second = r.load(entry)
+    assert first is second
+    path = docs / "docs" / "03-results.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("Results", "Results Revised"), encoding="utf-8")
+    third = r.load(entry)
+    assert third is not first
+    assert third.title == "Results Revised"
+    # A fresh DocEntry for the same path (as _scan() produces on every call) still hits the
+    # cache -- keyed on the source path, not on DocEntry identity.
+    fresh_entry = r.entries()[1]
+    assert fresh_entry is not entry
+    assert r.load(fresh_entry) is third
+
+
 def test_check_reports_unmatched_and_duplicate_files(docs):
     (docs / "docs" / "notes.md").write_text("# Notes\n", encoding="utf-8")
     (docs / "docs" / "03-zzz.md").write_text("# Dup\n", encoding="utf-8")

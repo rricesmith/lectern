@@ -208,6 +208,7 @@ class MarkdownDocuments:
             self.id_re = re.compile(opts["id_pattern"])
         except re.error as exc:
             raise ConfigError(f"{where}.id_pattern: {exc}") from None
+        self._cache = {}  # Path -> (stat signature, Document); F2: avoid re-parsing per call
         if "id" not in self.id_re.groupindex:
             raise ConfigError(f"{where}.id_pattern: must have a named group (?P<id>...)")
 
@@ -246,7 +247,17 @@ class MarkdownDocuments:
         return self._scan()[1]
 
     def load(self, entry: DocEntry) -> Document:
-        raw = _prepare(entry.source.read_text(encoding="utf-8-sig"))
+        # F2 (review I1): a request can ask for the same document many times over (once per
+        # figure item, once per check() cross-reference, ...); reparsing every time was the
+        # measured hot path. Cache by source path, keyed on (mtime, size) so an edited file still
+        # reloads. Callers must not mutate the returned Document -- none do today (verified).
+        path = entry.source
+        st = path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        cached = self._cache.get(path)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
+        raw = _prepare(path.read_text(encoding="utf-8-sig"))
         title, raw = _title(raw, entry.title)
         body, figure_block = split_sections(raw, self.figure_heading, self.drop_headings)
         protected, store = protect(body)
@@ -255,4 +266,6 @@ class MarkdownDocuments:
         tagger.feed(restore(rendered, store))
         tagger.close()
         blocks = [b for b in tagger.blocks if b.html.strip()]
-        return Document(entry.id, title, entry.source, blocks, parse_figure_list(figure_block))
+        doc = Document(entry.id, title, entry.source, blocks, parse_figure_list(figure_block))
+        self._cache[path] = (sig, doc)
+        return doc

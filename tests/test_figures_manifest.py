@@ -120,6 +120,23 @@ def test_reader(tmp_path):
     assert rdr.check() == ["figs.md:24: broken: Status: missing (one of to-make, candidate, final)"]
 
 
+def test_reader_caches_the_parse_and_reloads_on_change(tmp_path):
+    # F2: repeated entries()/get() calls must not re-parse the manifest; an edit must be seen.
+    class Ctx:
+        root = tmp_path
+    (tmp_path / "figs.md").write_text(FULL, encoding="utf-8")
+    rdr = FigureManifest(Ctx(), {"manifest": "figs.md"}, "modules.figures")
+    first = rdr.entries()
+    second = rdr.entries()
+    assert first is second
+    assert first[0] is second[0]
+    (tmp_path / "figs.md").write_text(FULL + "### more: Extra\n- **Status:** to-make\n"
+                                      "- **To make:** x\n", encoding="utf-8")
+    third = rdr.entries()
+    assert third is not first
+    assert [e.id for e in third] == ["coinc-delta-chi", "rates", "more"]
+
+
 def test_reader_missing_file_and_options(tmp_path):
     class Ctx:
         root = tmp_path

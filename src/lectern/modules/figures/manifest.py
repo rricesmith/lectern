@@ -229,11 +229,18 @@ class FigureManifest:
         opts = read_options(options, self.OPTIONS, where)
         self.manifest = opts["manifest"]
         self.path = Path(ctx.root) / self.manifest
+        self._cache = None  # (stat signature, (entries, problems)); F2: avoid re-parsing per call
 
     def _parse(self) -> tuple:
         if not self.path.is_file():
             return [], [f"{self.manifest}: file not found; no figures"]
-        return parse_manifest(self.path.read_text(encoding="utf-8-sig"), self.manifest)
+        st = self.path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        if self._cache is not None and self._cache[0] == sig:
+            return self._cache[1]
+        result = parse_manifest(self.path.read_text(encoding="utf-8-sig"), self.manifest)
+        self._cache = (sig, result)
+        return result
 
     def entries(self) -> list:
         return self._parse()[0]
