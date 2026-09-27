@@ -66,9 +66,11 @@ def _builtin_classes() -> list:
     """Built-in readers and modules. Imported here, not at module level, to avoid cycles."""
     from .modules.checkpoints.module import CheckpointsModule
     from .modules.checkpoints.reader import MarkdownCheckpoints
+    from .modules.figures.manifest import FigureManifest
     from .modules.reviewer.documents import MarkdownDocuments
     from .modules.reviewer.module import ReviewerModule
-    return [CheckpointsModule, MarkdownCheckpoints, MarkdownDocuments, ReviewerModule]
+    return [CheckpointsModule, MarkdownCheckpoints, FigureManifest, MarkdownDocuments,
+            ReviewerModule]
 
 
 class Registry:
