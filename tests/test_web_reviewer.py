@@ -255,6 +255,28 @@ def test_view_contract_and_styles():
     assert "@media (max-width: 1100px)" in css
 
 
+def test_figure_targets_interleave_and_dedupe(tmp_path):
+    driver = r"""
+import fs from "fs";
+const v = await import("./modules/reviewer/view.js");
+const items = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+console.log(JSON.stringify(v.figureTargets(items)));
+"""
+    fig = lambda fid, n: {"kind": "manifest", "fid": fid, "number": n,
+                          "address": f"figures/{fid}", "figure": {"title": fid.upper()}}
+    items = [{"address": "reviewer/01", "id": "01", "title": "One",
+              "figures": [fig("a", 1), {"kind": "table", "fid": "t", "number": 1}]},
+             {"address": "reviewer/02", "id": "02", "title": "Two",
+              "figures": [fig("a", 1), fig("b", 2)]}]
+    got = run_node(tmp_path, driver, items)
+    assert got == [
+        {"address": "reviewer/01", "title": "01 One"},
+        {"address": "figures/a", "title": "Figure 1: A", "hideEmpty": True},
+        {"address": "reviewer/02", "title": "02 Two"},
+        {"address": "figures/b", "title": "Figure 2: B", "hideEmpty": True},
+    ]
+
+
 def test_view_assets_are_served(example_project):
     ctx = load_context(example_project)
     with running_server(ctx) as port:

@@ -1,7 +1,8 @@
 /* The reviewer view: every reviewer item on one page -- contents on the left, the document in
    the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
-import { pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
+import { NO_POSITION, pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
 import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
+import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, tableSlotHtml } from "../../web/figure.js";
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -33,6 +34,9 @@ export function isSafeLinkHref(href) {
 
 /* caption_html comes from the server already escaped, with math and cites as spans. */
 function figureHtml(f) {
+  if (f.kind === "manifest") return manifestSlotHtml(f);
+  if (f.kind === "table") return tableSlotHtml(f);
+  if (f.kind === "missing") return missingSlotHtml(f);
   const caption = "<figcaption><b>Figure " + f.number + "</b> " + f.caption_html + "</figcaption>";
   if (f.kind === "file") {
     return '<figure class="figure" data-fid="' + esc(f.fid) + '"><img src="' + esc(f.src) +
@@ -50,6 +54,23 @@ function figureHtml(f) {
   return '<figure class="figure placeholder' + (f.parsed ? "" : " unparsed") + '" data-fid="' +
     esc(f.fid) + '"><div class="figure-placeholder">Figure not yet made<span class="want">' +
     esc(f.wanted) + "</span></div>" + caption + "</figure>";
+}
+
+/* Thread targets for a set of reviewer items: each document, then the figures shown in it
+   (first occurrence of a figure only), so a figure's threads sit next to its section's. */
+export function figureTargets(items) {
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    out.push({ address: item.address, title: item.id + " " + item.title });
+    for (const f of item.figures || []) {
+      if (f.kind !== "manifest" || seen.has(f.address)) continue;
+      seen.add(f.address);
+      out.push({ address: f.address, title: "Figure " + f.number + ": " + f.figure.title,
+                 hideEmpty: true });
+    }
+  }
+  return out;
 }
 
 function ensureStylesheet(href) {
@@ -79,6 +100,7 @@ const view = {
     this.el = el;
     this.blockCache = new Map();
     await ensureStylesheet("/modules/reviewer/view.css");
+    await ensureStylesheet(FIGURE_CSS);
     const summaries = await ctx.api.get("/api/reviewer/items");
     this.items = await Promise.all(summaries.map(
       (s) => ctx.api.get("/api/reviewer/items/" + encodeURIComponent(s.id))));
@@ -113,6 +135,7 @@ const view = {
     ctx.renderMath(doc);
     this.wireCollapse();
     this.wireDblclick(doc);
+    this.wireFigureComments(doc);
     await ctx.imagesSettled(doc);
     if (route.item) this.scrollToItem(route.item, false);
   },
@@ -264,6 +287,17 @@ const view = {
     });
   },
 
+  /* The Comment button on a manifest slot opens a draft on the figure itself (figures/<id>). */
+  wireFigureComments(doc) {
+    doc.addEventListener("click", (ev) => {
+      const button = ev.target.closest(".fig-comment");
+      if (!button) return;
+      ev.preventDefault();
+      this.ctx.panel.openDraft({ address: button.dataset.address, anchor: {},
+                                 key: NO_POSITION.slice() });
+    });
+  },
+
   section(address) {
     return this.el && this.el.querySelector(
       'section.doc-item[data-address="' + CSS.escape(address) + '"]');
@@ -287,7 +321,7 @@ const view = {
   /* ------------------------------------------------------------ view contract */
 
   threadTargets(route) {
-    return this.items.map((item) => ({ address: item.address, title: item.id + " " + item.title }));
+    return figureTargets(this.items);
   },
 
   blocks(address) {
@@ -302,6 +336,11 @@ const view = {
      scroll to -- the pid's block for paragraph-level and orphaned anchors (the pid is a
      hint), the item head when even that is gone or there is no anchor. */
   locate(anchor, address) {
+    if (address.startsWith("figures/")) {
+      const el = this.el && this.el.querySelector(
+        'figure.manifest[data-address="' + CSS.escape(address) + '"]');
+      return el ? { status: null, res: null, range: null, target: el } : null;
+    }
     const sec = this.section(address);
     if (!sec) return null;
     const head = sec.querySelector(".item-head");
@@ -342,7 +381,12 @@ const view = {
   },
 
   reveal(address) {
-    const sec = this.section(address);
+    let sec = this.section(address);
+    if (!sec && address.startsWith("figures/") && this.el) {
+      const el = this.el.querySelector('figure.manifest[data-address="' + CSS.escape(address) +
+                                       '"]');
+      sec = el && el.closest("section.doc-item");
+    }
     if (sec && sec.classList.contains("collapsed")) this.setCollapsed(sec, false);
   },
 };
