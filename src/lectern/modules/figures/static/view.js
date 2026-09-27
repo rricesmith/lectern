@@ -130,8 +130,13 @@ const view = {
     tail.innerHTML = '<details class="fig-unclaimed"><summary>Unclaimed images (…)' +
       "</summary></details>";
     page.appendChild(tail);
+    // Detached from the page's render, so a failure is caught here and said, never left as an
+    // unhandled rejection with the count stuck at "(…)".
     this.ctx.api.get("/api/figures/unclaimed").then((unclaimed) => {
       tail.innerHTML = unclaimedHtml(unclaimed);
+    }).catch((e) => {
+      tail.innerHTML = '<details class="fig-unclaimed"><summary>Unclaimed images (could not ' +
+        "load: " + esc(e && e.message ? e.message : e) + ")</summary></details>";
     });
   },
 
