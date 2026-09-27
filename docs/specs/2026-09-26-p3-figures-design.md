@@ -79,8 +79,9 @@ Free text before the first entry is ignored, so the file can explain itself.
 | `To make` | text: what would produce it and what it waits on | no |
 | `Notes` | text | no |
 
-Values are inline markdown (backticks, emphasis, links, `$…$` math) rendered by the reviewer's
-escaping renderer.
+Text values (`Made by`, `To make`, `Notes`, path notes) are rendered by the reviewer's
+`caption_html` (HTML-escaped; `$…$` math and `\cite{}` kept as spans for KaTeX), the same renderer
+captions and checkpoint lines use.
 
 ### 2.2 Consistency rules (reported by `check`, never fatal)
 
@@ -185,9 +186,15 @@ file name. An unresolved path has `src: null` and an `error` string; it is still
 
 ### 3.5 Routes
 
-No module routes. Items come through the core item API; images through `/files/<root>/<path>`.
-The unclaimed list (§6.3) is part of the `figures` list response as a top-level `unclaimed` key,
-computed on request.
+Items come through the core item API (`/api/figures/items`, a list, unchanged); images through
+`/files/<root>/<path>`. One module route:
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}` (§6.3), computed on request |
+
+(Amended 2026-09-26 while planning: the core list route returns a bare list, so the unclaimed
+images cannot ride on it as a top-level key.)
 
 ## 4. The reviewer integration
 
