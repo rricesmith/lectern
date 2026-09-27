@@ -95,7 +95,7 @@ export class ThreadPanel {
     const groups = new Map();
     for (const t of targets) {
       const group = document.createElement("section");
-      group.className = "thread-group" + (t.hideEmpty ? " hide-empty" : "");
+      group.className = "thread-group";
       group.dataset.address = t.address;
       const title = document.createElement("h3");
       title.className = "thread-group-title";

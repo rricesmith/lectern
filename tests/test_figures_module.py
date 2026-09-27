@@ -185,6 +185,28 @@ def test_figure_threads_use_the_default_store(project):
     assert ctx.module("figures").items()[1]["badges"] == [{"kind": "open-threads", "count": 1}]
 
 
+def test_open_figure_thread_is_owed_through_the_thread_service(project):
+    """The figures module's owes() is deliberately empty (spec §3.4): an open thread on
+    figures/<id> must still surface as an owed thread, both through list_threads(waiting_on=)
+    and through status()'s per-person "threads" owes, exactly like a reviewer thread (F7)."""
+    from lectern.status import status
+
+    ctx = load_context(project)
+    # AB (reviewer) opens the thread; the counterpart role (agent) then owes the reply.
+    ctx.threads.create("figures/pick", text="Use the second one.", author="AB", sha="")
+
+    listed = ctx.threads.list_threads(waiting_on="AI")["threads"]
+    assert any(t["address"] == "figures/pick" for t in listed)
+    assert not any(t["address"] == "figures/pick"
+                  for t in ctx.threads.list_threads(waiting_on="AB")["threads"])
+
+    people = {p["key"]: p for p in status(ctx)["people"]}
+    ai_owes = people["AI"]["owes"]
+    entry = next((o for o in ai_owes if o["address"] == "figures/pick"), None)
+    assert entry is not None and entry["kind"] == "threads" and entry["count"] == 1
+    assert not any(o["address"] == "figures/pick" for o in people["AB"]["owes"])
+
+
 DOC2 = """\
 # Methods
 
@@ -290,6 +312,15 @@ def test_check(project):
     assert "later: unknown root 'nowhere'" in joined
     assert "reviewer/02 cites Figure ghost, which the manifest lacks" in joined
     assert any(p.startswith("modules.figures: ") for p in check_project(load_context(project)))
+
+
+def test_check_does_not_duplicate_the_rootless_problem(project):
+    # The reader already reports a rootless path (with its manifest line, F5); the module's own
+    # resolve loop must not add a second, line-less copy of the same message.
+    (project / "docs" / "02-methods.md").write_text(DOC2, encoding="utf-8")
+    problems = load_context(project).module("figures").check()
+    count = sum(1 for p in problems if "`out/final.png` has no root: prefix" in p)
+    assert count == 1, problems
 
 
 def test_check_and_items_with_reviewer_disabled(project):

@@ -22,6 +22,8 @@ IM = {"root": "ref", "path": "a.png", "name": "a.png", "note": "n", "note_html":
 SVG = dict(IM, name="b.png", path="b.png", src="/files/ref/b.png",
            svg_src="/files/ref/b.svg", note_html="")
 BAD = dict(IM, name="gone.png", path="gone.png", src=None, error="not found: ref:gone.png")
+NOROOT = dict(IM, root=None, name="c.png", path="c.png", src=None, note="", note_html="",
+              error="`c.png` has no root: prefix")
 LABELS = {"reference": "Thesis", "current": "This work"}
 
 
@@ -40,12 +42,15 @@ def run(tmp_path, calls):
 
 def test_image_tiles(tmp_path):
     out = run(tmp_path, {"imageTile": [IM], "imageTile#svg": [SVG], "imageTile#bad": [BAD],
-                         "esc": ["<a href=\"x\">'&"]})
+                         "imageTile#noroot": [NOROOT], "esc": ["<a href=\"x\">'&"]})
     assert 'loading="lazy"' in out["imageTile"] and 'src="/files/ref/a.png"' in out["imageTile"]
     assert "n <i>" in out["imageTile"]                        # note_html is trusted
     assert 'src="/files/ref/b.svg"' in out["imageTile#svg"]
     assert 'href="/files/ref/b.png"' in out["imageTile#svg"]  # the raster stays linked
     assert "fig-error" in out["imageTile#bad"] and "ref:gone.png" in out["imageTile#bad"]
+    # A rootless path (im.root is null) must not stringify to the literal word "null" (F4).
+    assert "<code>c.png</code>" in out["imageTile#noroot"]
+    assert "null" not in out["imageTile#noroot"]
     assert out["esc"] == "&lt;a href=&quot;x&quot;&gt;&#39;&amp;"
 
 

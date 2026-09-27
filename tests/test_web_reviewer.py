@@ -271,10 +271,37 @@ console.log(JSON.stringify(v.figureTargets(items)));
     got = run_node(tmp_path, driver, items)
     assert got == [
         {"address": "reviewer/01", "title": "01 One"},
-        {"address": "figures/a", "title": "Figure 1: A", "hideEmpty": True},
+        {"address": "figures/a", "title": "Figure 1: A"},
         {"address": "reviewer/02", "title": "02 Two"},
-        {"address": "figures/b", "title": "Figure 2: B", "hideEmpty": True},
+        {"address": "figures/b", "title": "Figure 2: B"},
     ]
+
+
+def test_figure_html_captions_a_table_slot_as_table_n(tmp_path):
+    # A table entry that resolves its own path (F3) comes back as a "file"/"gallery" slot with
+    # kind_of "table"; the caption must read "Table N", not "Figure N". A figure slot (kind_of
+    # "figure") is unaffected.
+    driver = r"""
+import fs from "fs";
+const v = await import("./modules/reviewer/view.js");
+const slots = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+console.log(JSON.stringify(slots.map((s) => v.figureHtml(s))));
+"""
+    slots = [
+        {"kind": "file", "kind_of": "table", "fid": "t1", "number": 3, "src": "/files/a.png",
+         "caption_html": "cap", "parsed": True},
+        {"kind": "gallery", "kind_of": "table", "fid": "t2", "number": 4, "images": [],
+         "caption_html": "cap", "parsed": True},
+        {"kind": "placeholder", "kind_of": "table", "fid": "t3", "number": 5, "wanted": "x",
+         "caption_html": "cap", "parsed": True},
+        {"kind": "file", "kind_of": "figure", "fid": "f1", "number": 1, "src": "/files/b.png",
+         "caption_html": "cap", "parsed": True},
+    ]
+    got = run_node(tmp_path, driver, slots)
+    assert "Table 3" in got[0] and "Figure 3" not in got[0]
+    assert "Table 4" in got[1] and "Figure 4" not in got[1]
+    assert "Table 5" in got[2] and "Figure 5" not in got[2]
+    assert "Figure 1" in got[3] and "Table 1" not in got[3]
 
 
 def test_view_assets_are_served(example_project):

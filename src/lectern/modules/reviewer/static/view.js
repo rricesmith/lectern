@@ -32,12 +32,16 @@ export function isSafeLinkHref(href) {
   return /^https?:$/i.test(m[0]);
 }
 
-/* caption_html comes from the server already escaped, with math and cites as spans. */
-function figureHtml(f) {
+/* caption_html comes from the server already escaped, with math and cites as spans. A table
+   entry that resolves its own path still numbers and captions as a table ("Table N"), never
+   "Figure N" (F3): kind_of, not kind, says which noun applies here. */
+export function figureHtml(f) {
   if (f.kind === "manifest") return manifestSlotHtml(f);
   if (f.kind === "table") return tableSlotHtml(f);
   if (f.kind === "missing") return missingSlotHtml(f);
-  const caption = "<figcaption><b>Figure " + f.number + "</b> " + f.caption_html + "</figcaption>";
+  const noun = f.kind_of === "table" ? "Table" : "Figure";
+  const caption = "<figcaption><b>" + noun + " " + f.number + "</b> " + f.caption_html +
+    "</figcaption>";
   if (f.kind === "file") {
     return '<figure class="figure" data-fid="' + esc(f.fid) + '"><img src="' + esc(f.src) +
       '" alt="' + esc(f.fid) + '">' + caption + "</figure>";
@@ -52,7 +56,7 @@ function figureHtml(f) {
       "</div>" + caption + "</figure>";
   }
   return '<figure class="figure placeholder' + (f.parsed ? "" : " unparsed") + '" data-fid="' +
-    esc(f.fid) + '"><div class="figure-placeholder">Figure not yet made<span class="want">' +
+    esc(f.fid) + '"><div class="figure-placeholder">' + noun + ' not yet made<span class="want">' +
     esc(f.wanted) + "</span></div>" + caption + "</figure>";
 }
 
@@ -66,8 +70,7 @@ export function figureTargets(items) {
     for (const f of item.figures || []) {
       if (f.kind !== "manifest" || seen.has(f.address)) continue;
       seen.add(f.address);
-      out.push({ address: f.address, title: "Figure " + f.number + ": " + f.figure.title,
-                 hideEmpty: true });
+      out.push({ address: f.address, title: "Figure " + f.number + ": " + f.figure.title });
     }
   }
   return out;

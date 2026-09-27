@@ -196,10 +196,10 @@ def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
         "after_pid": after_pid,
         "kind_of": fig.kind,
     }
-    if fig.kind == "table":
-        out["kind"] = "table"
-        return out
-    if lookup is not None:
+    # A table is never looked up in the manifest (a manifest entry is a figure); it still
+    # resolves its own path exactly like a figure would (P3 spec §4.2, F3), falling back to the
+    # "table" box only when nothing resolves.
+    if fig.kind != "table" and lookup is not None:
         found = lookup(fig.fid)
         if found is not None:
             out.update(kind="manifest", address=f"figures/{fig.fid}", figure=found)
@@ -220,5 +220,5 @@ def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
                                             "src": file_url(name, rel)}
                                            for name, rel in result])
     else:
-        out["kind"] = "placeholder"
+        out["kind"] = "table" if fig.kind == "table" else "placeholder"
     return out

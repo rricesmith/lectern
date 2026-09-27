@@ -14,8 +14,9 @@ export function esc(s) {
    unresolved path is an error tile naming it. */
 export function imageTile(im) {
   if (!im.src) {
-    return '<div class="fig-tile fig-error">missing: <code>' + esc(im.root + ":" + im.path) +
-      "</code>" + (im.error ? '<span class="fig-error-why">' + esc(im.error) + "</span>" : "") +
+    return '<div class="fig-tile fig-error">missing: <code>' +
+      esc((im.root ? im.root + ":" : "") + im.path) + "</code>" +
+      (im.error ? '<span class="fig-error-why">' + esc(im.error) + "</span>" : "") +
       "</div>";
   }
   const shown = im.svg_src || im.src;

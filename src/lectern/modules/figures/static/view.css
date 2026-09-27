@@ -17,7 +17,7 @@
 .fig-fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px;
   font: 13px/1.5 var(--sans); }
 .fig-fields dt { font-weight: 600; }
-.fig-problems { color: #b03a2e; font: 12.5px/1.5 var(--sans); }
+.fig-problems { color: var(--stop); font: 12.5px/1.5 var(--sans); }
 
 @media (max-width: 1100px) {
   .fig-page { height: auto; overflow: visible; padding: 16px 20px 60px; }

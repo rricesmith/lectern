@@ -261,7 +261,12 @@ class FiguresModule(Module):
         known = set()
         for entry in self._entries():
             known.add(entry.id)
-            for im in self._resolve_all(entry.reference + entry.candidates + entry.final):
+            # A path with no root: prefix is already reported by the reader above, with its
+            # manifest line (F5); resolving it here would only repeat the same message without
+            # one. Only resolve paths the reader considers well-formed.
+            rooted = [fp for fp in entry.reference + entry.candidates + entry.final
+                     if fp.root is not None]
+            for im in self._resolve_all(rooted):
                 if im["error"]:
                     problems.append(f"{entry.id}: {im['error']}")
         for fid, uses in sorted(self._all_uses().items()):

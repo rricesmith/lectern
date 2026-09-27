@@ -158,11 +158,30 @@ def test_manifest_table_and_missing_slots(roots):
     loose = slot(parse_figure_list("- **[FIG: Station photo]** — x.\n")[0], 1, roots,
                  lookup=lambda fid: None)
     assert loose["kind"] == "placeholder"            # not named: falls back as before
+    # A table entry with its own path (F3) resolves like a figure would: "file"/"gallery",
+    # never dropped to the "table" box unless nothing resolves. It is still never looked up in
+    # the manifest, even when lookup() is given (a table id never collides with a figure id).
     table = slot(parse_figure_list("- **Table t1** (`maps/sites.png`) — x.\n")[0], 1, roots,
-                 lookup=lambda fid: None)
-    assert table["kind"] == "table" and table["kind_of"] == "table"
+                 lookup=lambda fid: (_ for _ in ()).throw(AssertionError("tables never look up")))
+    assert table["kind"] == "file" and table["kind_of"] == "table"
+    assert table["src"] == "/files/figs/maps/sites.png"
+    table_no_path = slot(parse_figure_list("- **Table t2** — no path here.\n")[0], 1, roots)
+    assert table_no_path["kind"] == "table" and table_no_path["kind_of"] == "table"
     plain = slot(parse_figure_list("- **Figure camera** (`maps/sites.png`) — x.\n")[0], 1, roots)
     assert plain["kind"] == "file"                   # no figures module: unchanged
+
+
+def test_named_figure_with_its_own_path_still_resolves_as_a_manifest_slot(roots):
+    """F8: a **Figure <id>** entry whose id IS in the manifest is a manifest slot whatever
+    paths it names itself (spec §4.1 "whatever paths the entry itself names") -- the doc's own
+    `own/path.png` is not even consulted."""
+    fig = parse_figure_list("- **Figure done** (`own/path.png`) — the done one.\n")[0]
+    assert fig.paths == ["own/path.png"] and fig.named is False   # names its own path
+    fake = {"id": "done", "title": "Done"}
+    got = slot(fig, 1, roots, lookup=lambda fid: fake if fid == "done" else None)
+    assert got["kind"] == "manifest" and got["address"] == "figures/done"
+    assert got["figure"] is fake
+    assert "src" not in got and "images" not in got   # the doc's own path is never resolved
 
 
 def test_slot_shapes(roots):
