@@ -24,6 +24,25 @@ def _rel(ctx, path: Path) -> str:
     return relative_to_root(path, ctx.root)
 
 
+LEGACY_FIGURE_ACTION = (
+    "### Add a figure\n\n"
+    "Trigger: you make or update a plot.\n\n"
+    "1. Save it as SVG and as PNG, side by side, with the same name, so a person can edit the SVG\n"
+    "   without asking for a regeneration.\n"
+    "2. Reference it from the document's figure list by a path under one of the file roots.")
+
+
+def _figure_actions(ctx, agent: str) -> str:
+    module = ctx.modules.get("figures")
+    if module is None:
+        return LEGACY_FIGURE_ACTION
+    return (_template("agent-guide-figures.md")
+            .replace("{{name}}", NAME)
+            .replace("{{agent}}", agent)
+            .replace("{{manifest}}", getattr(module, "manifest_rel", None) or "the manifest")
+            .rstrip("\n"))
+
+
 CHECKPOINT_COMMANDS = (
     ("status", "who owes what: threads, decisions to make or apply, declared owes"),
     ("checkpoint show latest", "the latest checkpoint (`--json` for the item and its sha)"),
@@ -75,6 +94,9 @@ def render_agent_guide(ctx) -> str:
         records = getattr(module, "records_dir", None)
         if isinstance(records, str):
             rows.append(f"| {module.title}: records | `{records}/` |")
+        manifest = getattr(module, "manifest_rel", None)
+        if isinstance(manifest, str):
+            rows.append(f"| {module.title}: manifest | `{manifest}` |")
         store = module.thread_store()
         rows.append(f"| {module.title}: live threads | `{store.live}` |")
         if store.archive:
@@ -86,6 +108,7 @@ def render_agent_guide(ctx) -> str:
             .replace("{{session_checkpoints}}", parts["session"])
             .replace("{{checkpoint_commands}}", parts["commands"])
             .replace("{{checkpoint_actions}}", parts["actions"])
+            .replace("{{figure_actions}}", _figure_actions(ctx, agent))
             .replace("{{name}}", NAME)
             .replace("{{title}}", cfg.title)
             .replace("{{people}}", people)

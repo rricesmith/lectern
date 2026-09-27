@@ -85,11 +85,5 @@ Trigger: `threads --waiting-on {{agent}}` lists anything.
    (the sha from the `threads --json` you just read), saying what you changed or why you
    did not.
 
-### Add a figure
-
-Trigger: you make or update a plot.
-
-1. Save it as SVG and as PNG, side by side, with the same name, so a person can edit the SVG
-   without asking for a regeneration.
-2. Reference it from the document's figure list by a path under one of the file roots.
+{{figure_actions}}
 {{checkpoint_actions}}

@@ -100,3 +100,20 @@ def test_agent_guide_has_no_checkpoint_parts_without_the_module(notes_project):
     assert "to see what you owe.\n\n### Reply to waiting threads" in guide
     assert "| start a thread |\n\n**Pass `--sha`**" in guide
     assert guide.endswith("under one of the file roots.\n")
+
+
+def test_guide_figures_actions(example_project):
+    from lectern.context import load_context
+    from lectern.guide import render_agent_guide
+    text = render_agent_guide(load_context(example_project))
+    assert "| Figures: manifest | `figures/manifest.md` |" in text
+    assert "### Act on a figure thread" in text
+    assert "- **Figure <id>** — caption" in text
+    assert "figures/<id>" in text
+
+
+def test_guide_without_figures(notes_project):
+    from lectern.context import load_context
+    from lectern.guide import render_agent_guide
+    text = render_agent_guide(load_context(notes_project))
+    assert "### Add a figure" in text and "Act on a figure thread" not in text

@@ -3,6 +3,22 @@
 Known follow-ups from the P1 reviews, not yet scheduled. Newest phase first. Each item names where the
 problem is and the proposed fix. Promote an item into a phase plan when it is picked up.
 
+## From P3 figures (2026-09-27)
+
+### Backlog
+
+- **Reviewer page loads every image eagerly.** `shell.js`'s `imagesSettled()` flips `loading=lazy`
+  to eager because the reviewer view awaits every image before marking the page ready (lazy images
+  far below the fold never load). Accepted for P3 (the adopting project's paper view is ~40 images
+  / 11 MB from localhost). Proper fix: send each image's intrinsic width/height from the server and
+  set them on the `<img>` so layout is final before the bytes arrive, then stop awaiting lazy
+  images.
+- **Figure item fields `made_by`, `to_make`, `notes` are server-escaped HTML** (`caption_html`) but
+  are not named `*_html`, unlike `caption_html`/`note_html`; rename (with the web builders) when
+  next touching the item shape.
+- **Figure threads: the draft header is "General comment";** a figure-specific header would need
+  `openDraft` to accept one.
+
 ## From the P2 final review (2026-09-26)
 
 ### Done
@@ -69,8 +85,9 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
 - **Guide:** the session-start steps hardcode the numbers `3.`/`4.`.
 - **Web:**
   - the home DOM shape is covered only by the browser check;
-  - `h()` is duplicated in `home.js`, `view.js` and `record.js` (move it to `web/dom.js` when P3
-    adds a copy);
+  - `h()` is duplicated in `home.js`, `checkpoints/static/view.js`, `checkpoints/static/record.js`,
+    `reviewer/static/view.js`, and now `figures/static/view.js` (P3's copy — 5 total); move it to
+    `web/dom.js` when next touched;
   - `encodeURIComponent` is used in the home import but not in the shell's import;
   - `test_view_contract` checks strings only;
   - `wireDblclick` duplicates the reviewer's version (move it to `web/text.js` when a third view

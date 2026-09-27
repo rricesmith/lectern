@@ -88,6 +88,41 @@ reason?}], owes: [{who, what}], touched: [address], next: [str], commits: [{repo
 subject}]}`. Evidence refs are URLs, commits (`repo@sha`), addresses (`module/item`) or paths
 relative to the project root that exist inside a configured file root.
 
+## Figures
+
+The `figures` module reads a manifest of the project's figures (format:
+`docs/specs/2026-09-26-p3-figures-design.md` §2), cited from documents as `**Figure <id>**`.
+`GET /api/figures/items` lists summary items; `GET /api/figures/items/<id>` returns the full item.
+
+**Resolved image:** `{root, path, note, src | null, svg_src | null, name, error | null}`. `src` is
+the `/files/<root>/<path>` URL, `svg_src` the SVG sibling's URL when one exists, `name` the file
+name. An unresolved path has `src: null` and an `error` string; it is still listed.
+
+**Summary item:**
+
+```
+{address, module: "figures", id, title, status, key, used_in: [{address, title}],
+ thumb: {reference: image | null, current: image | null}, problems: n, badges}
+```
+
+**Full item:**
+
+```
+{address, module, id, title, status, key, source, line,
+ labels: {reference, current},
+ reference: [image], candidates: [image], final: image | null,
+ current: {mode: "final" | "candidates" | "to-make", images: [image]},
+ made_by, to_make, notes,            # rendered html strings, or null
+ used_in: [{address, title, number}], problems: [str]}
+```
+
+`used_in` is derived, never written: the reviewer module (when enabled) reports which documents'
+figure lists cite each id, with the slot number there.
+
+| Request | Returns |
+|---|---|
+| `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; capped at 5000 files, with `truncated: true` past the cap) |
+
 ## CLI
 
 All commands take `--root DIR` before the command name (default: the nearest directory upward

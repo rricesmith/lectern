@@ -32,3 +32,12 @@ exclude = []
 
 [modules.reviewer.threads]
 live = "reviews/reviewer/{item}.md"
+
+# Figures: a manifest of the project's figures (reference | current), cited from documents as
+# **Figure <id>**. Uncomment to enable.
+# [modules.figures]
+# enabled = true
+# manifest = "figures/manifest.md"
+# reference_label = "Reference"
+# current_label = "Current"
+# scan = ["project:figures"]

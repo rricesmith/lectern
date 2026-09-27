@@ -9,6 +9,10 @@ page opens on the latest one, with who owes what. The human reads it, comments o
 acknowledges it and approves or rejects each proposed decision; `lectern status` tells an agent
 what it owes as a result.
 
+A project can also enable a `figures` module: a manifest of the project's figures (a reference
+image, candidates, and a final pick), cited from documents as `**Figure <id>**`. Comments on a
+figure are threads like any other; an agent updates the manifest, never the images themselves.
+
 ## Quick start
 
     pip install -e <path-to-lectern>
