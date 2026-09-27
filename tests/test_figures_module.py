@@ -1,0 +1,192 @@
+"""Tests for path resolution (resolve.py) and the figures module's items (module.py)."""
+from __future__ import annotations
+
+import pytest
+
+from lectern.context import load_context
+from lectern.errors import ConfigError, NotFound
+from lectern.modules.figures.manifest import FigurePath
+from lectern.modules.figures.resolve import images_in, resolve
+
+CONFIG = r"""
+[project]
+title = "Figures test"
+
+[people.AB]
+name = "A. Researcher"
+role = "reviewer"
+
+[people.AI]
+name = "Assistant"
+role = "agent"
+
+[roots]
+project = "."
+ref = "ref"
+out = "out"
+
+[modules.reviewer]
+enabled = true
+documents = "docs/*.md"
+id_pattern = "^(?P<id>\\d{2})-"
+figure_list_heading = "Figures"
+
+[modules.figures]
+enabled = true
+manifest = "figures.md"
+reference_label = "Thesis"
+current_label = "This work"
+scan = ["out:", "ref:"]
+"""
+
+MANIFEST = """\
+# Figures
+
+### done: A final figure
+- **Status:** final
+- **Key:** yes
+- **Reference:** `ref:a.png`, `ref:b.png` two panels
+- **Final:** `out/final.png`
+- **Made by:** `make.py`
+
+### pick: Candidates only
+- **Status:** candidate
+- **Reference:** `ref:a.png`
+- **Candidates:**
+  - `out:sweep/` — the sweep
+  - `out:gone.png` — deleted since
+
+### later: Not made
+- **Status:** to-make
+- **Reference:** `nowhere:x.png`
+- **To make:** needs $x_0$ data
+"""
+
+DOC = """\
+# Results
+
+Some text.
+
+## Figures
+
+- **Figure done** — the done one.
+"""
+
+
+def png(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "p"
+    (root / "docs").mkdir(parents=True)
+    (root / "lectern.toml").write_text(CONFIG, encoding="utf-8")
+    (root / "figures.md").write_text(MANIFEST, encoding="utf-8")
+    (root / "docs" / "01-results.md").write_text(DOC, encoding="utf-8")
+    for rel in ("ref/a.png", "ref/b.png", "out/final.png", "out/sweep/x.png",
+                "out/sweep/y.png", "out/loose.png", "out/.hidden/h.png"):
+        png(root / rel)
+    (root / "out" / "sweep" / "y.svg").write_text("<svg/>", encoding="utf-8")
+    (root / "out" / "sweep" / "z.svg").write_text("<svg/>", encoding="utf-8")
+    return root
+
+
+def test_images_in_pairs_svg_siblings(project):
+    pairs = [(a.name, b.name if b else None) for a, b in images_in(project / "out" / "sweep")]
+    assert pairs == [("x.png", None), ("y.png", "y.svg"), ("z.svg", None)]
+
+
+def test_resolve_file_dir_and_errors(project):
+    roots = {"ref": project / "ref", "out": project / "out"}
+    (one,) = resolve(roots, FigurePath("ref", "a.png", "n $x$"))
+    assert one["src"] == "/files/ref/a.png" and one["svg_src"] is None and one["error"] is None
+    assert one["name"] == "a.png" and one["note"] == "n $x$" and "x" in one["note_html"]
+    sweep = resolve(roots, FigurePath("out", "sweep/", "s"))
+    assert [im["path"] for im in sweep] == ["sweep/x.png", "sweep/y.png", "sweep/z.svg"]
+    assert sweep[1]["svg_src"] == "/files/out/sweep/y.svg"
+    assert sweep[1]["svg_path"] == "sweep/y.svg"
+    assert all(im["note"] == "s" for im in sweep)
+    (bad,) = resolve(roots, FigurePath("out", "gone.png"))
+    assert bad["src"] is None and bad["error"] == "not found: out:gone.png"
+    (unknown,) = resolve(roots, FigurePath("nowhere", "x.png"))
+    assert unknown["error"] == "unknown root 'nowhere'"
+    (bare,) = resolve(roots, FigurePath(None, "x.png"))
+    assert bare["error"] == "`x.png` has no root: prefix"
+    (escape,) = resolve(roots, FigurePath("out", "../ref/a.png"))   # outside its root
+    assert escape["src"] is None and escape["error"] == "not found: out:../ref/a.png"
+    (whole,) = resolve({"r": project / "ref" / "a.png"}, FigurePath("r", ""))
+    assert whole["error"]
+
+
+def test_items_and_item(project):
+    ctx = load_context(project)
+    fig = ctx.module("figures")
+    assert fig.item_ids() == ["done", "pick", "later"]
+    assert fig.labels == {"reference": "Thesis", "current": "This work"}
+    done = fig.item("done")
+    assert done["address"] == "figures/done" and done["status"] == "final" and done["key"]
+    assert [im["path"] for im in done["reference"]] == ["a.png", "b.png"]
+    assert done["final"]["error"] == "`out/final.png` has no root: prefix"
+    assert done["current"]["mode"] == "to-make"          # the final did not resolve
+    assert done["labels"] == {"reference": "Thesis", "current": "This work"}
+    assert done["made_by"] == "`make.py`"                # caption_html: escaped, not rendered
+    pick = fig.item("pick")
+    assert pick["current"]["mode"] == "candidates"
+    assert [im["path"] for im in pick["current"]["images"]] == \
+        ["sweep/x.png", "sweep/y.png", "sweep/z.svg", "gone.png"]
+    assert any("gone.png" in p for p in pick["problems"])
+    later = fig.item("later")
+    assert later["current"] == {"mode": "to-make", "images": []}
+    assert "x_0" in later["to_make"]
+    with pytest.raises(NotFound):
+        fig.item("nope")
+    summaries = fig.items()
+    assert [s["id"] for s in summaries] == ["done", "pick", "later"]
+    s = summaries[1]
+    assert s["address"] == "figures/pick" and s["module"] == "figures"
+    assert s["thumb"]["reference"]["path"] == "a.png"
+    assert s["thumb"]["current"]["path"] == "sweep/x.png"
+    assert s["badges"] == [] and s["used_in"] == []
+
+
+def test_final_resolving_wins(project):
+    (project / "figures.md").write_text(
+        MANIFEST.replace("`out/final.png`", "`out:final.png`"), encoding="utf-8")
+    done = load_context(project).module("figures").item("done")
+    assert done["current"]["mode"] == "final"
+    assert [im["path"] for im in done["current"]["images"]] == ["final.png"]
+
+
+def test_lookup_parses_once_and_resolves_on_demand(project):
+    get = load_context(project).module("figures").lookup()
+    assert get("pick")["current"]["mode"] == "candidates"
+    assert get("nope") is None
+
+
+def test_figure_threads_use_the_default_store(project):
+    ctx = load_context(project)
+    ctx.threads.create("figures/pick", text="Use the second one.", author="AB", sha="")
+    assert (project / "reviews" / "figures" / "pick.md").is_file()
+    assert ctx.module("figures").items()[1]["badges"] == [{"kind": "open-threads", "count": 1}]
+
+
+@pytest.mark.parametrize("extra, message", [
+    ('scan = ["nowhere:"]', "unknown root"),
+    ('scan = "out:"', "must be a list"),
+    ('scan = ["out"]', "root:dir"),
+    ('reference_label = ""', "reference_label"),
+])
+def test_config_errors(project, extra, message):
+    # A bare append (`CONFIG + extra`) would land `reference_label` twice in the same TOML
+    # table, which tomllib refuses as a duplicate key before our own validation ever runs
+    # ("Cannot overwrite a value", no field name in the message) -- replace the existing
+    # line instead, for both mutated keys, so each case reaches FiguresModule's own check.
+    if extra.startswith("scan"):
+        text = CONFIG.replace('scan = ["out:", "ref:"]', extra)
+    else:
+        text = CONFIG.replace('reference_label = "Thesis"', extra)
+    (project / "lectern.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=message):
+        load_context(project)

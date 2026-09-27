@@ -67,10 +67,11 @@ def _builtin_classes() -> list:
     from .modules.checkpoints.module import CheckpointsModule
     from .modules.checkpoints.reader import MarkdownCheckpoints
     from .modules.figures.manifest import FigureManifest
+    from .modules.figures.module import FiguresModule
     from .modules.reviewer.documents import MarkdownDocuments
     from .modules.reviewer.module import ReviewerModule
-    return [CheckpointsModule, MarkdownCheckpoints, FigureManifest, MarkdownDocuments,
-            ReviewerModule]
+    return [CheckpointsModule, MarkdownCheckpoints, FigureManifest, FiguresModule,
+            MarkdownDocuments, ReviewerModule]
 
 
 class Registry:
