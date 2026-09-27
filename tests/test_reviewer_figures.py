@@ -131,6 +131,40 @@ def test_caption_html_escapes_text_and_protects_math():
     assert '<span class="math" data-display="0">x_0</span>' in out
 
 
+def test_kinds_and_named():
+    figs = parse_figure_list(BLOCK + "- [Table: Onset table] — the table.\n"
+                                     "- **[TAB: Costs]** — costs.\n"
+                                     "- **Figure bare_id** — cited by id only.\n")
+    kinds = {f.fid: (f.kind, f.named) for f in figs}
+    assert kinds["bare-id"] == ("figure", True)
+    assert kinds["camera-map"] == ("figure", False)      # names its own paths
+    assert kinds["tab-onset-dates"] == ("table", False)
+    assert kinds["station-photo"] == ("figure", False)
+    assert kinds["ice-sweep"] == ("figure", False)
+    assert kinds["onset-table"] == ("table", False)
+    assert kinds["costs"] == ("table", False)
+
+
+def test_manifest_table_and_missing_slots(roots):
+    fig = parse_figure_list("- **Figure done** — the done one.\n")[0]
+    fake = {"id": "done", "title": "Done"}
+    got = slot(fig, 3, roots, "01-p2", lookup=lambda fid: fake if fid == "done" else None)
+    assert got["kind"] == "manifest" and got["address"] == "figures/done"
+    assert got["figure"] is fake and got["number"] == 3 and got["after_pid"] == "01-p2"
+    assert got["kind_of"] == "figure"
+    missing = slot(parse_figure_list("- **Figure gone** — x.\n")[0], 1, roots,
+                   lookup=lambda fid: None)
+    assert missing["kind"] == "missing" and missing["wanted"] == "gone"
+    loose = slot(parse_figure_list("- **[FIG: Station photo]** — x.\n")[0], 1, roots,
+                 lookup=lambda fid: None)
+    assert loose["kind"] == "placeholder"            # not named: falls back as before
+    table = slot(parse_figure_list("- **Table t1** (`maps/sites.png`) — x.\n")[0], 1, roots,
+                 lookup=lambda fid: None)
+    assert table["kind"] == "table" and table["kind_of"] == "table"
+    plain = slot(parse_figure_list("- **Figure camera** (`maps/sites.png`) — x.\n")[0], 1, roots)
+    assert plain["kind"] == "file"                   # no figures module: unchanged
+
+
 def test_slot_shapes(roots):
     figs = {f.fid: f for f in parse_figure_list(
         "- **Figure camera_map** (`maps/sites.png`) — Map.\n"

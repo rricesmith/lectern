@@ -151,6 +151,12 @@ def test_items_and_item(project):
     assert s["badges"] == [] and s["used_in"] == []
 
 
+def test_rootless_path_problem_is_not_duplicated(project):
+    done = load_context(project).module("figures").item("done")
+    message = "`out/final.png` has no root: prefix"
+    assert done["problems"].count(message) == 1
+
+
 def test_final_resolving_wins(project):
     (project / "figures.md").write_text(
         MANIFEST.replace("`out/final.png`", "`out:final.png`"), encoding="utf-8")
@@ -170,6 +176,48 @@ def test_figure_threads_use_the_default_store(project):
     ctx.threads.create("figures/pick", text="Use the second one.", author="AB", sha="")
     assert (project / "reviews" / "figures" / "pick.md").is_file()
     assert ctx.module("figures").items()[1]["badges"] == [{"kind": "open-threads", "count": 1}]
+
+
+DOC2 = """\
+# Methods
+
+Text.
+
+## Figures
+
+- **Table t1** — a table first.
+- **Figure pick** — pick.
+- **Figure done** — done again.
+- **Figure ghost** — not in the manifest.
+"""
+
+
+def test_uses_numbering_and_order(project):
+    (project / "docs" / "02-methods.md").write_text(DOC2, encoding="utf-8")
+    ctx = load_context(project)
+    uses = ctx.module("reviewer").figure_uses()
+    assert uses["done"] == [{"address": "reviewer/01", "title": "01 Results", "number": 1},
+                            {"address": "reviewer/02", "title": "02 Methods", "number": 2}]
+    assert uses["pick"] == [{"address": "reviewer/02", "title": "02 Methods", "number": 1}]
+    assert "ghost" in uses
+    fig = ctx.module("figures")
+    assert [s["id"] for s in fig.items()] == ["done", "pick", "later"]
+    assert fig.item("pick")["used_in"] == uses["pick"]
+    assert "ghost" not in {s["id"] for s in fig.items()}
+    item = ctx.module("reviewer").item("02")
+    slots = [(f["kind"], f["number"]) for f in item["figures"]]
+    assert slots == [("table", 1), ("manifest", 1), ("manifest", 2), ("missing", 3)]
+    assert item["figures"][1]["figure"]["current"]["mode"] == "candidates"
+    assert item["figures"][1]["open_threads"] == 0
+
+
+def test_reviewer_without_figures_module_is_unchanged(project):
+    text = (project / "lectern.toml").read_text(encoding="utf-8")
+    (project / "lectern.toml").write_text(
+        text.replace("[modules.figures]\nenabled = true", "[modules.figures]\nenabled = false"),
+        encoding="utf-8")
+    item = load_context(project).module("reviewer").item("01")
+    assert [f["kind"] for f in item["figures"]] == ["placeholder"]
 
 
 @pytest.mark.parametrize("extra, message", [

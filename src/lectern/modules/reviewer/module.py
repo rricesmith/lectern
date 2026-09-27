@@ -8,7 +8,7 @@ from ...errors import ConfigError, NotFound
 from ...files import relative_to_root
 from ...plugins import module
 from ..base import Module
-from .figures import slot
+from .figures import slot, slug
 
 MODULE_KEYS = ("reader", "meta", "threads", "figure_roots")
 
@@ -118,9 +118,18 @@ class ReviewerModule(Module):
             first_ref = {}
             for b in loaded.blocks:
                 for ref in b.figure_refs:
-                    first_ref.setdefault(ref, b.pid)
-            figures = [slot(fig, number, self.figure_roots, first_ref.get(fig.fid))
-                       for number, fig in enumerate(loaded.figures, 1)]
+                    first_ref.setdefault(slug(ref), b.pid)
+            figures_module = self.ctx.modules.get("figures")
+            lookup = figures_module.lookup() if figures_module is not None else None
+            counters = {"figure": 0, "table": 0}
+            for fig in loaded.figures:
+                counters[fig.kind] += 1
+                entry = slot(fig, counters[fig.kind], self.figure_roots,
+                             first_ref.get(fig.fid), lookup)
+                if entry["kind"] == "manifest":
+                    entry["open_threads"] = self.ctx.threads.open_count(figures_module,
+                                                                        fig.fid)
+                figures.append(entry)
         title = (meta or {}).get("title") or (loaded.title if loaded else item_id)
         return {
             "address": f"reviewer/{item_id}", "module": "reviewer", "id": item_id,
@@ -128,6 +137,28 @@ class ReviewerModule(Module):
             "source": self._rel(doc.source) if doc else None,
             "meta": self._meta_json(meta), "blocks": blocks, "figures": figures,
         }
+
+    def figure_uses(self) -> dict:
+        """{figure id: [{address, title, number}]} for every `**Figure <id>**` entry in every
+        document's figure list, in document order; `number` is the figure's number there (P3
+        spec §4.1). Documents are loaded without asking the figures module anything, so the
+        figures module can call this without recursion."""
+        uses = {}
+        for item_id, doc, meta in self._catalog():
+            if doc is None:
+                continue
+            loaded = self.reader.load(doc)
+            title = (meta or {}).get("title") or loaded.title
+            number = 0
+            for fig in loaded.figures:
+                if fig.kind != "figure":
+                    continue
+                number += 1
+                if fig.named:
+                    uses.setdefault(fig.fid, []).append(
+                        {"address": f"reviewer/{item_id}", "title": f"{item_id} {title}",
+                         "number": number})
+        return uses
 
     def home_card(self) -> dict:
         """One row per document: its status and open-thread badge."""

@@ -80,8 +80,8 @@ class FiguresModule(Module):
             current = {"mode": "candidates", "images": candidates}
         else:
             current = {"mode": "to-make", "images": ([final] if final else []) + candidates}
-        problems = list(entry.problems) + [
-            im["error"] for im in reference + candidates + finals if im["error"]]
+        problems = list(dict.fromkeys(list(entry.problems) + [
+            im["error"] for im in reference + candidates + finals if im["error"]]))
 
         def text(value):
             return caption_html(value) if value else None
@@ -107,13 +107,35 @@ class FiguresModule(Module):
             return cache[figure_id]
         return get
 
+    def _all_uses(self) -> dict:
+        """Every `**Figure <id>**` citation in the reviewer's documents, known to the manifest
+        or not ({} when the reviewer is off)."""
+        reviewer = self.ctx.modules.get("reviewer")
+        if reviewer is None or not hasattr(reviewer, "figure_uses"):
+            return {}
+        return reviewer.figure_uses()
+
     def _uses(self) -> dict:
-        """{figure id: [{address, title, number}]}; filled by the reviewer in Task 3."""
-        return {}
+        known = set(self.item_ids())
+        return {fid: uses for fid, uses in self._all_uses().items() if fid in known}
 
     # -- items ----------------------------------------------------------------------------
     def _ordered(self, entries, uses) -> list:
-        return list(entries)
+        """Placed figures in paper order (document order, then number), then the unplaced ones
+        in manifest order."""
+        reviewer = self.ctx.modules.get("reviewer")
+        doc_order = ({f"reviewer/{i}": n for n, i in enumerate(reviewer.item_ids())}
+                     if reviewer is not None else {})
+
+        def key(pair):
+            index, entry = pair
+            placed = uses.get(entry.id)
+            if placed:
+                first = placed[0]
+                return (0, doc_order.get(first["address"], len(doc_order)), first["number"],
+                        index)
+            return (1, 0, 0, index)
+        return [e for _i, e in sorted(enumerate(entries), key=key)]
 
     def _summary(self, entry, fig, uses) -> dict:
         count = self.ctx.threads.open_count(self, entry.id)

@@ -31,12 +31,12 @@ from .protect import protect, restore
 
 DASH = r"[—–-]"
 RE_NAMED = re.compile(
-    r"^\s*-\s+\*\*(?:Figure|Table)\s+([A-Za-z0-9_.:-]+)\*\*\s*(\([^)]*\))?\s*"
+    r"^\s*-\s+\*\*(Figure|Table)\s+([A-Za-z0-9_.:-]+)\*\*\s*(\([^)]*\))?\s*"
     + DASH + r"?\s*(.*)$")
 RE_BRACKET_BOLD = re.compile(
     r"^\s*-\s+\*\*\[(FIG|TAB):\s*(.+?)\]\*\*\s*" + DASH + r"?\s*(.*)$")
 RE_BRACKET_PLAIN = re.compile(
-    r"^\s*-\s+\[(?:Fig|Table):\s*(.+?)\]\s*(.*)$", re.IGNORECASE)
+    r"^\s*-\s+\[(Fig|Table):\s*(.+?)\]\s*(.*)$", re.IGNORECASE)
 RE_BOLD_LABEL = re.compile(r"^\s*-\s+\*\*([^*]+?)\.\*\*\s*(.*)$")
 # A label/caption separator dash inside [...] always has whitespace on both sides; a hyphen
 # inside a filename or compound word (sweep-rates.pdf, SNR-chi) does not.
@@ -56,12 +56,17 @@ class Figure:
     paths: list = field(default_factory=list)
     raw: str = ""
     parsed: bool = True
+    kind: str = "figure"      # "figure" | "table"
+    named: bool = False       # written as **Figure <id>**: the id is meant to be looked up
 
 
 def _slug(label: str) -> str:
     s = re.sub(r"\.(png|pdf|jpg|svg)$", "", label.strip(), flags=re.IGNORECASE)
     s = re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-").lower()
     return s or "figure"
+
+
+slug = _slug
 
 
 def _extract_paths(text: str) -> list:
@@ -104,23 +109,28 @@ def parse_figure_list(block: str) -> list:
 
         m = RE_NAMED.match(raw)
         if m:
-            fid, parens, caption = m.group(1), m.group(2) or "", m.group(3)
-            figs.append(Figure(uniq(fid), caption.strip(), RE_PATH.findall(parens), raw))
+            kind = "table" if m.group(1) == "Table" else "figure"
+            fid, parens, caption = m.group(2), m.group(3) or "", m.group(4)
+            paths = RE_PATH.findall(parens)
+            figs.append(Figure(uniq(fid), caption.strip(), paths, raw,
+                               kind=kind, named=kind == "figure" and not paths))
             continue
         m = RE_BRACKET_BOLD.match(raw)
         if m:
-            figs.append(Figure(uniq(m.group(2)), m.group(3).strip(), RE_PATH.findall(raw), raw))
+            figs.append(Figure(uniq(m.group(2)), m.group(3).strip(), RE_PATH.findall(raw), raw,
+                               kind="table" if m.group(1) == "TAB" else "figure"))
             continue
         m = RE_BRACKET_PLAIN.match(raw)
         if m:
-            inner, tail = m.group(1), m.group(2)
+            kind = "table" if m.group(1).lower() == "table" else "figure"
+            inner, tail = m.group(2), m.group(3)
             parts = DASH_SEP.split(inner, maxsplit=1)
             if len(parts) > 1:
                 label, caption = parts[0], parts[1].strip()
             else:
                 label = parts[0]
                 caption = LEADING_DASH_RE.sub("", tail, count=1).strip()
-            figs.append(Figure(uniq(label), caption, _extract_paths(tail), raw))
+            figs.append(Figure(uniq(label), caption, _extract_paths(tail), raw, kind=kind))
             continue
         m = RE_BOLD_LABEL.match(raw)
         if m:
@@ -175,20 +185,34 @@ def caption_html(text: str) -> str:
     return restore(html.escape(protected), store)
 
 
-def slot(fig: Figure, number: int, roots, after_pid=None) -> dict:
-    kind, result = None, None
-    for p in fig.paths:
-        kind, result = resolve_kind(p, roots)
-        if kind:
-            break
+def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
+    """One figure-list entry as a slot. `lookup` is the figures module's lookup() when that
+    module is enabled: a figure whose id it knows becomes a manifest slot (P3 spec §4)."""
     out = {
         "fid": fig.fid,
         "number": number,
         "caption_html": caption_html(fig.caption),
         "parsed": fig.parsed,
-        "wanted": ", ".join(fig.paths) or "no path given in the document",
         "after_pid": after_pid,
+        "kind_of": fig.kind,
     }
+    if fig.kind == "table":
+        out["kind"] = "table"
+        return out
+    if lookup is not None:
+        found = lookup(fig.fid)
+        if found is not None:
+            out.update(kind="manifest", address=f"figures/{fig.fid}", figure=found)
+            return out
+        if fig.named:
+            out.update(kind="missing", wanted=fig.fid)
+            return out
+    kind, result = None, None
+    for p in fig.paths:
+        kind, result = resolve_kind(p, roots)
+        if kind:
+            break
+    out["wanted"] = ", ".join(fig.paths) or "no path given in the document"
     if kind == "file":
         out.update(kind="file", src=file_url(*result))
     elif kind == "dir":
