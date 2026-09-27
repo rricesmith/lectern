@@ -25,7 +25,7 @@ def test_a_failing_home_card_is_isolated(example_project):
     data = home(ctx)
     assert data["status"]["errors"] == []
     modules = [c["module"] for c in data["cards"]]
-    assert modules == ["checkpoints", "reviewer", "broken"]
+    assert modules == ["checkpoints", "reviewer", "figures", "broken"]
     broken_card = data["cards"][modules.index("broken")]
     assert broken_card == {"module": "broken", "title": "Broken", "error": "ValueError: boom"}
     # the other cards are intact
@@ -85,7 +85,7 @@ def test_a_project_without_checkpoints_still_has_status_and_home(notes_project):
 
 def test_home_cards_in_nav_order(example_project):
     data = home(load_context(example_project))
-    assert [c["module"] for c in data["cards"]] == ["checkpoints", "reviewer"]
+    assert [c["module"] for c in data["cards"]] == ["checkpoints", "reviewer", "figures"]
     review = data["cards"][1]
     assert review["title"] == "Reviewer"
     assert review["rows"][0] == {"label": "01 Overview", "detail": "drafting",

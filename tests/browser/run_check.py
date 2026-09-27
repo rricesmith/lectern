@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """End-to-end browser check of the reviewer view, the shared thread panel, the home page and
-(when the project enables them) the checkpoint views.
+(when the project enables them) the checkpoint views and the figures views.
 
     python tests/browser/run_check.py [--out DIR] [--keep]
     python tests/browser/run_check.py --project DIR --copy PATH [PATH ...] \\

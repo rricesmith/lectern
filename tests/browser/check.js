@@ -37,6 +37,15 @@
      (2e) a double-click comment on a record line lands in the thread file and the panel
      (2f) a history item shows no buttons
      (2g) the checkpoint list shows every item, newest first, with its status
+     (3a) a manifest slot shows both columns, the status chip, and (for a key plot) the star;
+          a to-make slot shows the "Not made yet" tile
+     (3b) Comment on a figure: the draft opens in that figure's group; Save writes
+          reviews/figures/<id>.md and the card shows beside the slot after the reload
+     (3c) empty figure thread groups are hidden
+     (3d) the figures list: cards in API order, the to-make filter, the Unplaced list, the
+          unclaimed images                                   (3a-3e: only when the project
+     (3e) a figure's own page: columns, fields, its thread group   enables the figures module)
+     (3f) the home page has the figures card
      (g) under 1100 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -274,6 +283,11 @@ const CHECKS = [
     const { ord, hlsOf, sleep, group, anchorOf } = __rc; __rc.reset(); await sleep(200);
     const bad = [];
     document.querySelectorAll('.thread-group').forEach(g => {
+      // Empty figure thread groups (no figure comment yet) are hidden by CSS -- they carry no
+      // sequence to check, so skip them explicitly rather than lean on the vacuous-true .every()
+      // below.
+      if (g.dataset.address && g.dataset.address.startsWith('figures/') &&
+          !g.querySelector('.thread')) return;
       const seq = [...g.querySelectorAll('.thread')].map(c => {
         const h = hlsOf(c)[0];
         return h ? ord(h.closest('[data-pid]').dataset.pid) : ord(anchorOf(c).pid);
@@ -1437,6 +1451,216 @@ async function checkList(cdp, report) {
   }
 }
 
+/* ------------------------------------------------------------------- P3: figures
+   These navigate by hash, same as the P2 checks above; go() re-renders in place when the
+   route is already current. Only run when the project enables the figures module (see the
+   main block below). */
+
+async function checkFigureSlots(cdp, report) {
+  const name = '(3a) a manifest slot shows both columns, the chip and the star; to-make tile';
+  try {
+    await go(cdp, '#/reviewer');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('figure.manifest'));
+      const slots = [...document.querySelectorAll('figure.manifest')];
+      const first = slots[0];
+      const items = await (await fetch('/api/figures/items')).json();
+      const byId = Object.fromEntries(items.map(s => [s.id, s]));
+      const detail = slots.map(s => ({
+        id: s.dataset.fid,
+        cols: s.querySelectorAll('.fig-cols > .fig-col').length,
+        chip: (s.querySelector('.fig-status') || {}).dataset ? s.querySelector('.fig-status').dataset.status : null,
+        star: !!s.querySelector('.fig-key'),
+        tomake: !!s.querySelector('.fig-tomake'),
+      }));
+      const ok = detail.length > 0 && detail.every(d => d.cols === 2 &&
+        byId[d.id] && d.chip === (byId[d.id].status || 'none') && d.star === !!byId[d.id].key &&
+        d.tomake === (byId[d.id].status === 'to-make'));
+      return { ok, detail };
+    })()`);
+    report(name, res);
+    await shot(cdp, '3a-slots.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* Every `.thread-group[data-address^="figures/"]` with no `.thread` child must be hidden by
+   CSS (the same `:not(:has(.thread))` rule every thread-group gets), and the fixture must
+   actually carry at least one such empty group (else the check is vacuous). Selects by the
+   address prefix, never the `hide-empty` class, per the plan amendment. */
+async function checkFigureGroupsHidden(cdp, report) {
+  const name = '(3c) empty figure thread groups are hidden';
+  try {
+    await go(cdp, '#/reviewer');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.thread-group[data-address^="figures/"]'));
+      const groups = [...document.querySelectorAll('.thread-group[data-address^="figures/"]')];
+      const empties = groups.filter(g => !g.querySelector('.thread'));
+      const detail = { total: groups.length, empty: empties.length,
+        display: empties.map(g => getComputedStyle(g).display) };
+      const ok = empties.length > 0 && detail.display.every(d => d === 'none');
+      return { ok, detail };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* Comment on the first manifest slot: the draft opens in that figure's own thread group (not
+   the document's), Save writes reviews/figures/<id>.md (the base Module.thread_store()
+   default -- nothing configures it), and after the reload the card sits beside the slot and
+   the thread panel shows it. Modelled on checkDblclickComment (2e). */
+async function checkFigureComment(cdp, report) {
+  const name = "(3b) Comment on a figure: the draft opens in that figure's group; Save writes " +
+    'reviews/figures/<id>.md and the card shows beside the slot after the reload';
+  const TEXT = 'a figure comment (check 3b)';
+  try {
+    await go(cdp, '#/reviewer');
+    const setup = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('figure.manifest'));
+      const slot = document.querySelector('figure.manifest');
+      slot.scrollIntoView({ block: 'center' });
+      const btn = slot.querySelector('button.fig-comment');
+      if (!btn) return { ok: false, detail: 'no Comment button on the manifest slot' };
+      const address = btn.dataset.address;
+      btn.click();
+      const group = await __cp.until(() => document.querySelector(
+        '#thread-panel .thread-group[data-address="' + CSS.escape(address) + '"]'));
+      if (!group) return { ok: false, detail: 'no thread-group opened for ' + address };
+      const draft = group.querySelector('.thread.draft');
+      if (!draft) return { ok: false, detail: 'no draft in the figure group' };
+      const groupVisible = getComputedStyle(group).display !== 'none';
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TEXT)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, address, groupVisible };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    if (!setup.groupVisible) {
+      report(name, { ok: false, detail: 'the draft group is hidden: ' + JSON.stringify(setup) });
+      return;
+    }
+    await loadAndPrepare(cdp, () => evaluate(cdp,
+      `(() => { document.querySelector('#thread-panel .thread.draft .save').click(); return true; })()`));
+    const address = setup.address;
+    const fid = address.split('/')[1];
+    const matching = await countThreadsWithText(cdp, address, TEXT);
+    const res = await evaluate(cdp, `(async () => {
+      const address = ${JSON.stringify(address)};
+      const data = await (await fetch('/api/threads?target=' + encodeURIComponent(address))).json();
+      const onDisk = data.threads.find(t => t.entries.length &&
+        t.entries[t.entries.length - 1].text === ${JSON.stringify(TEXT)});
+      const group = await __cp.until(() => document.querySelector(
+        '#thread-panel .thread-group[data-address="' + CSS.escape(address) + '"]'));
+      const card = group && [...group.querySelectorAll('.thread')]
+        .find(c => c.textContent.includes(${JSON.stringify(TEXT)}));
+      const slot = document.querySelector('figure.manifest[data-address="' + CSS.escape(address) + '"]');
+      return { file: onDisk ? onDisk.file : null, inPanel: !!card, slotPresent: !!slot };
+    })()`);
+    const detail = Object.assign({ address, matching }, res);
+    report(name, { ok: matching === 1 && res.file === 'reviews/figures/' + fid + '.md' &&
+      res.inPanel && res.slotPresent, detail });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* The figures list (#/figures): cards in API order, split into placed/unplaced by used_in;
+   the to-make filter narrows to that status alone; the unclaimed section's count matches
+   /api/figures/unclaimed. Restores the status filter to "all" at the end -- it is kept in
+   localStorage (ctx.storageKey("figures:filter")), not the URL, so a later check or a reload
+   would otherwise still see "to-make". */
+async function checkFiguresList(cdp, report) {
+  const name = '(3d) the figures list: cards in API order, the to-make filter, the Unplaced ' +
+    'list, the unclaimed images';
+  try {
+    await go(cdp, '#/figures');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('div.fig-page[data-view="list"]'));
+      const items = await (await fetch('/api/figures/items')).json();
+      const unclaimed = await (await fetch('/api/figures/unclaimed')).json();
+      const placedIds = () => [...document.querySelectorAll('ol.fig-list.placed > li.fig-card')]
+        .map(li => li.dataset.id);
+      const unplacedIds = () => [...document.querySelectorAll('ol.fig-list.unplaced > li.fig-card')]
+        .map(li => li.dataset.id);
+      const expectedPlaced = items.filter(s => s.used_in.length > 0).map(s => s.id);
+      const expectedUnplaced = items.filter(s => s.used_in.length === 0).map(s => s.id);
+      const initialOk = JSON.stringify(placedIds()) === JSON.stringify(expectedPlaced) &&
+        JSON.stringify(unplacedIds()) === JSON.stringify(expectedUnplaced);
+      const btnToMake = document.querySelector('button.fig-filter[data-status="to-make"]');
+      btnToMake.click();
+      await __cp.until(() => btnToMake.classList.contains('on'));
+      const allCards = () => [...document.querySelectorAll('li.fig-card')].map(li => li.dataset.id);
+      const expectedToMake = items.filter(s => s.status === 'to-make').map(s => s.id);
+      const toMakeOk = JSON.stringify(allCards()) === JSON.stringify(expectedToMake);
+      const btnAll = document.querySelector('button.fig-filter[data-status="all"]');
+      btnAll.click();
+      await __cp.until(() => btnAll.classList.contains('on'));
+      const restoredOk = JSON.stringify(placedIds()) === JSON.stringify(expectedPlaced) &&
+        JSON.stringify(unplacedIds()) === JSON.stringify(expectedUnplaced);
+      const details = document.querySelector('details.fig-unclaimed');
+      const expectedCount = unclaimed.groups.reduce((a, g) => a + g.images.length, 0);
+      const summaryText = details ? details.querySelector('summary').textContent : '';
+      const unclaimedOk = !!details && summaryText === 'Unclaimed images (' + expectedCount + ')';
+      const detail = { expectedPlaced, expectedUnplaced, initialOk, expectedToMake,
+        gotToMake: allCards(), toMakeOk, restoredOk, summaryText, expectedCount, unclaimedOk };
+      return { ok: initialOk && toMakeOk && restoredOk && unclaimedOk, detail };
+    })()`);
+    report(name, res);
+    await shot(cdp, '3d-list.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* One figure's own page (#/figures/<id>): two columns, and its own thread group in the panel
+   (its threadTargets() returns only itself, per figures/static/view.js). */
+async function checkFigurePage(cdp, report) {
+  const name = "(3e) a figure's own page: columns, fields, its thread group";
+  try {
+    const items = await evaluate(cdp, `fetch('/api/figures/items').then(r => r.json())`);
+    const placed = items.find(s => s.used_in.length > 0);
+    if (!placed) { report(name, { ok: false, detail: 'no placed figure in the fixture' }); return; }
+    await go(cdp, '#/figures/' + placed.id);
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('div.fig-page[data-view="item"]'));
+      const fig = document.querySelector('figure.fig-item');
+      const cols = fig ? fig.querySelectorAll('.fig-col').length : 0;
+      const address = fig ? fig.dataset.address : null;
+      const group = address ? await __cp.until(() => document.querySelector(
+        '#thread-panel .thread-group[data-address="' + CSS.escape(address) + '"]')) : null;
+      const detail = { id: ${JSON.stringify(placed.id)}, cols, address, hasGroup: !!group };
+      const ok = !!fig && cols === 2 &&
+        address === 'figures/' + ${JSON.stringify(placed.id)} && !!group;
+      return { ok, detail };
+    })()`);
+    report(name, res);
+    await shot(cdp, '3e-item.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* The home page's figures card (spec §5): present, with at least one row (the fixture's
+   counts -- Final/Candidate/To make/Unplaced/Key -- are never all zero). */
+async function checkFiguresHomeCard(cdp, report) {
+  const name = '(3f) the home page has the figures card';
+  try {
+    await go(cdp, '#/');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.home'));
+      const card = document.querySelector('section.card[data-module="figures"]');
+      const rows = card ? card.querySelectorAll('.card-rows li').length : 0;
+      return { ok: !!card && rows > 0, detail: { present: !!card, rows } };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -1489,6 +1713,18 @@ async function checkList(cdp, report) {
       await checkList(cdp, report);
     } else {
       console.log('SKIP  (2b)-(2h) the checkpoints module is not enabled in this project');
+    }
+
+    // P3: the figures views, where the project enables the figures module.
+    if (modules.includes('figures')) {
+      await checkFigureSlots(cdp, report);
+      await checkFigureGroupsHidden(cdp, report);
+      await checkFigureComment(cdp, report);
+      await checkFiguresList(cdp, report);
+      await checkFigurePage(cdp, report);
+      await checkFiguresHomeCard(cdp, report);
+    } else {
+      console.log('SKIP  (3a)-(3f) the figures module is not enabled in this project');
     }
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');

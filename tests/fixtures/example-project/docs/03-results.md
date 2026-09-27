@@ -43,3 +43,10 @@ The record is still short. Six winters are enough to describe the pattern betwee
 Extending the record is cheap now that the network runs on its own. The main cost is replacing cameras when they fail, which has happened about once per station in six winters.
 
 A longer record would also allow the onset dates to be compared with the date the ice breaks up in spring, which the cameras already photograph but which we have not yet classified.
+
+## Figures
+
+- **Figure onset-map** — Onset date by lake, 2025 season, against the 2019 report.
+- **Figure cover-sweep** — Ice cover against the detection threshold.
+- **Figure melt-trend** — Onset trend over the whole record.
+- **Table onset-dates** — Onset dates by lake.

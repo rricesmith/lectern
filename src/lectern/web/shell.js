@@ -21,12 +21,18 @@ function storageKey(name) {
 }
 
 /* Resolves once every <img> under root has loaded or failed, so measurements (scroll
-   restore, scrolling to an item) happen on the final layout. */
+   restore, scrolling to an item) happen on the final layout. A `loading="lazy"` image far
+   below the fold (e.g. a figure manifest slot near the end of a long, many-document reviewer
+   page) may sit well past the browser's own load-distance heuristic and never fire on its
+   own -- settling the layout on demand is exactly this function's job, so it flips such an
+   image to eager once it is asked to wait for it, rather than waiting on a heuristic that may
+   never trigger. */
 function imagesSettled(root) {
   const waiting = [...root.querySelectorAll("img")].filter((img) => !img.complete);
   return Promise.all(waiting.map((img) => new Promise((resolve) => {
     img.addEventListener("load", resolve, { once: true });
     img.addEventListener("error", resolve, { once: true });
+    if (img.loading === "lazy") img.loading = "eager";
   })));
 }
 

@@ -42,3 +42,8 @@ source = "status.md"
 live = "reviews/{item}-*-review.md"
 archive = "reviews/{item}-*-review-archive.md"
 create = "reviews/{stem}-review.md"
+
+[modules.figures]
+enabled = true
+manifest = "figures/manifest.md"
+scan = ["figures:"]
