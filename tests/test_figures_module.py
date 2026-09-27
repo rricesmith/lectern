@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -305,3 +307,33 @@ def test_check_and_items_with_reviewer_disabled(project):
     assert all(s["used_in"] == [] for s in summaries)
     problems = fig.check()
     assert not any("cites Figure" in p for p in problems)
+
+
+def make_junction(link, target):
+    # Same recipe as test_reviewer_figures.py::test_resolve_kind_through_a_junction_root.
+    if sys.platform == "win32":
+        ok = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                            capture_output=True).returncode == 0
+    else:
+        link.symlink_to(target, target_is_directory=True)
+        ok = True
+    assert ok, "could not create a junction/symlink"
+
+
+def test_unclaimed_skips_a_junction_that_escapes_its_root(project, tmp_path):
+    outside = tmp_path / "outside"
+    png(outside / "secret.png")
+    make_junction(project / "out" / "escape", outside)
+    got = load_context(project).module("figures").unclaimed()
+    flat = {(g["dir"], im["path"]) for g in got["groups"] for im in g["images"]}
+    assert flat == {("out:", "final.png"), ("out:", "loose.png")}
+    assert got["truncated"] is False
+    assert not any("secret" in im["path"] for g in got["groups"] for im in g["images"])
+
+
+def test_unclaimed_terminates_on_a_self_referential_junction(project):
+    make_junction(project / "out" / "loop", project / "out")
+    got = load_context(project).module("figures").unclaimed()
+    flat = {(g["dir"], im["path"]) for g in got["groups"] for im in g["images"]}
+    assert flat == {("out:", "final.png"), ("out:", "loose.png")}
+    assert got["truncated"] is False

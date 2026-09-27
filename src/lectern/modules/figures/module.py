@@ -168,7 +168,10 @@ class FiguresModule(Module):
 
     # -- unclaimed images -----------------------------------------------------------------
     def _claimed(self) -> set:
-        """Resolved absolute paths of every file a manifest path names (SVG siblings too)."""
+        """Resolved absolute paths of every file a manifest path names. Records an SVG sibling
+        only when the manifest names the raster; when it names the SVG directly, only the SVG
+        lands here -- unclaimed()'s own per-directory OR-check is what keeps the paired raster
+        off the unclaimed list."""
         claimed = set()
         for entry in self._entries():
             for im in self._resolve_all(entry.reference + entry.candidates + entry.final):
@@ -181,7 +184,11 @@ class FiguresModule(Module):
         return claimed
 
     def unclaimed(self) -> dict:
-        """Images under the `scan` directories that no manifest path names (spec §6.3)."""
+        """Images under the `scan` directories that no manifest path names (spec §6.3). A
+        directory junction/symlink nested under a scan directory is never walked past its
+        boundary: `os.walk`'s `followlinks=False` is not a reliable guard for a Windows
+        junction, so containment and loop protection are enforced explicitly below, by
+        resolved path, rather than relied on from the walk itself."""
         claimed = self._claimed()
         groups, seen, count = {}, set(), 0
         for root_name, rel in self.scan:
@@ -189,20 +196,36 @@ class FiguresModule(Module):
             start = (base / rel).resolve() if rel else base
             if not start.is_dir() or not (start == base or start.is_relative_to(base)):
                 continue
+            visited = {start}
             for dirpath, dirnames, _files in os.walk(start):
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
                 here = Path(dirpath)
+                kept = []
+                for d in sorted(dirnames):
+                    if d.startswith("."):
+                        continue
+                    child = (here / d).resolve()
+                    if not (child == base or child.is_relative_to(base)) or child in visited:
+                        continue
+                    visited.add(child)
+                    kept.append(d)
+                dirnames[:] = kept
                 for main, svg in images_in(here):
                     resolved = main.resolve()
+                    if not (resolved == base or resolved.is_relative_to(base)):
+                        continue
+                    svg_resolved = svg.resolve() if svg is not None else None
+                    if svg_resolved is not None and \
+                            not (svg_resolved == base or svg_resolved.is_relative_to(base)):
+                        svg_resolved = None
                     if resolved in seen or resolved in claimed or \
-                            (svg is not None and svg.resolve() in claimed):
+                            (svg_resolved is not None and svg_resolved in claimed):
                         continue
                     if count >= MAX_SCAN:
                         return {"groups": self._group_list(groups), "truncated": True}
                     seen.add(resolved)
                     count += 1
                     rel_main = resolved.relative_to(base).as_posix()
-                    rel_svg = svg.resolve().relative_to(base).as_posix() if svg else None
+                    rel_svg = svg_resolved.relative_to(base).as_posix() if svg_resolved else None
                     key = (root_name, here.resolve().relative_to(base).as_posix())
                     groups.setdefault(key, []).append(image(root_name, rel_main, "", rel_svg))
         return {"groups": self._group_list(groups), "truncated": False}
