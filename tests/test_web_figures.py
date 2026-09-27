@@ -93,3 +93,22 @@ def test_slots_and_card(tmp_path):
     assert card.startswith('<li class="fig-card" data-id="done">')
     assert 'href="#/reviewer/05"' in card and "Done &lt;x&gt;" in card
     assert "1 problem" in card and "3" in card and "fig-thumb-empty" in card
+
+
+def test_apply_filter(tmp_path):
+    driver = r"""
+import fs from "fs";
+const v = await import("./modules/figures/view.js");
+const { items, filters } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+console.log(JSON.stringify(filters.map((f) => {
+  const r = v.applyFilter(items, f);
+  return [r.placed.map((s) => s.id), r.unplaced.map((s) => s.id)];
+})));
+"""
+    items = [{"id": "a", "status": "final", "key": True, "used_in": [{"address": "reviewer/01"}]},
+             {"id": "b", "status": "to-make", "key": False, "used_in": []},
+             {"id": "c", "status": "to-make", "key": True, "used_in": [{"address": "x"}]}]
+    filters = [{"status": "all", "keyOnly": False}, {"status": "to-make", "keyOnly": False},
+               {"status": "all", "keyOnly": True}]
+    got = run_node(tmp_path, driver, {"items": items, "filters": filters})
+    assert got == [[["a", "c"], ["b"]], [["c"], ["b"]], [["a", "c"], []]]
