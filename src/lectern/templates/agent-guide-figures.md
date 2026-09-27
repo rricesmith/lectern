@@ -9,7 +9,8 @@ Trigger: you make or update a plot.
 3. Cite it in the document's figure list as `- **Figure <id>** — caption`. The caption lives in
    the document; everything else about the figure lives in the manifest.
 
-Manifest entry format:
+Manifest entry format (`<id>` is a slug: lowercase letters, digits and hyphens; an entry with any
+other id is skipped):
 
     ### <id>: <short title>
     - **Status:** to-make | candidate | final

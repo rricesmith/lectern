@@ -219,18 +219,24 @@ built from every document's parsed figure list (manifest-matched figure entries 
 
 ### 4.2 Slot shapes
 
-Existing kinds (`file`, `gallery`, `placeholder`) keep their shapes and gain `kind_of: "figure" |
-"table"`. New kinds:
+Every slot carries `parsed` (whether the document's entry matched a known syntax, §4.1) and
+`kind_of: "figure" | "table"`, independent of `kind` -- a table entry that resolves its own path
+comes back as a `file` or `gallery` slot too (F3, below). Existing kinds (`file`, `gallery`,
+`placeholder`) otherwise keep their shapes. New kinds:
 
 ```
-manifest: { fid, number, kind: "manifest", caption_html, after_pid, address: "figures/<id>",
-            figure: <full figures item minus used_in> }
-table:    { fid, number, kind: "table", caption_html, after_pid }
-missing:  { fid, number, kind: "missing", caption_html, after_pid, wanted: "<id>" }
+manifest: { fid, number, kind: "manifest", caption_html, after_pid, kind_of: "figure",
+            address: "figures/<id>", figure: <full figures item minus used_in>, open_threads }
+table:    { fid, number, kind: "table", caption_html, after_pid, kind_of: "table" }
+missing:  { fid, number, kind: "missing", caption_html, after_pid, kind_of: "figure",
+            wanted: "<id>" }
 ```
 
-`table` replaces the "Figure not yet made" placeholder for table entries: it is a captioned box
-labelled "Table N", because a table is typeset, not drawn.
+A table entry is never looked up in the manifest, whatever its id; it resolves its own paths
+exactly like a figure would. `table` is the fallback only where that resolution finds nothing (in
+place of the "Figure not yet made" placeholder): a captioned box labelled "Table N", because a
+table with nothing to show is typeset, not drawn. A table entry that does resolve renders as a
+`file` or `gallery` slot with `kind_of: "table"`, captioned "Table N" there too (§5).
 
 ## 5. The manifest slot in the paper view
 
@@ -247,7 +253,7 @@ labelled "Table N", because a table is typeset, not drawn.
 - **Header strip:** number, status chip, key star (when `key`), the id linking to
   `#/figures/<id>`, the open-thread count, and a **Comment** button.
 - **Reference column** (labelled by `reference_label`): every reference image stacked, each with its
-  file name and note. With no reference paths, the column reads "No reference figure".
+  file name and note. With no reference paths, the column reads "None".
 - **Current column** (labelled by `current_label`): by `current.mode`:
   - `final`: the final image with a "final" chip;
   - `candidates`: every candidate with file name and note; more than one becomes a grid;
@@ -277,8 +283,9 @@ labelled "Table N", because a table is typeset, not drawn.
 
 One card per figure in `items()` order: the reference and current thumbnails side by side, the id
 and title, status chip, key star, "used in" links (to the section in the paper view), the open-thread
-badge, and a problems count when non-zero. Two filters, kept in the URL query: status
-(all / to-make / candidate / final) and key-only. Unplaced figures sit under an "Unplaced" heading.
+badge, and a problems count when non-zero. Two filters, kept in localStorage (not the URL query,
+so they do not stack onto a bookmarked or shared link): status (all / to-make / candidate / final)
+and key-only. Unplaced figures sit under an "Unplaced" heading.
 
 ### 6.2 Item (`#/figures/<id>`)
 
@@ -291,7 +298,7 @@ Under the list, collapsed by default: "Unclaimed images (N)". Every image under 
 directories (recursive; hidden directories skipped; `.png .jpg .jpeg .svg`; SVG and PNG siblings
 count once) that no manifest path names, directly or through a directory path, grouped by directory,
 with lazy thumbnails and each image's `root:path` in a copyable monospace line, so an agent or human
-can paste it into the manifest. The scan stops at 5000 files and says so.
+can paste it into the manifest. The scan stops after listing 5000 unclaimed images and says so.
 
 ## 7. Agent guide (`LECTERN.md`)
 
@@ -313,9 +320,9 @@ slot kind).
 ## 9. Example project
 
 `examples/` gains a manifest with three entries (one `final`, one `candidate` with a directory
-gallery and a reference with two panels, one `to-make`), small PNGs under two roots (one with an SVG
-sibling), and one document figure list citing two of them by `**Figure <id>**` plus one `**Table**`
-entry. The third entry stays unplaced; one image stays unclaimed.
+gallery and a reference with two panels, one `to-make`), small PNGs under one root (the fixture's;
+one with an SVG sibling), and one document figure list citing two of them by `**Figure <id>**`
+plus one `**Table**` entry. The third entry stays unplaced; one image stays unclaimed.
 
 ## 10. Testing
 

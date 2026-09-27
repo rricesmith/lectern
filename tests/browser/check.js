@@ -1466,6 +1466,12 @@ async function checkFigureSlots(cdp, report) {
       const first = slots[0];
       const items = await (await fetch('/api/figures/items')).json();
       const byId = Object.fromEntries(items.map(s => [s.id, s]));
+      // The to-make tile follows current.mode (the full item, F6), not the summary's status:
+      // a "final"/"candidate" entry whose only path is unresolved still shows the tile, and
+      // status alone cannot tell the two apart.
+      const fullById = Object.fromEntries(await Promise.all(slots.map(s =>
+        fetch('/api/figures/items/' + encodeURIComponent(s.dataset.fid)).then(r => r.json())
+          .then(full => [s.dataset.fid, full]))));
       const detail = slots.map(s => ({
         id: s.dataset.fid,
         cols: s.querySelectorAll('.fig-cols > .fig-col').length,
@@ -1475,7 +1481,7 @@ async function checkFigureSlots(cdp, report) {
       }));
       const ok = detail.length > 0 && detail.every(d => d.cols === 2 &&
         byId[d.id] && d.chip === (byId[d.id].status || 'none') && d.star === !!byId[d.id].key &&
-        d.tomake === (byId[d.id].status === 'to-make'));
+        fullById[d.id] && d.tomake === (fullById[d.id].current.mode === 'to-make'));
       return { ok, detail };
     })()`);
     report(name, res);
@@ -1600,10 +1606,18 @@ async function checkFiguresList(cdp, report) {
       await __cp.until(() => btnAll.classList.contains('on'));
       const restoredOk = JSON.stringify(placedIds()) === JSON.stringify(expectedPlaced) &&
         JSON.stringify(unplacedIds()) === JSON.stringify(expectedUnplaced);
-      const details = document.querySelector('details.fig-unclaimed');
+      // The unclaimed section fills in after /api/figures/unclaimed resolves, separately from
+      // the rest of the page (F9); wait for its summary to move off the "…" placeholder before
+      // reading it, instead of racing it.
       const expectedCount = unclaimed.groups.reduce((a, g) => a + g.images.length, 0);
+      const expectedSummary = 'Unclaimed images (' + expectedCount + ')';
+      await __cp.until(() => {
+        const s = document.querySelector('details.fig-unclaimed summary');
+        return s && s.textContent === expectedSummary;
+      });
+      const details = document.querySelector('details.fig-unclaimed');
       const summaryText = details ? details.querySelector('summary').textContent : '';
-      const unclaimedOk = !!details && summaryText === 'Unclaimed images (' + expectedCount + ')';
+      const unclaimedOk = !!details && summaryText === expectedSummary;
       const detail = { expectedPlaced, expectedUnplaced, initialOk, expectedToMake,
         gotToMake: allCards(), toMakeOk, restoredOk, summaryText, expectedCount, unclaimedOk };
       return { ok: initialOk && toMakeOk && restoredOk && unclaimedOk, detail };

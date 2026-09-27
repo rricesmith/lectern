@@ -71,9 +71,11 @@ const view = {
 
   async renderList(page) {
     page.dataset.view = "list";
-    const [items, unclaimed] = await Promise.all([
-      this.ctx.api.get("/api/figures/items"),
-      this.ctx.api.get("/api/figures/unclaimed")]);
+    // The lists render off /api/figures/items alone; /api/figures/unclaimed walks the scan
+    // directories on request (spec §6.3) and can be slow on a large tree, so it is fetched
+    // afterwards and fills in the unclaimed <details> when it lands (F9), instead of holding up
+    // everything else on the page.
+    const items = await this.ctx.api.get("/api/figures/items");
     page.appendChild(h("h1", "fig-page-title", "Figures"));
     const bar = h("div", "fig-filters");
     const filter = this.loadFilter();
@@ -125,8 +127,12 @@ const view = {
     });
     draw();
     const tail = h("div", "fig-unclaimed-wrap");
-    tail.innerHTML = unclaimedHtml(unclaimed);
+    tail.innerHTML = '<details class="fig-unclaimed"><summary>Unclaimed images (…)' +
+      "</summary></details>";
     page.appendChild(tail);
+    this.ctx.api.get("/api/figures/unclaimed").then((unclaimed) => {
+      tail.innerHTML = unclaimedHtml(unclaimed);
+    });
   },
 
   async renderItem(page, id) {

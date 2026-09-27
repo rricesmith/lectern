@@ -123,7 +123,7 @@ figure lists cite each id, with the slot number there.
 
 | Request | Returns |
 |---|---|
-| `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; capped at 5000 files, with `truncated: true` past the cap) |
+| `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; stops after listing 5000 unclaimed images, with `truncated: true` past the cap) |
 
 ## CLI
 

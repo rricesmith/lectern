@@ -19,6 +19,32 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
 - **Figure threads: the draft header is "General comment";** a figure-specific header would need
   `openDraft` to accept one.
 
+### From the P3 final-review fix wave (2026-09-27)
+
+- **Slug de-dup crosses kinds.** `**Table x**` then `**Figure x**` produces figure id `x-2`
+  ("not in the manifest"), because `uniq()` shares one counter across both kinds. Keep a
+  per-kind counter, and look a named figure up by its pre-de-dup slug.
+- **"Unplaced" can disagree with the paper view for legacy-syntax entries** whose slug happens
+  to match a manifest id: `figure_uses()` counts only `**Figure <id>**`-named entries, so a
+  `**[FIG: …]**` entry that resolves to a manifest slot by slug coincidence is still reported
+  unplaced. Return all figure entries with a `named` flag so the figures module can tell the two
+  apart.
+- **`MAX_SCAN` bounds listed (unclaimed) images, not files walked** -- a `scan` root with many
+  claimed images alongside a few unclaimed ones (seen on the adopting project's `sim_output`:
+  ~14k files across 233 directories) can still walk the whole tree before the cap ever bites.
+- **A `scan` directory that does not exist is silently empty**; make it a `check` problem instead.
+- **`web/figure.js`'s header comment** ("everything escaped except `*_html`") **is false** for
+  `made_by`/`to_make`/`notes` (also server-rendered HTML but not named `*_html` yet) -- fix
+  together with the `*_html` rename above. The browser check also does not cover the error tile
+  (`imageTile` with no `src`).
+- **Ledger, smaller items found during the fix wave:** the "empty groups hidden" loop test
+  passed pre-fix by accident (comment on it so a future refactor cannot silently reintroduce the
+  same accidental pass); `_claimed()`/`check()` repeat the same resolve-and-walk shape; the
+  placed `<ol>` renders empty (rather than being omitted) when a filter leaves only unplaced
+  figures; the (3a) browser-check screenshot is not framed on a manifest slot; `caption_html`
+  shows literal backticks from manifest text (render as inline code, or drop the backticks in
+  manifests instead).
+
 ## From the P2 final review (2026-09-26)
 
 ### Done
