@@ -208,9 +208,11 @@ The existing five entry syntaxes keep working unchanged. Two changes:
 - **Manifest lookup.** When the `figures` module is enabled, a figure entry whose slug id is a
   manifest id becomes a **manifest slot**, whatever paths the entry itself names. Only the
   `**Figure <id>**` syntax is guaranteed to produce the intended id; the others produce a slug of
-  their label. A `**Figure <id>**` entry whose id the manifest lacks renders as an error slot
-  ("Figure <id> is not in the manifest") and is a `check` problem. Any other entry falls back to
-  today's resolution (file, gallery or placeholder).
+  their label. A `**Figure <id>**` entry that names no path of its own and whose id the manifest
+  lacks renders as an error slot ("Figure <id> is not in the manifest") and is a `check` problem.
+  Any other entry, including a `**Figure <id>**` entry with its own paths that the manifest does
+  not know, falls back to today's resolution (file, gallery or placeholder), so existing
+  documents do not change when a project enables the module.
 
 The reviewer exposes `figure_uses() -> {id: [(address, title, number)]}` for the figures module,
 built from every document's parsed figure list (manifest-matched figure entries only).
