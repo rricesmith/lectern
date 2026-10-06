@@ -49,10 +49,12 @@ def _letter(c: str) -> bool:
 
 
 def prepare(text: str) -> str:
-    """A file's text as the lexer reads it: no BOM, `\\n` line ends (a lone CR is a space)."""
+    """A file's text as the lexer reads it: no BOM, `\\n` line ends (a lone CR is a space), and
+    U+FFFD for a NUL (the converter's placeholders are delimited by NULs)."""
     if text.startswith("\N{BYTE ORDER MARK}"):
         text = text[1:]
-    return text.replace("\r\n", "\n").replace("\r", " ")
+    return (text.replace("\r\n", "\n").replace("\r", " ")
+            .replace("\x00", "\N{REPLACEMENT CHARACTER}"))
 
 
 def tokenize(text: str, src: int = 0) -> list:

@@ -11,7 +11,8 @@ from .lexer import prepare, tokenize
 class FileSet:
     """Every file the conversion reads, by index (`Token.src`). A file must resolve inside the
     project root after resolving links (spec §3.1); `read` records (path -> stat signature or
-    None) for the reader's cache."""
+    None) for the reader's cache, `problems` (src -> problem) the files that are not valid
+    UTF-8, so a file loaded again still says so."""
 
     def __init__(self, root: Path, main_dir: Path):
         self.root = Path(root)
@@ -19,6 +20,7 @@ class FileSet:
         self.paths, self.tokens = [], []
         self.index = {}
         self.read = {}
+        self.problems = {}
 
     def rel(self, src) -> str:
         return relative_to_root(self.paths[src], self.root)
@@ -42,11 +44,12 @@ class FileSet:
             return None
 
     def load(self, path: Path):
-        """(src index, None) or (None, problem)."""
+        """(src index, None), (src index, decode problem) or (None, problem)."""
         path = Path(path)
         key = str(path.resolve()) if path.exists() else str(path)
         if key in self.index:
-            return self.index[key], None
+            src = self.index[key]
+            return src, self.problems.get(src)
         self.read[path] = self.stat(path)
         if not self.inside(path):
             return None, f"{self.rel_path(path)} is outside the project root; not read"
@@ -63,6 +66,8 @@ class FileSet:
         self.paths.append(path)
         self.tokens.append(tokenize(prepare(text), src))
         self.index[key] = src
+        if problem:
+            self.problems[src] = problem
         return src, problem
 
 

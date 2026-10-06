@@ -190,8 +190,8 @@ def cite(conv, tok):
 def footnote(conv, tok):
     conv.read_optional()
     arg = conv.read_arg()
+    saved = conv.label_target            # a \label after the footnote names what it did before
     num = conv.refstep("footnote", conv.target_node(None))
-    saved = conv.label_target
     body = conv.render_inline(arg, tok)
     conv.label_target = saved
     conv.inline('<sup class="fn">' + conv.number_placeholder(num) + '</sup>'
@@ -449,7 +449,12 @@ def input_command(conv, tok):
             conv.top.nodes.append(ItemMark(None, path.name, path, missing=True))
             conv.top.nodes.append(ItemEnd())
         return
-    if problem:
+    refused = conv.refuse_input(src)
+    if refused:
+        conv.problem(tok, f"\\{tok.value}{{{name}}}: {refused}")
+        return
+    if problem and src not in conv.encoding_reported:     # a decode problem, once per file
+        conv.encoding_reported.add(src)
         conv.problem(tok, problem)
     if top:
         conv.top.par()
@@ -463,21 +468,22 @@ def begin(conv, tok):
     name = conv.env_name()
     if name in conv.env_macros:
         env = conv.env_macros[name]
-        args = []
-        if env.nargs:
-            if env.default is not None:
-                opt = conv.read_optional()
-                args.append(env.default if opt is None else opt)
-            while len(args) < env.nargs:
-                args.append(conv.read_arg())
         origin = tok.origin or conv.next_origin
         if not tok.origin:
             conv.next_origin += 1
+        # The same limits as a macro (spec §4.3); past one, \begin{name} shows as source and
+        # its \end ends nothing more.
+        out = conv.expansion(tok, f"\\begin{{{name}}}", env.begin, env, origin)
+        if out is None:
+            conv.env_stack.append(EnvEntry(name, lambda t: None, tok))
+            return
 
         def end_user(end_tok, env=env, origin=origin):
-            conv.stream.push(substitute(env.end, [], end_tok, origin))
+            end_out = conv.expansion(end_tok, f"\\end{{{name}}}", env.end, origin=origin)
+            if end_out is not None:
+                conv.stream.push(end_out)
         conv.env_stack.append(EnvEntry(name, end_user, tok))
-        conv.stream.push(substitute(env.begin, args, tok, origin))
+        conv.stream.push(out)
         return
     handler = conv.environments.get(name)
     if handler is not None:
@@ -512,8 +518,9 @@ def _container(conv, tok, name, node, kind="env"):
     conv.sink.par()
     sink = ContainerSink(conv, kind, tok, node)
     conv.push_sink(sink)
+    saved = conv.label_target
 
-    def finish(end_tok, sink=sink, node=node):
+    def finish(end_tok, sink=sink, node=node, saved=saved):
         if sink.list_tag and sink.item_open:
             sink.parts.append("</dd>" if sink.list_tag == "dl" else "</li>")
         if conv.sinks[-1] is sink:
@@ -522,6 +529,7 @@ def _container(conv, tok, name, node, kind="env"):
         node.end = ((end_tok or tok).src, (end_tok or tok).line)
         if sink.enum_level:
             conv.enum_depth -= 1
+        conv.label_target = saved        # what was numbered inside (a list item) ends here
         conv.add_block(node)
     conv.env_stack.append(EnvEntry(name, finish, tok))
     return sink

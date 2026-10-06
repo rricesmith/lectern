@@ -98,3 +98,24 @@ def test_citations_without_a_bibliography(tmp_path):
     assert rdr.check() == []
     rdr = reader(tmp_path, "\\cite{any}\\bibliography{none}")
     assert rdr.check() == ["none.bib: bibliography file not found"]
+
+
+def test_a_label_after_a_footnote_names_the_heading(tmp_path):
+    rdr = reader(tmp_path, cls="report", split="chapter", body=(
+        "\\chapter{Title\\footnote{Based on a paper.}}\\label{ch:t}\nSee \\autoref{ch:t}."))
+    assert texts(rdr) == ["See Chapter 1."]
+    rdr = reader(tmp_path, split="chapter", body=(
+        "\\section{A}\\subsection{B} T\\footnote{x}\\footnote{y} \\label{after}\n"
+        "\\ref{after} \\autoref{after}"))
+    assert texts(rdr)[-1] == "T1x2y 1.1 Section 1.1"
+
+
+def test_a_label_after_an_equation_or_a_list_names_the_heading(tmp_path):
+    rdr = reader(tmp_path, split="chapter", body=(
+        "\\section{A}\\subsection{B}\n"
+        "\\begin{equation}x\\end{equation}\\begin{equation}y\\label{eq:y}\\end{equation}\n"
+        "After.\\label{after-eq}\n"
+        "\\begin{enumerate}\\item a\\item b\\item c\\label{it:c}\\end{enumerate}\n"
+        "Later.\\label{after-list}\n"
+        "\\ref{eq:y} \\ref{after-eq} \\ref{it:c} \\autoref{after-list}"))
+    assert texts(rdr)[-1] == "Later. 2 1.1 3 Section 1.1"

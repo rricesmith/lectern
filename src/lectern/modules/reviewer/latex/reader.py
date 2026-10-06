@@ -9,7 +9,6 @@ signature of every file it read.
 from __future__ import annotations
 
 import fnmatch
-import html as html_mod
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +19,7 @@ from ..documents import DOC_ID_RE, Block as DocBlock, DocEntry, Document, html_t
 from ..figures import Figure
 from . import auxfile
 from . import bib as bib_mod
-from .convert import Converter, Frame, NullSink
+from .convert import MAX_INPUT_DEPTH, Converter, Frame, NullSink
 from .handlers import COMMANDS, ENVIRONMENTS
 from .lexer import BGROUP, CS, EGROUP, TEXT, Token, detokenize
 from .nodes import PLACEHOLDER, Block, Heading, ItemEnd, ItemMark, Slot, label_slug, slug
@@ -31,6 +30,7 @@ NUMBERINGS = ("auto", "chapter", "global")
 RE_NOTE = re.compile(r"^(?:[A-Za-z@]+|textcolor:[A-Za-z]+)$")
 RE_RAW_SPAN = re.compile(r'<span class="tex-raw">.*?</span>', re.DOTALL)
 RE_INLINE_MATH = re.compile(r'<span class="math" data-display="0">(.*?)</span>', re.DOTALL)
+RE_FOOTNOTE = re.compile(r'<(sup) class="fn">|<(span) class="tex-footnote">')
 
 
 @dataclass
@@ -70,9 +70,31 @@ def _find_env(tokens, name):
 
 
 def plain_title(html: str) -> str:
-    """A title's text with inline math kept as $source$ (an item title is plain text)."""
-    html = RE_INLINE_MATH.sub(lambda m: "$" + html_mod.unescape(m.group(1)) + "$", html)
+    """A title's text with inline math kept as $source$ (an item title is plain text), without
+    its footnotes. The math stays escaped until html_text decodes it, so `$a<b$` is text."""
+    html = RE_INLINE_MATH.sub(lambda m: "$" + m.group(1) + "$", _drop_footnotes(html))
     return " ".join(html_text(PLACEHOLDER.sub("", html)).split())
+
+
+def _drop_footnotes(html: str) -> str:
+    """`html` without footnote markers and footnote texts (`sup.fn`, `span.tex-footnote`, each
+    up to its own end tag: a footnote's text may hold spans of its own)."""
+    out, pos = [], 0
+    while True:
+        m = RE_FOOTNOTE.search(html, pos)
+        if m is None:
+            return "".join(out) + html[pos:]
+        out.append(html[pos:m.start()])
+        tag = m.group(1) or m.group(2)
+        tags = re.compile(f"<(/?){tag}\\b[^>]*>")
+        depth, pos = 1, m.end()
+        while depth:
+            t = tags.search(html, pos)
+            if t is None:
+                pos = len(html)
+                break
+            depth += -1 if t.group(1) else 1
+            pos = t.end()
 
 
 @reader("latex-documents", shape="document")
@@ -184,7 +206,7 @@ def _scan_includes(files, tokens, depth=0, seen=None):
                 k += 1
             includes = True
             name = detokenize(parts).strip()
-            if depth > 20 or name in seen:
+            if depth > MAX_INPUT_DEPTH or name in seen:
                 continue
             seen.add(name)
             for path in resolve_input(name, files.main_dir) or []:
@@ -224,6 +246,7 @@ def build(rdr: LatexDocuments) -> Project:
     conv = Converter(files, files.main_dir, commands=rdr.COMMANDS,
                      environments=rdr.ENVIRONMENTS, notes=rdr.notes, ignore=rdr.ignore,
                      numbering=numbering, split=split)
+    conv.main_src = src
     # The preamble: definitions and settings only.
     conv.preamble, conv.quiet = True, True
     conv.sinks = [NullSink(conv, "preamble", Token(TEXT, "", src, 1))]
@@ -234,14 +257,11 @@ def build(rdr: LatexDocuments) -> Project:
     conv.sinks = [conv.top]
     conv.preamble = False
     conv.quiet = split == "file"
+    mark = conv.mark()
     conv.stream.push(list(body))
     conv.run()
-    while conv.env_stack:
-        entry = conv.env_stack.pop()
-        conv.problem(entry.tok, f"\\begin{{{entry.name}}} is never ended")
-        entry.end(entry.tok)
-    while len(conv.frames) > 1:
-        conv.pop_frame(conv.last)
+    conv.end_paragraph()
+    conv.close_since(mark)                 # what the body never closed, reported
     conv.top.par()
     conv.flush_slots()
 
@@ -435,12 +455,24 @@ def _bib(rdr, files, conv, project):
     out, any_read = {}, False
     for path in paths:
         files.read[path] = FileSet.stat(path)
-        if not files.inside(path) or not path.is_file():
-            project.problems.append(f"{files.rel_path(path)}: bibliography file not found")
+        rel = files.rel_path(path)
+        if not files.inside(path):
+            project.problems.append(f"{rel}: bibliography file is outside the project root; "
+                                    "not read")
+            continue
+        if not path.is_file():
+            project.problems.append(f"{rel}: bibliography file not found")
             continue
         any_read = True
-        for key, fields in bib_mod.parse(path.read_text(encoding="utf-8",
-                                                        errors="replace")).items():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            project.problems.append(f"{rel}: bibliography file is not valid UTF-8; "
+                                    "undecodable bytes replaced")
+        # A NUL would read as the start of a placeholder once in a citation's title.
+        text = text.replace("\x00", "\N{REPLACEMENT CHARACTER}")
+        for key, fields in bib_mod.parse(text).items():
             out.setdefault(key, bib_mod.describe(fields))
     return out if any_read else None
 
@@ -518,7 +550,8 @@ def _figure(slot, resolve, aux, conv, files) -> Figure:
 
 def _format_problems(conv, files) -> list:
     out = []
-    for src, line, message in conv.problems:
+    # Once each: a runaway expansion can leave the same problem at one place many times.
+    for src, line, message in dict.fromkeys(conv.problems):
         where = f"{files.rel(src)}:{line}: " if src is not None else ""
         out.append(where + message)
     for kind, table in (("command \\", conv.unknown_commands), ("environment ",

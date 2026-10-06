@@ -161,3 +161,99 @@ def test_guide_rows(tmp_path):
     assert rdr.guide_rows() == [
         ("main file", "`main.tex`"),
         ("documents", "the files `main.tex` `\\include`s or `\\input`s, one item each")]
+
+
+def test_what_an_included_file_opens_ends_with_it(tmp_path):
+    main = ("\\documentclass{report}\n\\begin{document}\n"
+            "\\include{a}\n\\include{b}\n\\include{c}\n\\end{document}\n")
+    rdr = reader(tmp_path, main_text=main, files={
+        "a.tex": "\\chapter{A}\n\\begin{itemize}\\item x\n",
+        "b.tex": "\\chapter{B}\n{\\bfseries bold\n",
+        "c.tex": "\\chapter{C}\nPlain.\n"})
+    assert [(e.id, e.title) for e in rdr.entries()] == [("a", "1 A"), ("b", "2 B"),
+                                                        ("c", "3 C")]
+    a, b, c = documents(rdr)
+    assert [x.html for x in a.blocks] == ['<ul data-pid="a-p1"><li>x </li></ul>']
+    assert [x.html for x in b.blocks] == ['<p data-pid="b-p1"><b>bold</b></p>']
+    assert [x.html for x in c.blocks] == ['<p data-pid="c-p1">Plain.</p>']
+    assert rdr.check() == ["a.tex:2: \\begin{itemize} is never ended",
+                           "b.tex:2: unbalanced braces: a { is never closed"]
+    rdr = reader(tmp_path, "A \\input{d} B", split="section", files={"d.tex": "\\begin{box}in"},
+                 preamble="\\newenvironment{box}{[}{]}\n")
+    assert [x.text for x in blocks(rdr)] == ["A", "[in", "]", "B"]
+    assert rdr.check() == ["d.tex:1: \\begin{box} is never ended"]
+
+
+def test_what_was_open_before_an_input_stays_open(tmp_path):
+    rdr = reader(tmp_path, main_text="\\documentclass{report}\n\\begin{document}\n"
+                                     "\\include{ch}\n\\end{document}\n", files={
+        "ch.tex": "\\chapter{C}\n\\begin{itemize}\\input{items}\\end{itemize}\n"
+                  "\\begin{quote}\\input{said}\\end{quote}\n{\\itshape \\input{slant} more}\n",
+        "items.tex": "\\item one\n\\item two\n", "said.tex": "Said.\n",
+        "slant.tex": "Slanted.\n"})
+    (doc,) = documents(rdr)
+    assert [x.tag for x in doc.blocks] == ["ul", "blockquote", "p", "p"]
+    assert doc.blocks[0].html == '<ul data-pid="ch-p1"><li>one </li><li>two </li></ul>'
+    assert doc.blocks[1].html == '<blockquote data-pid="ch-p2">Said.</blockquote>'
+    assert [x.html for x in doc.blocks[2:]] == ['<p data-pid="ch-p3"><i>Slanted.</i></p>',
+                                                '<p data-pid="ch-p4"><i>more</i></p>']
+    assert rdr.check() == []
+
+
+def test_an_unknown_environment_around_includes(tmp_path):
+    rdr = reader(tmp_path, main_text="\\documentclass{report}\n\\begin{document}\n"
+                                     "\\begin{refsection}\n{\\bfseries\n\\include{a}\n}\n"
+                                     "\\end{refsection}\n\\end{document}\n",
+                 files={"a.tex": "\\chapter{Alpha}\nText.\n"})
+    assert [(e.id, e.title) for e in rdr.entries()] == [("a", "1 Alpha")]
+    (doc,) = documents(rdr)
+    assert [x.html for x in doc.blocks] == ['<p data-pid="a-p1">Text.</p>']
+    assert rdr.check() == []
+
+
+def test_an_unclosed_brace_is_reported(tmp_path):
+    rdr = reader(tmp_path, "Text {\\bfseries bold")
+    assert blocks(rdr)[0].html == '<p data-pid="front-p1">Text <b>bold</b></p>'
+    assert rdr.check() == ["main.tex:3: unbalanced braces: a { is never closed"]
+
+
+def test_an_included_file_that_is_not_utf8_is_reported_once(tmp_path):
+    rdr = reader(tmp_path, "\\include{ch/a}")
+    write(tmp_path, "ch/a.tex", "")
+    (tmp_path / "ch" / "a.tex").write_bytes(b"caf\xe9\n")
+    assert blocks(rdr)[0].text == "caf\N{REPLACEMENT CHARACTER}"
+    assert rdr.check() == ["main.tex:3: ch/a.tex is not valid UTF-8; undecodable bytes replaced"]
+    rdr = reader(tmp_path, "\\input{ch/a} \\input{ch/a}", split="section")
+    assert [b.text for b in blocks(rdr)] == ["caf\N{REPLACEMENT CHARACTER}"] * 2
+    assert rdr.check() == ["main.tex:3: ch/a.tex is not valid UTF-8; undecodable bytes replaced"]
+
+
+def test_a_bibliography_outside_the_root_or_not_utf8_is_reported(tmp_path):
+    project = tmp_path / "project"
+    write(tmp_path, "outside.bib", "@book{k1, title={Out}}\n")
+    rdr = reader(project, "\\cite{k1}\\bibliography{../outside}")
+    assert rdr.check() == ["../outside.bib: bibliography file is outside the project root; "
+                           "not read"]
+    write(project, "refs.bib", "")
+    (project / "refs.bib").write_bytes(b"@book{k1, author={Ann Caf\xe9}, title={One}, "
+                                       b"year=2001}\n")
+    rdr = reader(project, "\\cite{k1}\\bibliography{refs}")
+    assert 'title="Caf\N{REPLACEMENT CHARACTER} (2001). One."' in blocks(rdr)[0].html
+    assert rdr.check() == ["refs.bib: bibliography file is not valid UTF-8; undecodable bytes "
+                           "replaced"]
+
+
+def test_a_nul_byte_is_text(tmp_path):
+    rdr = reader(tmp_path, "a \x00D7\x00 b \x00D0\x00")
+    fffd = "\N{REPLACEMENT CHARACTER}"
+    assert blocks(rdr)[0].text == f"a {fffd}D7{fffd} b {fffd}D0{fffd}"
+
+
+def test_titles_keep_math_text_and_drop_footnotes(tmp_path):
+    rdr = reader(tmp_path, split="section", body=(
+        "\\section{When $a<b$ holds}\nA.\n\\section{Noted\\footnote{Published as X.}}\nB."))
+    assert [(e.id, e.title) for e in rdr.entries()] == [
+        ("when-a-b-holds", "1 When $a<b$ holds"), ("noted", "2 Noted")]
+    rdr = reader(tmp_path, cls="report", split="chapter", body=(
+        "\\chapter[Short]{Long title\\footnote{Published as X.}}\\label{ch:long}\nText."))
+    assert [(e.id, e.title) for e in rdr.entries()] == [("long", "1 Long title")]

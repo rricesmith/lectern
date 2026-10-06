@@ -33,6 +33,10 @@ KIND_NAMES = {"chapter": "Chapter", "section": "Section", "subsection": "Section
               "subsubsection": "Section", "paragraph": "Section", "subparagraph": "Section",
               "figure": "Figure", "subfigure": "Figure", "table": "Table",
               "equation": "Equation", "item": "Item", "footnote": "Footnote"}
+MAX_INPUT_DEPTH = 20    # nested \input / \include files
+# What an item-making include sets aside of the main body's context (spec §3.2: the main body
+# between includes is not rendered, so nothing it leaves open reaches an item).
+CONTEXT = ("sinks", "frames", "env_stack", "floats", "pending_slots", "enum_depth")
 
 
 class TopSink:
@@ -173,6 +177,8 @@ class Tag:
 class Frame:
     tags: list = field(default_factory=list)
     arg: bool = False             # pushed for a command's argument (closed by an endframe)
+    tok: Token | None = None      # the { that opened it (None: an argument's frame)
+    envs: int = 0                 # environments open when it was pushed
 
 
 @dataclass
@@ -180,6 +186,18 @@ class EnvEntry:
     name: str
     end: object                   # callable(tok)
     tok: Token
+
+
+@dataclass
+class InputCtx:
+    """One input file being read. Its end closes what the file opened and left open (spec
+    §3.3: a block never crosses an input boundary); what was open before it started stays
+    open. An item-making include runs in a clean top-level context, the main body's own
+    (`saved`) set aside until the file ends."""
+    src: int
+    top: bool
+    mark: tuple                   # Converter.mark() once the file started
+    saved: tuple | None = None
 
 
 @dataclass
@@ -227,6 +245,15 @@ class Stream:
         return None
 
 
+def _kept(stack, earlier) -> int:
+    """How many entries at the bottom of `stack` are still those of `earlier`, a copy taken
+    before: everything above them was opened since."""
+    n = 0
+    while n < len(stack) and n < len(earlier) and stack[n] is earlier[n]:
+        n += 1
+    return n
+
+
 class Converter:
     def __init__(self, files: FileSet, main_dir: Path, *, commands, environments, notes=(),
                  ignore=None, numbering="chapter", split="file"):
@@ -269,6 +296,9 @@ class Converter:
         self.preamble = False
         self.quiet = False
         self.file_depth = 0
+        self.inputs = []              # InputCtx of each input file being read, innermost last
+        self.main_src = None          # the main file (set by the reader): never input again
+        self.encoding_reported = set()  # srcs whose decode problem is already reported
         self.in_item = False
         self.enum_depth = 0
         self.unresolved_seen = set()  # (key, src, line) already reported
@@ -324,7 +354,7 @@ class Converter:
         out, depth = [], 0
         while True:
             t = self.next()
-            if t is None or t.kind == "stop" or t.kind == PAR:
+            if t is None or t.kind in ("stop", "boundary") or t.kind == PAR:
                 if t is not None:
                     self.unread(t)
                 self.problem(self.last, "unterminated optional argument [ ...")
@@ -406,31 +436,42 @@ class Converter:
             self.raw(tok, "\\" + tok.value)
             self.problem(tok, f"macro \\{tok.value} is not expanded: {macro.unsupported}")
             return False
-        if tok.depth >= MAX_DEPTH:
-            self.raw(tok, "\\" + tok.value)
-            self.problem(tok, f"macro expansion deeper than {MAX_DEPTH} at \\{tok.value}; "
-                              "rendered as source")
-            return False
-        args = []
-        if macro.nargs:
-            if macro.default is not None:
-                opt = self.read_optional()
-                args.append(macro.default if opt is None else opt)
-            while len(args) < macro.nargs:
-                args.append(self.read_arg())
-        origin = tok.origin
-        if not origin:
-            origin = self.next_origin
-            self.next_origin += 1
-        out = substitute(macro.body, args, tok, origin)
-        self.origins[origin] = self.origins.get(origin, 0) + len(out)
-        if self.origins[origin] > MAX_TOKENS:
-            self.raw(tok, "\\" + tok.value)
-            self.problem(tok, f"macro expansion of more than {MAX_TOKENS} tokens at "
-                              f"\\{tok.value}; rendered as source")
+        out = self.expansion(tok, "\\" + tok.value, macro.body, macro)
+        if out is None:
             return False
         self.stream.push(out)
         return True
+
+    def expansion(self, tok, what: str, body, defn=None, origin=0):
+        """The tokens of one expansion invoked by `tok`: the arguments `defn` declares (a
+        Macro or an EnvMacro; None for none) read and substituted into `body`, one level
+        deeper. Macros and user environments share the limits of spec §4.3 -- nesting depth,
+        and tokens per top-level expansion (`origin`, else the one `tok` came from, else a new
+        one): past either, `what` renders as source, check reports it, and this is None."""
+        if tok.depth >= MAX_DEPTH:
+            self.raw(tok, what)
+            self.problem(tok, f"macro expansion deeper than {MAX_DEPTH} at {what}; "
+                              "rendered as source")
+            return None
+        args = []
+        if defn is not None and defn.nargs:
+            if defn.default is not None:
+                opt = self.read_optional()
+                args.append(defn.default if opt is None else opt)
+            while len(args) < defn.nargs:
+                args.append(self.read_arg())
+        origin = origin or tok.origin
+        if not origin:
+            origin = self.next_origin
+            self.next_origin += 1
+        out = substitute(body, args, tok, origin)
+        self.origins[origin] = self.origins.get(origin, 0) + len(out)
+        if self.origins[origin] > MAX_TOKENS:
+            self.raw(tok, what)
+            self.problem(tok, f"macro expansion of more than {MAX_TOKENS} tokens at "
+                              f"{what}; rendered as source")
+            return None
+        return out
 
     def expand_all(self, tokens) -> list:
         """`tokens` with every user macro expanded (math, paths, keys, labels)."""
@@ -482,8 +523,8 @@ class Converter:
             sink.emit_tag(open_)
             tag.emitted = True
 
-    def push_frame(self, arg=False):
-        self.frames.append(Frame(arg=arg))
+    def push_frame(self, arg=False, tok=None):
+        self.frames.append(Frame(arg=arg, tok=tok, envs=len(self.env_stack)))
 
     def pop_frame(self, tok):
         if len(self.frames) == 1:
@@ -554,18 +595,45 @@ class Converter:
             self.dispatch(tok)
 
     def run_tokens(self, tokens):
-        """Convert `tokens` into the current sink, then restore frames and environments that
-        they opened and did not close."""
+        """Convert `tokens` into the current sink, then close the environments and groups
+        that they opened and did not close."""
         stop = Token("stop", "", 0, 0)
-        frames, envs = len(self.frames), len(self.env_stack)
+        mark = self.mark()
         self.stream.push(list(tokens) + [stop])
         self.run(stop)
-        while len(self.env_stack) > envs:
-            entry = self.env_stack.pop()
-            self.problem(entry.tok, f"\\begin{{{entry.name}}} is never ended")
-            entry.end(entry.tok)
-        while len(self.frames) > frames:
-            self.pop_frame(self.last)
+        self.close_since(mark)
+
+    def mark(self) -> tuple:
+        """The environments and groups open now, for close_since()."""
+        return tuple(self.env_stack), tuple(self.frames)
+
+    def close_since(self, mark):
+        """Close every environment and group opened since `mark` and still open, innermost
+        first, each reported where it was opened (spec §4.1). What `mark` held stays open."""
+        envs, frames = mark
+        while True:
+            kept_envs, kept_frames = _kept(self.env_stack, envs), _kept(self.frames, frames)
+            open_envs = len(self.env_stack) > kept_envs
+            if len(self.frames) > kept_frames and (
+                    not open_envs or self.frames[-1].envs >= len(self.env_stack)):
+                frame = self.frames[-1]
+                if frame.tok is not None:
+                    self.problem(frame.tok, "unbalanced braces: a { is never closed")
+                self.pop_frame(frame.tok or self.last)
+            elif open_envs:
+                entry = self.env_stack.pop()
+                self.problem(entry.tok, f"\\begin{{{entry.name}}} is never ended")
+                self.end_env(entry)
+            else:
+                return
+
+    def end_env(self, entry):
+        """End an environment whose \\end never came, here and now: a user environment's end
+        code is converted at once, not left in the stream for whatever comes next."""
+        stop = Token("stop", "", 0, 0)
+        self.stream.push([stop])
+        entry.end(entry.tok)
+        self.run(stop)
 
     def render_inline(self, tokens, tok, node=None, kind="inline") -> str:
         sink = ContainerSink(self, kind, tok, node)
@@ -587,7 +655,7 @@ class Converter:
         elif k == CS:
             self.command(tok)
         elif k == BGROUP:
-            self.push_frame()
+            self.push_frame(tok=tok)
         elif k == EGROUP:
             if self.frames[-1].arg:
                 self.problem(tok, "unbalanced braces: a } closes nothing")
@@ -681,21 +749,47 @@ class Converter:
             out.append(t)
 
     # -- inputs ---------------------------------------------------------------------------------
+    def end_paragraph(self):
+        """A paragraph at the top level ends here (an input boundary, the end of the body);
+        inside a container, one block's inner HTML goes on."""
+        if not self.sink.container:
+            self.sink.par()
+
     def boundary(self, tok):
-        self.sink.par()
+        self.end_paragraph()
         top = tok.arg == "top"
         if tok.value == "start":
-            self.file_depth += 1
-            if top:
+            saved = None
+            if top:                      # an item: a clean top level, the main body's aside
+                saved = tuple(getattr(self, name) for name in CONTEXT)
+                self.sinks, self.frames, self.env_stack = [self.top], [Frame()], []
+                self.floats, self.pending_slots, self.enum_depth = [], [], 0
                 self.in_item = True
                 self.quiet = False
+            self.inputs.append(InputCtx(tok.src, top, self.mark(), saved))
+            self.file_depth += 1
         else:
+            ctx = self.inputs.pop()
+            self.close_since(ctx.mark)
+            self.end_paragraph()         # with what the end code of an environment wrote
             self.file_depth -= 1
             if top:
                 self.top.par()
+                self.flush_slots()
                 self.top.nodes.append(ItemEnd())
+                for name, value in zip(CONTEXT, ctx.saved):
+                    setattr(self, name, value)
                 self.in_item = False
                 self.quiet = self.split == "file"
+
+    def refuse_input(self, src):
+        """Why file `src` is not input here, or None: it is already being read (an input
+        cycle), or inputs are nested too deep."""
+        if src == self.main_src or any(ctx.src == src for ctx in self.inputs):
+            return f"{self.files.rel(src)} is already being read (an input cycle); not read"
+        if len(self.inputs) >= MAX_INPUT_DEPTH:
+            return f"inputs nested deeper than {MAX_INPUT_DEPTH}; not read"
+        return None
 
     def push_file(self, src, top):
         tokens = self.files.tokens[src]
@@ -800,6 +894,7 @@ class Converter:
         end = self.last or tok
         node = Block("div", "", (tok.src, tok.line), (end.src, end.line), ' class="equation"')
         target = self.target_node(node)
+        saved = self.label_target         # an equation's number names nothing after it ends
         tags = [None] * len(rows)
         if single:
             labels = [label for r in rows for label in r.labels]
@@ -828,6 +923,7 @@ class Converter:
                     self.label_target = num
                 for label in row.labels:
                     self.add_label(label, tok)
+        self.label_target = saved
         katex = mathenv.render(out_env, rows, tags, env_arg)
         node.inner = '<span class="math" data-display="1">' + esc(katex) + "</span>"
         self.add_block(node)
