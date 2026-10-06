@@ -8,7 +8,7 @@ import unicodedata
 
 RE_ENTRY = re.compile(r"@\s*([A-Za-z]+)\s*([{(])")
 RE_FIELD = re.compile(r"\s*([A-Za-z][A-Za-z0-9_:.+-]*)\s*=\s*")
-RE_ACCENT = re.compile(r"\\([`'^\"~=.uvHcrk])\s*\{?\s*([A-Za-z])\s*\}?")
+RE_ACCENT = re.compile(r"\\([`'^\"~=.]|[uvHcrk](?![A-Za-z]))\s*\{?\s*([A-Za-z])\s*\}?")
 COMBINING = {
     "'": "\N{COMBINING ACUTE ACCENT}", "`": "\N{COMBINING GRAVE ACCENT}",
     "^": "\N{COMBINING CIRCUMFLEX ACCENT}", '"': "\N{COMBINING DIAERESIS}",
@@ -131,6 +131,13 @@ def clean(value: str) -> str:
     return " ".join(value.split())
 
 
+def _stop(text: str) -> str:
+    """Return text unchanged if it ends in `.`, `?`, or `!`, else add a period."""
+    if text and text[-1] in ".?!":
+        return text
+    return text + "." if text else ""
+
+
 def _surname(author: str) -> str:
     author = author.strip()
     if "," in author:
@@ -152,6 +159,6 @@ def describe(fields: dict) -> str:
         who = f"{_surname(authors[0])} et al."
     year = clean(fields.get("year", "") or fields.get("date", "")[:4])
     title = clean(fields.get("title", ""))
-    head = f"{who} ({year})." if who and year else (f"{who}." if who else
+    head = f"{who} ({year})." if who and year else (_stop(who) if who else
                                                     (f"({year})." if year else ""))
-    return " ".join(p for p in (head, f"{title}." if title else "") if p)
+    return " ".join(p for p in (head, _stop(title) if title else "") if p)

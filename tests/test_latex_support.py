@@ -34,7 +34,14 @@ def test_bib_parsing_and_descriptions():
     assert entries["one"]["journal"] == "J. Lakes"
     assert bib.describe(entries["one"]) == "Müller (2001). On Ice."
     assert bib.describe(entries["two"]) == "Bee and Dee (1999). Two."
-    assert bib.describe(entries["three"]) == "A et al.. Three."
+    assert bib.describe(entries["three"]) == "A et al. Three."
+
+
+def test_bib_clean_leaves_other_macros_and_punctuation():
+    assert bib.clean(r"\url{http://x.org}") == "http://x.org"
+    assert bib.clean(r"\u{a}\c c\H{o}") == "ăçő"
+    assert bib.describe({"author": "Ann Bee", "year": "2000", "title": "Why?"}) == \
+        "Bee (2000). Why?"
 
 
 def test_aux_load_follows_inputs_inside_the_project(tmp_path):
