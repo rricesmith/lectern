@@ -1,0 +1,78 @@
+"""The files a LaTeX project is read from (P4 spec §3.1): each one loaded and tokenized once,
+indexed by `Token.src`, and only when it resolves inside the project root."""
+from __future__ import annotations
+
+from pathlib import Path, PureWindowsPath
+
+from ....files import relative_to_root
+from .lexer import prepare, tokenize
+
+
+class FileSet:
+    """Every file the conversion reads, by index (`Token.src`). A file must resolve inside the
+    project root after resolving links (spec §3.1); `read` records (path -> stat signature or
+    None) for the reader's cache."""
+
+    def __init__(self, root: Path, main_dir: Path):
+        self.root = Path(root)
+        self.main_dir = Path(main_dir)
+        self.paths, self.tokens = [], []
+        self.index = {}
+        self.read = {}
+
+    def rel(self, src) -> str:
+        return relative_to_root(self.paths[src], self.root)
+
+    def rel_path(self, path) -> str:
+        return relative_to_root(path, self.root)
+
+    def inside(self, path: Path) -> bool:
+        try:
+            return path.resolve().is_relative_to(self.root.resolve())
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    @staticmethod
+    def stat(path: Path):
+        """(mtime_ns, size), or None for a file that is not there."""
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def load(self, path: Path):
+        """(src index, None) or (None, problem)."""
+        path = Path(path)
+        key = str(path.resolve()) if path.exists() else str(path)
+        if key in self.index:
+            return self.index[key], None
+        self.read[path] = self.stat(path)
+        if not self.inside(path):
+            return None, f"{self.rel_path(path)} is outside the project root; not read"
+        if not path.is_file():
+            return None, f"{self.rel_path(path)} not found"
+        raw = path.read_bytes()
+        try:
+            text = raw.decode("utf-8")
+            problem = None
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")
+            problem = f"{self.rel_path(path)} is not valid UTF-8; undecodable bytes replaced"
+        src = len(self.paths)
+        self.paths.append(path)
+        self.tokens.append(tokenize(prepare(text), src))
+        self.index[key] = src
+        return src, problem
+
+
+def resolve_input(name: str, base: Path):
+    """Candidate paths for \\input{name}: name.tex first unless it already ends in .tex, then
+    name as written. None for an absolute, drive or UNC name (never touched on disk)."""
+    name = name.strip()
+    pure = PureWindowsPath(name)
+    if not name or "\x00" in name or pure.drive or pure.root or name.startswith(("/", "\\")):
+        return None
+    if name.endswith(".tex"):
+        return [base / name]
+    return [base / (name + ".tex"), base / name]

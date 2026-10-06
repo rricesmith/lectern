@@ -41,6 +41,8 @@ class Block:
     text: str
     tag: str
     figure_refs: list = field(default_factory=list)
+    source: dict | None = None    # {path, line_start, line_end} (LaTeX, P4 spec §6)
+    in_figure: str | None = None  # the fid of the figure this block is the caption of
 
 
 @dataclass
@@ -48,6 +50,8 @@ class DocEntry:
     id: str
     source: Path
     title: str
+    stub: bool = False            # listed, but its file does not exist (LaTeX file mode)
+    notes: int = 0                # note markers in it (P4 spec §4.8)
 
 
 @dataclass
@@ -57,6 +61,8 @@ class Document:
     source: Path
     blocks: list
     figures: list
+    notes: int = 0
+    stub: bool = False
 
 
 class _Tagger(HTMLParser):

@@ -1,0 +1,708 @@
+"""What each LaTeX command and environment does (P4 spec §4, §5): handler functions
+`handler(conv, tok)` for commands and `handler(conv, tok, name)` for environments, collected in
+COMMANDS and ENVIRONMENTS. The reader passes both tables to the converter; a project plugin can
+subclass the reader with extended copies (spec §4.9). Each section below adds its own entries."""
+from __future__ import annotations
+
+import unicodedata
+
+from . import mathenv
+from .convert import COUNTER_OF_LEVEL, LEVELS, ContainerSink, EnvEntry, FigCtx
+from .lexer import BGROUP, CS, EGROUP, PARAM, RAWARG, TEXT, Token, detokenize
+from .macros import EnvMacro, Macro, substitute
+from .nodes import (NAMED_COLOURS, Block, Heading, ItemEnd, ItemMark, Numbered, esc,
+                    safe_href)
+from .sources import resolve_input
+
+
+# -- text -------------------------------------------------------------------------------------
+
+def _font(open_, close, typewriter=False):
+    def handler(conv, tok):
+        conv.with_frame(conv.read_arg(), open_, close, typewriter=typewriter)
+    return handler
+
+
+def _plain_arg(conv, tok):
+    conv.with_frame(conv.read_arg())
+
+
+def _declaration(open_, close, typewriter=False):
+    def handler(conv, tok):
+        conv.add_tag(open_, close, typewriter=typewriter)
+    return handler
+
+
+def _symbol(text):
+    def handler(conv, tok):
+        conv.inline(esc(text), tok)
+    return handler
+
+
+def _noop(spec=""):
+    def handler(conv, tok):
+        conv.consume(spec)
+    return handler
+
+
+ACCENTS = {
+    "'": "\N{COMBINING ACUTE ACCENT}", "`": "\N{COMBINING GRAVE ACCENT}",
+    "^": "\N{COMBINING CIRCUMFLEX ACCENT}", '"': "\N{COMBINING DIAERESIS}",
+    "~": "\N{COMBINING TILDE}", "=": "\N{COMBINING MACRON}",
+    ".": "\N{COMBINING DOT ABOVE}", "u": "\N{COMBINING BREVE}", "v": "\N{COMBINING CARON}",
+    "H": "\N{COMBINING DOUBLE ACUTE ACCENT}", "c": "\N{COMBINING CEDILLA}",
+    "r": "\N{COMBINING RING ABOVE}", "k": "\N{COMBINING OGONEK}",
+    "d": "\N{COMBINING DOT BELOW}", "b": "\N{COMBINING MACRON BELOW}",
+}
+LETTERS = {"i": "ı", "j": "ȷ", "ss": "ß", "o": "ø", "O": "Ø",
+           "aa": "å", "AA": "Å", "ae": "æ", "AE": "Æ", "oe": "œ",
+           "OE": "Œ", "l": "ł", "L": "Ł"}
+DOTLESS = {LETTERS["i"]: "i", LETTERS["j"]: "j"}
+SYMBOLS = {
+    "%": "%", "&": "&", "$": "$", "#": "#", "_": "_", "{": "{", "}": "}", " ": " ",
+    ",": "\N{THIN SPACE}", "thinspace": "\N{THIN SPACE}", ";": " ", ":": " ", ">": " ", "quad": " ",
+    "qquad": " ", "enspace": " ", "enskip": " ", "/": "", "@": "", "-": "",
+    "ldots": "…", "dots": "…", "textellipsis": "…", "textdegree": "°",
+    "textgreater": ">", "textless": "<", "copyright": "©", "textcopyright": "©",
+    "S": "§", "P": "¶", "dag": "†", "ddag": "‡", "pounds": "£",
+    "texttrademark": "™", "textregistered": "®", "textbackslash": "\\",
+    "textasciitilde": "~", "textasciicircum": "^", "textbar": "|", "textbullet": "•",
+    "textendash": "–", "textemdash": "—", "textquoteleft": "‘",
+    "textquoteright": "’", "textquotedblleft": "“", "textquotedblright": "”",
+    "textperiodcentered": "·", "textmu": "µ", "LaTeX": "LaTeX", "TeX": "TeX",
+    "textunderscore": "_", "textsection": "§", "textpm": "±", "texttimes": "×",
+    "*": "",                              # a discretionary times sign: nothing unless broken
+}
+
+
+def accent(conv, tok):
+    arg = conv.read_arg()
+    base = ""
+    for t in arg:
+        if t.kind == CS and t.value in LETTERS:
+            base += LETTERS[t.value]
+        elif t.kind == TEXT:
+            base += t.value
+    if not base:
+        conv.inline(esc(ACCENTS[tok.value]), tok)
+        return
+    base = DOTLESS.get(base[0], base[0]) + base[1:]   # \'{\i} is an i with an acute
+    conv.inline(esc(unicodedata.normalize("NFC", base[0] + ACCENTS[tok.value] + base[1:])),
+                tok)
+
+
+def letter(conv, tok):
+    conv.inline(esc(LETTERS[tok.value]), tok)
+
+
+def linebreak(conv, tok):
+    conv.read_star()
+    conv.read_optional()
+    conv.sink.linebreak(tok)
+
+
+def par_command(conv, tok):
+    conv.sink.par()
+
+
+def heading(conv, tok):
+    level = LEVELS[tok.value]
+    star = conv.read_star()
+    conv.read_optional()
+    title_tokens = conv.read_arg()
+    if conv.preamble:
+        return
+    if level >= 4:                       # run-in: \paragraph{x} Text...
+        conv.sink.par()
+        title = conv.render_inline(title_tokens, tok)
+        conv.inline("<b>" + title + "</b> ", tok)
+        return
+    conv.sink.par()
+    num = None
+    if not star and level >= 0:
+        depth = conv.secnumdepth
+        if depth is None:
+            depth = 2 if conv.numbering == "chapter" else 3
+        if level <= depth or level == 0:
+            num = conv.refstep(COUNTER_OF_LEVEL[level])
+    title = conv.render_inline(title_tokens, tok)
+    end = conv.last or tok
+    node = Heading(level, num, title, (tok.src, tok.line), (end.src, end.line))
+    if num is not None:
+        num.node = node
+    if conv.sink is conv.top:
+        conv.top.nodes.append(node)
+        conv.flush_slots()
+    else:
+        conv.inline("<b>" + title + "</b>", tok)
+        conv.sink.linebreak(tok)
+    conv.awaiting = node
+
+
+def label(conv, tok):
+    key = conv.read_text_arg()
+    if conv.preamble:
+        return
+    if conv.awaiting is not None and conv.awaiting.label is None:
+        conv.awaiting.label = key
+    if conv.floats and isinstance(conv.floats[-1], FigCtx):
+        ctx = conv.floats[-1]
+        if ctx.groups:
+            group = ctx.groups[-1]
+            if group.panels and group.panels[0].label is None:
+                group.panels[0].label = key
+        else:
+            ctx.slot.labels.append(key)
+    conv.add_label(key, tok)
+
+
+REF_KINDS = ("ref", "eqref", "autoref", "cref", "Cref", "pageref", "vref", "cpageref",
+             "Autoref", "nameref")
+
+
+def ref(conv, tok):
+    conv.read_star()
+    keys = [k.strip() for k in conv.read_text_arg().split(",") if k.strip()]
+    kind = tok.value
+    conv.inline(conv.defer(lambda aux, kind=kind, keys=keys, tok=tok:
+                           conv.render_ref(kind, keys, tok, aux)), tok)
+
+
+CITE_COMMANDS = ("cite", "citep", "citet", "citealp", "citealt", "citeauthor", "citeyear",
+                 "parencite", "textcite", "autocite", "footcite", "Cite", "Citep", "Citet",
+                 "citeyearpar", "nocite", "supercite")
+
+
+def cite(conv, tok):
+    conv.read_star()
+    first = conv.read_optional()
+    second = conv.read_optional()
+    keys = [k.strip() for k in conv.read_text_arg().split(",") if k.strip()]
+    if tok.value == "nocite" or conv.preamble:
+        return
+    pre, post = (first, second) if second is not None else (None, first)
+    pre_html = conv.render_inline(pre, tok) if pre else ""
+    post_html = conv.render_inline(post, tok) if post else ""
+    conv.inline(conv.defer(lambda aux, keys=keys, tok=tok, pre=pre_html, post=post_html:
+                           conv.render_cite(keys, pre, post, tok)), tok)
+
+
+def footnote(conv, tok):
+    conv.read_optional()
+    arg = conv.read_arg()
+    num = conv.refstep("footnote", conv.target_node(None))
+    saved = conv.label_target
+    body = conv.render_inline(arg, tok)
+    conv.label_target = saved
+    conv.inline('<sup class="fn">' + conv.number_placeholder(num) + '</sup>'
+                '<span class="tex-footnote">' + body + "</span>", tok)
+
+
+def url(conv, tok):
+    t = conv.peek()
+    if t is not None and t.kind == RAWARG:
+        conv.next()
+        target = t.value.strip()
+    else:
+        target = conv.read_text_arg()
+    if safe_href(target):
+        conv.inline(f'<a href="{esc(target)}" target="_blank" rel="noopener">{esc(target)}</a>',
+                    tok)
+    else:
+        conv.inline(esc(target), tok)
+
+
+def href(conv, tok):
+    t = conv.peek()
+    if t is not None and t.kind == RAWARG:
+        conv.next()
+        target = t.value.strip()
+    else:
+        target = conv.read_text_arg()
+    body = conv.render_inline(conv.read_arg(), tok)
+    if safe_href(target):
+        conv.inline(f'<a href="{esc(target)}" target="_blank" rel="noopener">{body}</a>', tok)
+    else:
+        conv.inline(body, tok)
+
+
+def textcolor(conv, tok):
+    model = conv.read_optional()
+    colour = conv.read_text_arg()
+    arg = conv.read_arg()
+    if model is None and colour in conv.note_colours:
+        conv.with_frame(arg, '<span class="tex-note">', "</span>",
+                        '<span class="tex-note cont">')
+    elif model is None and colour in NAMED_COLOURS:
+        conv.with_frame(arg, f'<span class="tex-color" data-color="{colour}">', "</span>")
+    else:
+        conv.with_frame(arg)
+
+
+def colorbox(conv, tok):
+    conv.read_optional()
+    conv.read_arg()
+    if tok.value == "fcolorbox":
+        conv.read_arg()
+    conv.with_frame(conv.read_arg())
+
+
+def multicolumn_outside(conv, tok):
+    conv.read_arg()
+    conv.read_arg()
+    conv.with_frame(conv.read_arg())
+
+
+def multirow_outside(conv, tok):
+    conv.read_optional()
+    conv.read_arg()
+    conv.read_optional()
+    conv.read_arg()
+    conv.read_optional()
+    conv.with_frame(conv.read_arg())
+
+
+def makebox(conv, tok):
+    while conv.read_optional() is not None:
+        pass
+    conv.with_frame(conv.read_arg())
+
+
+
+# -- definitions ------------------------------------------------------------------------------
+
+def _cs_name(tokens):
+    for t in tokens:
+        if t.kind == CS:
+            return t.value
+    return None
+
+
+def newcommand(conv, tok):
+    conv.read_star()
+    name = _cs_name(conv.read_arg())
+    nargs = conv.read_optional()
+    default = conv.read_optional() if nargs is not None else None
+    body = conv.read_arg()
+    if name is None:
+        return
+    if tok.value == "providecommand" and (name in conv.macros or name in conv.commands):
+        return
+    try:
+        n = int(detokenize(nargs).strip()) if nargs is not None else 0
+    except ValueError:
+        conv.macros[name] = Macro(unsupported="its argument count is not a number")
+        return
+    conv.macros[name] = Macro(n, default, body)
+    conv.aliases.pop(name, None)
+
+
+def define(conv, tok):
+    """\\def\\name#1#2{body} (and \\gdef, \\edef, \\xdef). Delimited parameters are recorded
+    as unsupported, and reported only if the macro is used."""
+    t = conv.next()
+    if t is None or t.kind != CS:
+        return
+    name = t.value
+    params = []
+    while True:
+        p = conv.peek()
+        if p is None or p.kind == BGROUP:
+            break
+        params.append(conv.next())
+    body = conv.read_arg()
+    numbered = [p for p in params if p.kind == PARAM]
+    plain = all(p.kind == PARAM and p.value == str(i + 1) for i, p in enumerate(params))
+    if not plain:
+        conv.macros[name] = Macro(unsupported="it has delimited parameters (\\def)")
+        return
+    conv.macros[name] = Macro(len(numbered), None, body)
+    conv.aliases.pop(name, None)
+
+
+def let(conv, tok):
+    t = conv.next()
+    if t is None or t.kind != CS:
+        return
+    conv.skip_spaces()
+    nxt = conv.peek()
+    if nxt is not None and nxt.kind == TEXT and nxt.value.startswith("="):
+        conv.next()
+        if len(nxt.value) > 1:
+            conv.unread(Token(TEXT, nxt.value[1:], nxt.src, nxt.line))
+        conv.skip_spaces()
+    target = conv.next()
+    if target is None:
+        return
+    if target.kind == CS:
+        if target.value in conv.macros:
+            conv.macros[t.value] = conv.macros[target.value]
+        else:
+            conv.macros.pop(t.value, None)
+            conv.aliases[t.value] = conv.aliases.get(target.value, target.value)
+    else:
+        conv.macros[t.value] = Macro(0, None, [target])
+
+
+def declare_math_operator(conv, tok):
+    star = conv.read_star()
+    name = _cs_name(conv.read_arg())
+    body = conv.read_arg()
+    if name is None:
+        return
+    op = Token(CS, "operatorname", tok.src, tok.line)
+    head = [op, Token(TEXT, "*", tok.src, tok.line)] if star else [op]
+    conv.macros[name] = Macro(0, None, head + [Token(BGROUP, "{", tok.src, tok.line), *body,
+                                                 Token(EGROUP, "}", tok.src, tok.line)])
+
+
+def newenvironment(conv, tok):
+    conv.read_star()
+    name = conv.read_text_arg()
+    nargs = conv.read_optional()
+    default = conv.read_optional() if nargs is not None else None
+    begin = conv.read_arg()
+    end = conv.read_arg()
+    if tok.value == "provideenvironment" and name in conv.env_macros:
+        return
+    try:
+        n = int(detokenize(nargs).strip()) if nargs is not None else 0
+    except ValueError:
+        return
+    conv.env_macros[name] = EnvMacro(n, default, begin, end)
+
+
+def graphicspath(conv, tok):
+    tokens = conv.expand_all(conv.read_arg())
+    conv.graphicspath = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i].kind == BGROUP:
+            depth, j = 0, i
+            while j < len(tokens):
+                if tokens[j].kind == BGROUP:
+                    depth += 1
+                elif tokens[j].kind == EGROUP:
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            conv.graphicspath.append(detokenize(tokens[i + 1:j]).strip())
+            i = j
+        i += 1
+
+
+def bibliography(conv, tok):
+    if tok.value == "addbibresource":
+        conv.read_optional()
+    names = [n.strip() for n in conv.read_text_arg().split(",") if n.strip()]
+    for name in names:
+        conv.bibliography.append(name if name.endswith(".bib") else name + ".bib")
+
+
+def setcounter(conv, tok):
+    name = conv.read_text_arg()
+    value = conv.read_text_arg()
+    try:
+        n = int(value)
+    except ValueError:
+        return
+    if name == "secnumdepth":
+        conv.secnumdepth = n
+    elif name in conv.counters and not conv.preamble:
+        if tok.value == "setcounter":
+            conv.counters[name] = n
+        else:
+            conv.counters[name] += n
+
+
+def stepcounter(conv, tok):
+    name = conv.read_text_arg()
+    if name in conv.counters and not conv.preamble:
+        conv.refstep(name)
+
+
+def appendix(conv, tok):
+    conv.appendix = True
+    conv.counters[conv.top_counter()] = 0
+
+
+def input_command(conv, tok):
+    name = conv.read_text_arg()
+    candidates = resolve_input(name, conv.main_dir)
+    if candidates is None:
+        conv.problem(tok, f"\\{tok.value}{{{name}}}: an absolute path is not read")
+        return
+    src, problem = None, None
+    for path in candidates:
+        src, why = conv.files.load(path)
+        problem = problem or why          # report the first candidate (name.tex), not the last
+        if src is not None:
+            problem = why
+            break
+    top = (not conv.preamble and conv.file_depth == 0 and conv.split == "file")
+    if src is None:
+        conv.problem(tok, f"\\{tok.value}{{{name}}}: {problem}")
+        if top:
+            conv.top.par()
+            path = candidates[0]
+            conv.top.nodes.append(ItemMark(None, path.name, path, missing=True))
+            conv.top.nodes.append(ItemEnd())
+        return
+    if problem:
+        conv.problem(tok, problem)
+    if top:
+        conv.top.par()
+        conv.top.nodes.append(ItemMark(src, conv.files.paths[src].name, conv.files.paths[src]))
+    conv.push_file(src, top)
+
+
+# -- environments -------------------------------------------------------------------------------
+
+def begin(conv, tok):
+    name = conv.env_name()
+    if name in conv.env_macros:
+        env = conv.env_macros[name]
+        args = []
+        if env.nargs:
+            if env.default is not None:
+                opt = conv.read_optional()
+                args.append(env.default if opt is None else opt)
+            while len(args) < env.nargs:
+                args.append(conv.read_arg())
+        origin = tok.origin or conv.next_origin
+        if not tok.origin:
+            conv.next_origin += 1
+
+        def end_user(end_tok, env=env, origin=origin):
+            conv.stream.push(substitute(env.end, [], end_tok, origin))
+        conv.env_stack.append(EnvEntry(name, end_user, tok))
+        conv.stream.push(substitute(env.begin, args, tok, origin))
+        return
+    handler = conv.environments.get(name)
+    if handler is not None:
+        handler(conv, tok, name)
+        return
+    if conv.preamble:
+        conv.env_stack.append(EnvEntry(name, lambda t: None, tok))
+        return
+    unknown_env(conv, tok, name)
+
+
+def end(conv, tok):
+    name = conv.env_name()
+    if not conv.env_stack:
+        conv.problem(tok, f"\\end{{{name}}} without a matching \\begin")
+        return
+    if conv.env_stack[-1].name != name:
+        if any(e.name == name for e in conv.env_stack):
+            while conv.env_stack[-1].name != name:
+                entry = conv.env_stack.pop()
+                conv.problem(entry.tok, f"\\begin{{{entry.name}}} is ended by "
+                                        f"\\end{{{name}}}")
+                entry.end(tok)
+        else:
+            conv.problem(tok, f"\\end{{{name}}} without a matching \\begin")
+            return
+    entry = conv.env_stack.pop()
+    entry.end(tok)
+
+
+def _container(conv, tok, name, node, kind="env"):
+    conv.sink.par()
+    sink = ContainerSink(conv, kind, tok, node)
+    conv.push_sink(sink)
+
+    def finish(end_tok, sink=sink, node=node):
+        if sink.list_tag and sink.item_open:
+            sink.parts.append("</dd>" if sink.list_tag == "dl" else "</li>")
+        if conv.sinks[-1] is sink:
+            conv.pop_sink()
+        node.inner = sink.html()
+        node.end = ((end_tok or tok).src, (end_tok or tok).line)
+        if sink.enum_level:
+            conv.enum_depth -= 1
+        conv.add_block(node)
+    conv.env_stack.append(EnvEntry(name, finish, tok))
+    return sink
+
+
+def unknown_env(conv, tok, name):
+    node = Block("div", "", (tok.src, tok.line), (tok.src, tok.line),
+                 f' class="tex-env" data-env="{esc(name)}"')
+    _container(conv, tok, name, node)
+    if not conv.quiet:
+        entry = conv.unknown_envs.setdefault(name, [0, tok.src, tok.line])
+        entry[0] += 1
+
+
+def quote_env(conv, tok, name):
+    _container(conv, tok, name, Block("blockquote", "", (tok.src, tok.line),
+                                      (tok.src, tok.line)), "quote")
+
+
+def transparent_env(spec=""):
+    def handler(conv, tok, name):
+        conv.consume(spec)
+        conv.sink.par()
+
+        def finish(end_tok):
+            conv.sink.par()
+        conv.env_stack.append(EnvEntry(name, finish, tok))
+    return handler
+
+
+def appendices_env(conv, tok, name):
+    appendix(conv, tok)
+    transparent_env()(conv, tok, name)
+
+
+def ignored_env(conv, tok, name):
+    conv.collect_env(name, tok)
+
+
+def list_env(conv, tok, name):
+    conv.read_optional()
+    tag = {"itemize": "ul", "enumerate": "ol", "description": "dl"}[name]
+    node = Block(tag, "", (tok.src, tok.line), (tok.src, tok.line))
+    sink = _container(conv, tok, name, node, "list")
+    sink.list_tag = tag
+    if tag == "ol":
+        conv.enum_depth += 1
+        sink.enum_level = conv.enum_depth
+
+
+def item(conv, tok):
+    opt = conv.read_optional()
+    sink = conv.sink
+    if not sink.container or not sink.list_tag:
+        conv.inline("• ", tok)
+        return
+    if sink.item_open:
+        sink.parts.append("</dd>" if sink.list_tag == "dl" else "</li>")
+    label_html = conv.render_inline(opt, tok) if opt is not None else None
+    if sink.list_tag == "dl":
+        sink.parts.append("<dt>" + (label_html or "") + "</dt><dd>")
+    else:
+        sink.parts.append("<li>" + (f"<b>{label_html}</b> " if label_html else ""))
+    sink.item_open = True
+    sink.fresh = True
+    if sink.list_tag == "ol":
+        sink.counter += 1
+        if sink.enum_level == 1:
+            conv.label_target = Numbered("item", str(sink.counter), node=conv.target_node(None))
+
+
+def math_env(conv, tok, name):
+    env_arg = ""
+    if name.startswith("alignat"):
+        env_arg = "{" + conv.read_text_arg() + "}"
+    body = conv.collect_env(name, tok)
+    if conv.preamble:
+        return
+    conv.display_math(name, body, tok, env_arg)
+
+
+def bracket_math(conv, tok):
+    closer_name = ")" if tok.value == "(" else "]"
+    body, ok = conv.collect_math(lambda t: t.kind == CS and t.value == closer_name, tok)
+    if not ok:
+        conv.raw(tok, "\\" + tok.value + detokenize(body))
+        conv.problem(tok, f"unterminated math: \\{tok.value} is never closed")
+        return
+    if tok.value == "(":
+        conv.inline_math(body, tok)
+    else:
+        conv.display_math("equation*", body, tok)
+
+
+# -- the tables (figures and tables add theirs below) ---------------------------------------
+
+def _fonts():
+    out = {
+        "textbf": _font("<b>", "</b>"), "textit": _font("<i>", "</i>"),
+        "textsl": _font("<i>", "</i>"), "emph": _font("<em>", "</em>"),
+        "texttt": _font("<code>", "</code>", True), "textsc": _font('<span class="sc">', "</span>"),
+        "underline": _font("<u>", "</u>"), "textsuperscript": _font("<sup>", "</sup>"),
+        "textsubscript": _font("<sub>", "</sub>"), "hl": _font("<mark>", "</mark>"),
+        "uline": _font("<u>", "</u>"),
+        "bfseries": _declaration("<b>", "</b>"), "bf": _declaration("<b>", "</b>"),
+        "itshape": _declaration("<i>", "</i>"), "it": _declaration("<i>", "</i>"),
+        "slshape": _declaration("<i>", "</i>"), "sl": _declaration("<i>", "</i>"),
+        "em": _declaration("<em>", "</em>"), "ttfamily": _declaration("<code>", "</code>", True),
+        "tt": _declaration("<code>", "</code>", True),
+        "scshape": _declaration('<span class="sc">', "</span>"),
+        "sc": _declaration('<span class="sc">', "</span>"),
+    }
+    for name in ("textrm", "textsf", "textup", "textmd", "textnormal", "mbox", "hbox", "text",
+                 "fbox", "centerline", "ensuremath", "protect"):
+        out[name] = _plain_arg
+    return out
+
+
+NOOPS = dict.fromkeys(
+    ("centering raggedright raggedleft noindent indent clearpage cleardoublepage newpage "
+     "pagebreak nopagebreak phantomsection maketitle tableofcontents listoffigures "
+     "listoftables smallskip medskip bigskip vfill hfill hfil vfil null relax makeatletter "
+     "makeatother frenchspacing nonfrenchspacing sloppy fussy FloatBarrier onecolumn "
+     "twocolumn balance tiny scriptsize footnotesize small normalsize large Large LARGE huge "
+     "Huge normalfont rmfamily sffamily mdseries upshape hline toprule midrule bottomrule "
+     "endhead endfirsthead endfoot endlastfoot strut break allowbreak ignorespaces unskip "
+     "hrulefill dotfill appendixpage noappendicestocpagenum addappheadtotoc "
+     "preliminarypages frontmatter mainmatter backmatter").split(), "")
+NOOPS.update({
+    "vspace": "*{}", "hspace": "*{}", "addvspace": "{}", "bibliographystyle": "{}",
+    "thispagestyle": "{}", "pagestyle": "{}", "pagenumbering": "{}", "enlargethispage": "*{}",
+    "hypersetup": "{}", "captionsetup": "[]{}", "sisetup": "{}", "includeonly": "{}",
+    "index": "{}", "glossary": "{}", "markboth": "{}{}", "markright": "{}",
+    "pdfbookmark": "[]{}{}", "settowidth": "{}{}", "setlength": "{}{}", "addtolength": "{}{}",
+    "addtocontents": "{}{}", "addcontentsline": "{}{}{}", "linespread": "{}", "color": "[]{}",
+    "definecolor": "{}{}{}", "usepackage": "[]{}[]", "RequirePackage": "[]{}[]",
+    "documentclass": "[]{}[]", "printbibliography": "[]", "newtheorem": "*{}[]{}[]",
+    "theoremstyle": "{}", "newlength": "{}", "newcounter": "{}[]", "numberwithin": "{}{}",
+    "DeclareGraphicsExtensions": "{}", "title": "[]{}", "author": "[]{}", "date": "{}",
+    "thanks": "{}", "keywords": "{}", "cline": "{}", "cmidrule": "[]{}",
+    "rule": "[]{}{}", "raisebox": "{}[][]", "vskip": "", "hskip": "", "kern": "",
+    "bibentry": "{}", "includepdf": "[]{}", "listfiles": "",
+    "newgeometry": "{}", "restoregeometry": "", "geometry": "{}", "AtBeginDocument": "{}",
+    "urlstyle": "{}", "setcaptionsubtype": "{}", "captionof": "*[]{}{}",
+})
+
+COMMANDS = {
+    **_fonts(),
+    **{name: _noop(spec) for name, spec in NOOPS.items()},
+    **{name: _symbol(text) for name, text in SYMBOLS.items()},
+    **{name: accent for name in ACCENTS},
+    **{name: letter for name in LETTERS},
+    "\\": linebreak, "newline": linebreak, "linebreak": linebreak, "par": par_command,
+    **{name: heading for name in LEVELS},
+    "label": label, **{name: ref for name in REF_KINDS},
+    **{name: cite for name in CITE_COMMANDS},
+    "footnote": footnote, "url": url, "path": url, "href": href, "nolinkurl": url,
+    "textcolor": textcolor, "colorbox": colorbox, "fcolorbox": colorbox,
+    "multicolumn": multicolumn_outside, "multirow": multirow_outside,
+    "makebox": makebox, "framebox": makebox, "parbox": makebox,
+    "newcommand": newcommand, "renewcommand": newcommand, "providecommand": newcommand,
+    "def": define, "gdef": define, "edef": define, "xdef": define, "let": let,
+    "DeclareMathOperator": declare_math_operator,
+    "newenvironment": newenvironment, "renewenvironment": newenvironment,
+    "provideenvironment": newenvironment,
+    "graphicspath": graphicspath, "bibliography": bibliography, "addbibresource": bibliography,
+    "setcounter": setcounter, "addtocounter": setcounter, "stepcounter": stepcounter,
+    "refstepcounter": stepcounter, "appendix": appendix,
+    "input": input_command, "include": input_command,
+    "begin": begin, "end": end, "item": item,
+    "(": bracket_math, "[": bracket_math,
+}
+
+ENVIRONMENTS = {
+    **{name: math_env for name in mathenv.DISPLAY_ENVS},
+    "itemize": list_env, "enumerate": list_env, "description": list_env,
+    "quote": quote_env, "quotation": quote_env, "verse": quote_env,
+    "center": transparent_env(), "flushleft": transparent_env(),
+    "flushright": transparent_env(), "minipage": transparent_env("[][][]{}"),
+    "landscape": transparent_env(), "singlespace": transparent_env(),
+    "doublespace": transparent_env(), "spacing": transparent_env("{}"),
+    "small": transparent_env(), "footnotesize": transparent_env(),
+    "appendices": appendices_env, "thebibliography": ignored_env,
+}

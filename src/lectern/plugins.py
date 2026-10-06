@@ -69,9 +69,10 @@ def _builtin_classes() -> list:
     from .modules.figures.manifest import FigureManifest
     from .modules.figures.module import FiguresModule
     from .modules.reviewer.documents import MarkdownDocuments
+    from .modules.reviewer.latex.reader import LatexDocuments
     from .modules.reviewer.module import ReviewerModule
     return [CheckpointsModule, MarkdownCheckpoints, FigureManifest, FiguresModule,
-            MarkdownDocuments, ReviewerModule]
+            LatexDocuments, MarkdownDocuments, ReviewerModule]
 
 
 class Registry:

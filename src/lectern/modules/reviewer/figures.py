@@ -58,6 +58,17 @@ class Figure:
     parsed: bool = True
     kind: str = "figure"      # "figure" | "table"
     named: bool = False       # written as **Figure <id>**: the id is meant to be looked up
+    # Set by a reader that places and numbers its own figures (LaTeX, P4 spec §5.2); a
+    # figure with `panels` not None is drawn by source_slot(), never by slot().
+    number: str | None = None
+    order: int = 0
+    after_pid: str | None = None
+    at_start: bool = False
+    caption_pid: str | None = None
+    caption_html: str | None = None
+    panels: list | None = None    # [{letter, raw, caption_html}]
+    search: list = field(default_factory=list)   # directories \includegraphics searches
+    source: dict | None = None
 
 
 def _slug(label: str) -> str:
