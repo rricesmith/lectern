@@ -85,8 +85,8 @@ lectern/
       reviewer/                  P1
       checkpoints/               P2
       figures/                   P3
-      artifacts/                 P4
-      questions/                 P5 add-on (off by default)
+      artifacts/                 P5
+      questions/                 P6 add-on (off by default)
     web/
       index.html                 the shell page
       shell.js                   router, nav, module loading, home
@@ -300,11 +300,11 @@ readers the same way; a plugin may also register a whole module class. Readers t
 
 | Module | Phase | Default | Item shape (summary) | Built-in reader(s) |
 |---|---|---|---|---|
-| `reviewer` | P1 | on | Document: `{id, title, meta{status?, touched?, owner?, links[]}, blocks[{pid, tag, html, text}], figures[slot]}` | `markdown-documents` (block split + stable pids, math/cite protection, figure-list extraction); `document-meta` is plugin-supplied when a project has one |
+| `reviewer` | P1 | on | Document: `{id, title, meta{status?, touched?, owner?, links[]}, blocks[{pid, tag, html, text}], figures[slot]}` | `markdown-documents` (block split + stable pids, math/cite protection, figure-list extraction); `latex-documents` (P4: LaTeX sources, spec `2026-10-05-p4-latex-documents-design.md`); `document-meta` is plugin-supplied when a project has one |
 | `checkpoints` | P2 | on | Checkpoint: `{id, date, title, commits[], summary, done[], decisions[{text, state}], owes[{who, what}], touched[address], next[]}` + `acknowledged` | `markdown-checkpoints` (one file per checkpoint, front matter + fixed sections) |
 | `figures` | P3 | on | Figure: `{id, caption, files{svg?, png?, pdf?}, used_in[address], status}` | `figure-manifest` + an image library scan over configured roots |
-| `artifacts` | P4 | on | Artifact: `{id, kind, date, title, subject, summary, links[address], file}` | `sidecar-json` (one `.json` beside each `.html`) |
-| `questions` | P5 | **off** | Question: `{id, title, status, body_html, links[address]}` | `markdown-register` (`### ID: title` entries with a `**Status:**` bullet) |
+| `artifacts` | P5 | on | Artifact: `{id, kind, date, title, subject, summary, links[address], file}` | `sidecar-json` (one `.json` beside each `.html`) |
+| `questions` | P6 | **off** | Question: `{id, title, status, body_html, links[address]}` | `markdown-register` (`### ID: title` entries with a `**Status:**` bullet) |
 
 - **reviewer**: the whole document on one page (items = sections), collapsible sections, figure slots
   (resolved image, candidate gallery, or captioned placeholder), KaTeX math, comments on selected text
@@ -318,10 +318,10 @@ readers the same way; a plugin may also register a whole module class. Readers t
   (candidate/final/key). Convention recorded in the agent guide: **save every plot as SVG alongside
   PNG**, so a human can edit a figure without asking an agent to regenerate it. The manifest is agent-
   maintained; the human changes it by commenting.
-- **artifacts** (P4): searchable, filterable list; each artifact opens inside the tool in a sandboxed
+- **artifacts** (P5): searchable, filterable list; each artifact opens inside the tool in a sandboxed
   frame (`sandbox="allow-scripts"`, no same-origin, so it cannot call the API); threads attach to it.
   `lectern artifact add` files a new one with its sidecar.
-- **questions** (P5, add-on): the numbered question register with status filters, threads per
+- **questions** (P6, add-on): the numbered question register with status filters, threads per
   question, and links from documents that mention a question.
 
 **Later add-ons** (not scheduled): **style guide** — a page stating how the project's figures and
@@ -369,7 +369,7 @@ lectern threads [--target A] [--waiting-on P] [--state S] [--json]
 lectern reply <thread_id> --as P (--text T | --verdict approved|rejected [--text reason])
 lectern comment <address> --as P --text T [--quote Q --pid PID]
 lectern checkpoint new|show|list     (P2)
-lectern artifact add <file.html> --title … --subject …   (P4)
+lectern artifact add <file.html> --title … --subject …   (P5)
 ```
 
 Every command calls the service layer directly (no server needed) and uses the same safe-write rules.
@@ -383,7 +383,7 @@ Every command calls the service layer directly (no server needed) and uses the s
 - **`LECTERN.md` (installed into a project by `lectern init`)** — for any agent working *in* a project:
   where each kind of file lives (generated from the project's config), the thread format, the
   commands, and a list of **actions**, each with a trigger and steps: *session start*, *reply to
-  waiting threads*, *checkpoint* (P2), *add a figure* (P3; SVG + PNG), *publish an artifact* (P4).
+  waiting threads*, *checkpoint* (P2), *add a figure* (P3; SVG + PNG), *publish an artifact* (P5).
   The project's own `AGENTS.md` / `CLAUDE.md` points to it. Packaging these actions as
   harness-specific auto-invoked skills is deferred.
 - **The name** lives in `lectern/__init__.py: NAME`, the package directory, and `pyproject.toml`
@@ -411,8 +411,9 @@ Every command calls the service layer directly (no server needed) and uses the s
 | **P1** | repo, config, plugins, addresses, safewrite, thread service, HTTP + CLI core, shell + thread panel, **reviewer** module, `AGENTS.md`, `LECTERN.md` v0, example project, tests | reviewer at parity with the reference implementation's gutter v2 (all its browser checks pass against the example project); an adopting project can switch to `lectern serve` |
 | **P2** | **checkpoints** module + home page; `lectern checkpoint` commands; agent *checkpoint* action | an agent can write a checkpoint the human reviews and acknowledges on the home page |
 | **P3** | **figures** module; SVG+PNG convention; reviewer figure slots served from it | every image under the roots is browsable with its uses and status |
-| **P4** | **artifacts** module; `lectern artifact add` | artifacts browsable, openable in-page, commentable |
-| **P5** | **questions** add-on (off by default) | register browsable with threads; document links |
+| **P4** | **LaTeX documents**: `latex-documents` reader, source locations on blocks and threads, `lectern init --format latex` (spec `2026-10-05-p4-latex-documents-design.md`) | a LaTeX project reviews exactly as a markdown one, with one config line changed |
+| **P5** | **artifacts** module; `lectern artifact add` | artifacts browsable, openable in-page, commentable |
+| **P6** | **questions** add-on (off by default) | register browsable with threads; document links |
 | later | style guide, connection graph, live refresh, skill packaging, multi-user, agent harness | — |
 
 Each phase gets its own implementation plan in `docs/plans/`.
