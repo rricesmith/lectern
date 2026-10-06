@@ -1,9 +1,32 @@
 """Small LaTeX projects in a temp directory, read with the `latex-documents` reader."""
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+import lectern
 from lectern.modules.reviewer.latex.reader import LatexDocuments
+
+READER_ARGS = ("preamble", "cls", "files", "main_text")
+CHILD = """\
+import json, sys
+from pathlib import Path
+from types import SimpleNamespace
+from lectern.modules.reviewer.latex.reader import LatexDocuments
+root, options = json.loads(sys.argv[1])
+rdr = LatexDocuments(SimpleNamespace(root=Path(root)), options, "modules.reviewer")
+docs = [rdr.load(entry) for entry in rdr.entries()]
+print(json.dumps({"check": rdr.check(), "documents": [
+    {"id": d.id, "title": d.title,
+     "blocks": [{"tag": b.tag, "html": b.html, "text": b.text, "source": b.source}
+                for b in d.blocks]} for d in docs]}))
+"""
 
 
 def write(root, name: str, text: str):
@@ -26,6 +49,28 @@ def reader(root, body: str = "", *, preamble: str = "", cls: str = "article", fi
         write(root, name, text)
     return LatexDocuments(SimpleNamespace(root=root), {"main": "main.tex", **options},
                           "modules.reviewer")
+
+
+def bounded(root, body: str = "", *, seconds: float = 30, **kwargs) -> dict:
+    """Like reader(), but the project is parsed in a child process that is killed after
+    `seconds`, so a parse that never ends fails the test instead of hanging the suite.
+    {"check": [...], "documents": [{"id", "title", "blocks": [{"tag", "html", "text",
+    "source"}]}]}"""
+    reader(root, body, **kwargs)                   # writes the files
+    options = {"main": "main.tex", **{k: v for k, v in kwargs.items() if k not in READER_ARGS}}
+    env = dict(os.environ)
+    paths = [str(Path(lectern.__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]
+    env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
+    try:
+        done = subprocess.run([sys.executable, "-c", CHILD, json.dumps([str(root), options])],
+                              capture_output=True, text=True, encoding="utf-8", env=env,
+                              timeout=seconds)
+    except subprocess.TimeoutExpired:
+        done = None
+    if done is None:
+        pytest.fail(f"the parse did not finish in {seconds} s")
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
 
 
 def documents(rdr) -> list:

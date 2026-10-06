@@ -23,7 +23,7 @@ TEXT = "text"          # a run of ordinary characters; "[", "]" and "*" always s
 VERB = "verb"          # \verb|...|; value is the content
 VERBATIM = "verbatim"  # a verbatim-like environment; arg is its name, value its content
 RAWARG = "rawarg"      # the braced first argument of \url / \href, read raw
-SPECIAL_KINDS = ("boundary", "endframe", "stop")   # made by the converter, never by the lexer
+SPECIAL_KINDS = ("boundary", "endframe", "endenv", "stop")   # made by the converter only
 
 VERBATIM_ENVS = ("verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment")
 RAW_ARG_COMMANDS = ("url", "href")

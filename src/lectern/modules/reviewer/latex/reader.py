@@ -254,14 +254,17 @@ def build(rdr: LatexDocuments) -> Project:
     conv.run()
     conv.env_stack = []
     conv.frames = [Frame()]
+    conv.inputs, conv.file_depth = [], 0
     conv.sinks = [conv.top]
     conv.preamble = False
     conv.quiet = split == "file"
     mark = conv.mark()
     conv.stream.push(list(body))
     conv.run()
+    while conv.inputs:                     # a file whose end was never seen
+        conv.end_input(conv.inputs.pop(), conv.last)
     conv.end_paragraph()
-    conv.close_since(mark)                 # what the body never closed, reported
+    conv.close_since(mark, conv.last)      # what the body never closed, reported
     conv.top.par()
     conv.flush_slots()
 

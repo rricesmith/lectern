@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import mathenv
-from .lexer import (ALIGN, BGROUP, CS, EGROUP, MATH, PAR, PARAM, RAWARG, SPACE, TEXT, TILDE,
-                    VERB, VERBATIM, Token, detokenize)
+from .lexer import (ALIGN, BGROUP, CS, EGROUP, MATH, PAR, PARAM, RAWARG, SPACE, SPECIAL_KINDS,
+                    TEXT, TILDE, VERB, VERBATIM, Token, detokenize)
 from .macros import MAX_DEPTH, MAX_TOKENS, substitute
 from .nodes import (PLACEHOLDER, Block, Heading, ItemEnd, Numbered, Slot, esc, letters,
                     text_html)
@@ -176,8 +176,8 @@ class Tag:
 @dataclass
 class Frame:
     tags: list = field(default_factory=list)
-    arg: bool = False             # pushed for a command's argument (closed by an endframe)
-    tok: Token | None = None      # the { that opened it (None: an argument's frame)
+    arg: bool = False             # a command's argument or an environment: no } closes it
+    tok: Token | None = None      # the { that opened it (None: not a { group)
     envs: int = 0                 # environments open when it was pushed
 
 
@@ -186,6 +186,8 @@ class EnvEntry:
     name: str
     end: object                   # callable(tok)
     tok: Token
+    frame: Frame | None = None    # the group the environment is (spec §4.2), set by \begin
+    origin: int = 0               # a user environment: the expansion its code belongs to
 
 
 @dataclass
@@ -275,6 +277,8 @@ class Converter:
         self.top = TopSink(self)
         self.sinks = [self.top]
         self.frames = [Frame()]
+        self.arg_frames = {}          # serial of an endframe token -> the frame it closes
+        self.arg_serial = 0
         self.env_stack = []
         self.floats = []
         self.pending_slots = []
@@ -319,12 +323,18 @@ class Converter:
     # -- the stream ---------------------------------------------------------------------------
     def next(self):
         tok = self.stream.next()
-        if tok is not None and tok.kind not in ("stop", "endframe", "boundary"):
+        if tok is not None and tok.kind not in SPECIAL_KINDS:
             self.last = tok
         return tok
 
     def peek(self):
         return self.stream.peek()
+
+    @staticmethod
+    def at_end(tok) -> bool:
+        """Nothing a command may read: the tokens ran out, or a converter marker (the end of an
+        argument, of a file, of a run) comes next. A command never consumes one."""
+        return tok is None or tok.kind in SPECIAL_KINDS
 
     def unread(self, tok):
         self.stream.push([tok])
@@ -354,7 +364,7 @@ class Converter:
         out, depth = [], 0
         while True:
             t = self.next()
-            if t is None or t.kind in ("stop", "boundary") or t.kind == PAR:
+            if t is None or t.kind in SPECIAL_KINDS or t.kind == PAR:
                 if t is not None:
                     self.unread(t)
                 self.problem(self.last, "unterminated optional argument [ ...")
@@ -372,7 +382,7 @@ class Converter:
         out, depth = [], 0
         while True:
             t = self.next()
-            if t is None or t.kind == "stop" or t.kind == "boundary":
+            if t is None or t.kind in SPECIAL_KINDS:
                 if t is not None:
                     self.unread(t)
                 self.problem(open_tok, "unbalanced braces: a { is never closed")
@@ -392,7 +402,7 @@ class Converter:
         t = self.next()
         if t is None:
             return []
-        if t.kind in ("stop", "boundary", "endframe") or t.kind == PAR:
+        if t.kind in SPECIAL_KINDS or t.kind == PAR:
             self.unread(t)
             return []
         if t.kind == BGROUP:
@@ -540,9 +550,11 @@ class Converter:
     def with_frame(self, tokens, open_="", close="", reopen=None, typewriter=False):
         """Run `tokens` inside a new frame carrying one tag (none when `open_` is empty)."""
         self.push_frame(arg=True)
+        self.arg_serial += 1
+        self.arg_frames[self.arg_serial] = self.frames[-1]
         if open_:
             self.add_tag(open_, close, reopen, typewriter)
-        self.stream.push(list(tokens) + [Token("endframe", "", 0, 0)])
+        self.stream.push(list(tokens) + [Token("endframe", str(self.arg_serial), 0, 0)])
 
     def typewriter(self) -> bool:
         return any(tag.typewriter for frame in self.frames for tag in frame.tags)
@@ -601,18 +613,21 @@ class Converter:
         mark = self.mark()
         self.stream.push(list(tokens) + [stop])
         self.run(stop)
-        self.close_since(mark)
+        self.close_since(mark, self.last)
 
     def mark(self) -> tuple:
         """The environments and groups open now, for close_since()."""
         return tuple(self.env_stack), tuple(self.frames)
 
-    def close_since(self, mark):
+    def close_since(self, mark, end_tok=None):
         """Close every environment and group opened since `mark` and still open, innermost
-        first, each reported where it was opened (spec §4.1). What `mark` held stays open."""
+        first, each reported where it was opened (spec §4.1); an environment ends at `end_tok`
+        (where its file or run ends). What `mark` held stays open. Each pass closes something
+        and the base frame is never popped, so this always ends."""
         envs, frames = mark
         while True:
-            kept_envs, kept_frames = _kept(self.env_stack, envs), _kept(self.frames, frames)
+            kept_envs = _kept(self.env_stack, envs)
+            kept_frames = max(_kept(self.frames, frames), 1)
             open_envs = len(self.env_stack) > kept_envs
             if len(self.frames) > kept_frames and (
                     not open_envs or self.frames[-1].envs >= len(self.env_stack)):
@@ -621,19 +636,87 @@ class Converter:
                     self.problem(frame.tok, "unbalanced braces: a { is never closed")
                 self.pop_frame(frame.tok or self.last)
             elif open_envs:
-                entry = self.env_stack.pop()
+                entry = self.opener(kept_envs)
                 self.problem(entry.tok, f"\\begin{{{entry.name}}} is never ended")
-                self.end_env(entry)
+                self.end_env_now(entry, end_tok or self.last or entry.tok)
             else:
                 return
 
-    def end_env(self, entry):
-        """End an environment whose \\end never came, here and now: a user environment's end
-        code is converted at once, not left in the stream for whatever comes next."""
+    def opener(self, kept: int):
+        """The open environment above `kept` to end first: the innermost, unless a user
+        environment's code began it -- then the outermost such one, whose end code ends it
+        too, as an \\end written there would (one problem for one missing \\end)."""
+        top = self.env_stack[-1]
+        if top.tok.origin:
+            for entry in self.env_stack[kept:-1]:
+                if entry.origin == top.tok.origin:
+                    return entry
+        return top
+
+    # -- ending environments (LaTeX's \end: the end code, then the check, then the group) --
+    def end_env(self, name, tok):
+        """\\end{name} at `tok`. A user environment's end code runs first, with the
+        environment still open, and an `endenv` marker after it does the check (it may close
+        what its own \\begin code opened); any other is checked and ended at once."""
+        entry = next((e for e in reversed(self.env_stack) if e.name == name), None)
+        if entry is not None and entry.origin:
+            self.stream.push([Token("endenv", name, tok.src, tok.line)])
+            entry.end(tok)
+        else:
+            self.end_named(name, tok)
+
+    def end_named(self, name, tok, ran=False):
+        """The check of \\end{name} at `tok` (`ran`: after a user environment's end code ran):
+        the innermost open environment must be `name`; one opened inside it and still open is
+        reported and ended first. Then `name` ends: the groups opened in it close, and its own
+        end runs unless it already did."""
+        if not any(e.name == name for e in self.env_stack):
+            self.problem(tok, f"\\end{{{name}}} without a matching \\begin")
+            return
+        while self.env_stack[-1].name != name:
+            inner = self.env_stack[-1]
+            self.problem(inner.tok, f"\\begin{{{inner.name}}} is ended by \\end{{{name}}}")
+            self.end_env_now(inner, tok)
+        entry = self.env_stack.pop()
+        self.end_group(entry.frame)
+        if not (ran and entry.origin):
+            entry.end(tok)
+
+    def end_env_now(self, entry, tok):
+        """End the open environment `entry` as an \\end{name} at `tok` would, converting what
+        that runs at once (its problem is already reported). It is off the stack after."""
         stop = Token("stop", "", 0, 0)
         self.stream.push([stop])
-        entry.end(entry.tok)
+        if entry.origin:
+            self.stream.push([Token("endenv", entry.name, tok.src, tok.line)])
+            entry.end(tok)
+        else:
+            self.drop_env(entry)
+            self.end_group(entry.frame)
+            entry.end(tok)
         self.run(stop)
+        if self.drop_env(entry):       # its end code never let the marker end it
+            self.end_group(entry.frame)
+
+    def drop_env(self, entry) -> bool:
+        for i, e in enumerate(self.env_stack):
+            if e is entry:
+                del self.env_stack[i]
+                return True
+        return False
+
+    def end_group(self, frame):
+        """End the group `frame` (an environment's or an argument's) and every group still
+        open inside it, if it is still open; a { among them was never closed."""
+        if frame is None or frame is self.frames[0] or not any(f is frame for f in self.frames):
+            return
+        while True:
+            top = self.frames[-1]
+            if top.tok is not None:
+                self.problem(top.tok, "unbalanced braces: a { is never closed")
+            self.pop_frame(top.tok or self.last)
+            if top is frame:
+                return
 
     def render_inline(self, tokens, tok, node=None, kind="inline") -> str:
         sink = ContainerSink(self, kind, tok, node)
@@ -662,7 +745,11 @@ class Converter:
             else:
                 self.pop_frame(tok)
         elif k == "endframe":
-            self.pop_frame(tok)
+            frame = self.arg_frames.pop(int(tok.value), None)
+            if frame is not None:        # None, or no longer open: an \end closed it early
+                self.end_group(frame)
+        elif k == "endenv":
+            self.end_named(tok.value, tok, ran=True)
         elif k == MATH:
             self.dollar(tok)
         elif k == TILDE:
@@ -736,7 +823,7 @@ class Converter:
         out, depth = [], 0
         while True:
             t = self.next()
-            if t is None or t.kind in ("stop", "boundary") or t.kind == PAR:
+            if t is None or t.kind in SPECIAL_KINDS or t.kind == PAR:
                 if t is not None:
                     self.unread(t)
                 return out
@@ -757,8 +844,8 @@ class Converter:
 
     def boundary(self, tok):
         self.end_paragraph()
-        top = tok.arg == "top"
         if tok.value == "start":
+            top = tok.arg == "top"
             saved = None
             if top:                      # an item: a clean top level, the main body's aside
                 saved = tuple(getattr(self, name) for name in CONTEXT)
@@ -768,19 +855,27 @@ class Converter:
                 self.quiet = False
             self.inputs.append(InputCtx(tok.src, top, self.mark(), saved))
             self.file_depth += 1
-        else:
+            return
+        while self.inputs:               # this file, and any whose end was never seen
             ctx = self.inputs.pop()
-            self.close_since(ctx.mark)
-            self.end_paragraph()         # with what the end code of an environment wrote
-            self.file_depth -= 1
-            if top:
-                self.top.par()
-                self.flush_slots()
-                self.top.nodes.append(ItemEnd())
-                for name, value in zip(CONTEXT, ctx.saved):
-                    setattr(self, name, value)
-                self.in_item = False
-                self.quiet = self.split == "file"
+            self.end_input(ctx, tok)
+            if ctx.src == tok.src:
+                return
+
+    def end_input(self, ctx, tok):
+        """The end of input file `ctx` at `tok`: what it opened closes, and an item-making
+        include gives the main body its context back."""
+        self.close_since(ctx.mark, tok)
+        self.end_paragraph()             # with what the end code of an environment wrote
+        self.file_depth -= 1
+        if ctx.top:
+            self.top.par()
+            self.flush_slots()
+            self.top.nodes.append(ItemEnd())
+            for name, value in zip(CONTEXT, ctx.saved):
+                setattr(self, name, value)
+            self.in_item = False
+            self.quiet = self.split == "file"
 
     def refuse_input(self, src):
         """Why file `src` is not input here, or None: it is already being read (an input
@@ -807,7 +902,7 @@ class Converter:
         out, depth = [], 0
         while True:
             t = self.next()
-            if t is None or t.kind in ("stop", "boundary"):
+            if t is None or t.kind in SPECIAL_KINDS:
                 if t is not None:
                     self.unread(t)
                 self.problem(open_tok, f"\\begin{{{name}}} is never ended")
@@ -846,7 +941,7 @@ class Converter:
         out = []
         while True:
             t = self.next()
-            if t is None or t.kind in ("stop", "boundary") or t.kind == PAR:
+            if t is None or t.kind in SPECIAL_KINDS or t.kind == PAR:
                 if t is not None:
                     self.unread(t)
                 return out, False

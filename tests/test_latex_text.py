@@ -142,3 +142,14 @@ def test_unterminated_math_is_shown_as_source(tmp_path):
     rdr = reader(tmp_path, "price $5 and more\n\nnext")
     assert '<span class="tex-raw">$5 and more</span>' in blocks(rdr)[0].html
     assert rdr.check() == ["main.tex:3: unterminated math: $ is never closed"]
+
+
+def test_an_environment_is_a_group(tmp_path):
+    rdr = reader(tmp_path, "\\begin{center}\\bfseries Title\\end{center}\n\nBody.\n\n"
+                           "\\begin{quote}\\itshape Said.\\end{quote}\n"
+                           "\\begin{itemize}\\item \\em one\\end{itemize}\nAfter.")
+    assert [b.html for b in blocks(rdr)] == [
+        '<p data-pid="front-p1"><b>Title</b></p>', '<p data-pid="front-p2">Body.</p>',
+        '<blockquote data-pid="front-p3"><i>Said.</i></blockquote>',
+        '<ul data-pid="front-p4"><li><em>one</em></li></ul>', '<p data-pid="front-p5">After.</p>']
+    assert rdr.check() == []

@@ -299,15 +299,23 @@ def newcommand(conv, tok):
 
 def define(conv, tok):
     """\\def\\name#1#2{body} (and \\gdef, \\edef, \\xdef). Delimited parameters are recorded
-    as unsupported, and reported only if the macro is used."""
-    t = conv.next()
-    if t is None or t.kind != CS:
+    as unsupported, and reported only if the macro is used. One cut off by the end of its file
+    or argument defines nothing (it never reads past that end)."""
+    t = conv.peek()
+    if conv.at_end(t):
+        conv.problem(tok, f"\\{tok.value}: incomplete definition; ignored")
+        return
+    conv.next()
+    if t.kind != CS:
         return
     name = t.value
     params = []
     while True:
         p = conv.peek()
-        if p is None or p.kind == BGROUP:
+        if conv.at_end(p):
+            conv.problem(tok, f"\\{tok.value}\\{name}: incomplete definition; ignored")
+            return
+        if p.kind == BGROUP:
             break
         params.append(conv.next())
     body = conv.read_arg()
@@ -321,8 +329,12 @@ def define(conv, tok):
 
 
 def let(conv, tok):
-    t = conv.next()
-    if t is None or t.kind != CS:
+    t = conv.peek()
+    if conv.at_end(t):
+        conv.problem(tok, "\\let: incomplete definition; ignored")
+        return
+    conv.next()
+    if t.kind != CS:
         return
     conv.skip_spaces()
     nxt = conv.peek()
@@ -331,9 +343,11 @@ def let(conv, tok):
         if len(nxt.value) > 1:
             conv.unread(Token(TEXT, nxt.value[1:], nxt.src, nxt.line))
         conv.skip_spaces()
-    target = conv.next()
-    if target is None:
+    target = conv.peek()
+    if conv.at_end(target):
+        conv.problem(tok, f"\\let\\{t.value}: incomplete definition; ignored")
         return
+    conv.next()
     if target.kind == CS:
         if target.value in conv.macros:
             conv.macros[t.value] = conv.macros[target.value]
@@ -466,6 +480,17 @@ def input_command(conv, tok):
 
 def begin(conv, tok):
     name = conv.env_name()
+    open_ = len(conv.env_stack)
+    conv.push_frame(arg=True)            # an environment is a group (spec §4.2)
+    frame = conv.frames[-1]
+    _begin(conv, tok, name)
+    if len(conv.env_stack) > open_:
+        conv.env_stack[open_].frame = frame
+    else:                                # read whole (display math, a list of references)
+        conv.end_group(frame)
+
+
+def _begin(conv, tok, name):
     if name in conv.env_macros:
         env = conv.env_macros[name]
         origin = tok.origin or conv.next_origin
@@ -482,7 +507,7 @@ def begin(conv, tok):
             end_out = conv.expansion(end_tok, f"\\end{{{name}}}", env.end, origin=origin)
             if end_out is not None:
                 conv.stream.push(end_out)
-        conv.env_stack.append(EnvEntry(name, end_user, tok))
+        conv.env_stack.append(EnvEntry(name, end_user, tok, origin=origin))
         conv.stream.push(out)
         return
     handler = conv.environments.get(name)
@@ -496,22 +521,7 @@ def begin(conv, tok):
 
 
 def end(conv, tok):
-    name = conv.env_name()
-    if not conv.env_stack:
-        conv.problem(tok, f"\\end{{{name}}} without a matching \\begin")
-        return
-    if conv.env_stack[-1].name != name:
-        if any(e.name == name for e in conv.env_stack):
-            while conv.env_stack[-1].name != name:
-                entry = conv.env_stack.pop()
-                conv.problem(entry.tok, f"\\begin{{{entry.name}}} is ended by "
-                                        f"\\end{{{name}}}")
-                entry.end(tok)
-        else:
-            conv.problem(tok, f"\\end{{{name}}} without a matching \\begin")
-            return
-    entry = conv.env_stack.pop()
-    entry.end(tok)
+    conv.end_env(conv.env_name(), tok)
 
 
 def _container(conv, tok, name, node, kind="env"):

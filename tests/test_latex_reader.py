@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from latexkit import blocks, documents, reader, write
+from latexkit import blocks, bounded, documents, reader, write
 from lectern.errors import ConfigError
 from lectern.modules.reviewer.latex.reader import LatexDocuments
 from lectern.plugins import Registry
@@ -257,3 +257,42 @@ def test_titles_keep_math_text_and_drop_footnotes(tmp_path):
     rdr = reader(tmp_path, cls="report", split="chapter", body=(
         "\\chapter[Short]{Long title\\footnote{Published as X.}}\\label{ch:long}\nText."))
     assert [(e.id, e.title) for e in rdr.entries()] == [("long", "1 Long title")]
+
+
+TWO_CHAPTERS = ("\\documentclass{report}\n\\begin{document}\n\\include{a}\n\\include{b}\n"
+                "\\end{document}\n")
+
+
+@pytest.mark.parametrize("a_text, a_texts, problem", [
+    ("Text \\let\\x", ["Text"], "a.tex:2: \\let\\x: incomplete definition; ignored"),
+    ("Text \\def", ["Text"], "a.tex:2: \\def: incomplete definition; ignored"),
+    ("Text \\def\\x#1", ["Text"], "a.tex:2: \\def\\x: incomplete definition; ignored"),
+    ("Text\\footnote{x \\let\\y} more.\n", ["Text1x more."],
+     "a.tex:2: \\let\\y: incomplete definition; ignored"),
+])
+def test_a_definition_cut_off_by_a_file_or_argument_end(tmp_path, a_text, a_texts, problem):
+    # Parsed in a child process (latexkit.bounded): this used to loop forever.
+    out = bounded(tmp_path, main_text=TWO_CHAPTERS,
+                  files={"a.tex": "\\chapter{A}\n" + a_text, "b.tex": "\\chapter{B}\nMore.\n"})
+    assert [(d["id"], d["title"], [b["text"] for b in d["blocks"]])
+            for d in out["documents"]] == [("a", "1 A", a_texts), ("b", "2 B", ["More."])]
+    assert out["check"] == [problem]
+
+
+def test_an_optional_argument_cut_off_by_a_file_end(tmp_path):
+    rdr = reader(tmp_path, main_text=TWO_CHAPTERS,
+                 files={"a.tex": "\\chapter{A}\nText \\cite[see", "b.tex": "\\chapter{B}\nMore.\n"})
+    assert [(e.id, e.title) for e in rdr.entries()] == [("a", "1 A"), ("b", "2 B")]
+    assert [b.text for b in documents(rdr)[1].blocks] == ["More."]
+    assert "a.tex:2: unterminated optional argument [ ..." in rdr.check()
+
+
+def test_an_environment_never_ended_ends_where_its_file_or_the_body_ends(tmp_path):
+    rdr = reader(tmp_path, main_text=TWO_CHAPTERS,
+                 files={"a.tex": "\\chapter{A}\n\\begin{itemize}\n\\item x\n\n\\item y\n",
+                        "b.tex": "\\chapter{B}\nMore.\n"})
+    (ul,) = documents(rdr)[0].blocks
+    assert (ul.source["line_start"], ul.source["line_end"]) == (2, 5)
+    rdr = reader(tmp_path, "\\begin{itemize}\n\\item x\n\n\\item y\n", split="section")
+    (ul,) = blocks(rdr)                  # to the last token of the body, the blank line 7
+    assert (ul.source["line_start"], ul.source["line_end"]) == (3, 7)
