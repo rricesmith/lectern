@@ -1,9 +1,10 @@
 """`lectern init --format latex` (P4 spec §2.3) and the LaTeX agent-guide variants (§10)."""
+import argparse
 import tomllib
 
-from lectern.cli import main
+from lectern.cli import build_parser, main
 from lectern.context import load_context
-from lectern.guide import render_agent_guide, render_config
+from lectern.guide import FORMATS, render_agent_guide, render_config
 
 PAPER = "% a comment: \\documentclass{fake}\n\\documentclass{article}\n\\begin{document}\nHi.\n" \
         "\\end{document}\n"
@@ -21,6 +22,12 @@ def test_render_config_markdown_is_unchanged_and_latex_names_main():
     assert "# \\label{fig:<id>} in the figure environment. Uncomment to enable." in latex
     assert tomllib.loads(render_config("T", "latex"))["modules"]["reviewer"]["main"] == \
         "main.tex"
+
+
+def test_init_offers_the_formats_the_guide_renders():
+    sub = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    (fmt,) = [a for a in sub.choices["init"]._actions if a.dest == "format"]
+    assert fmt.choices is FORMATS
 
 
 def test_init_latex_finds_the_main_file(tmp_path, capsys):

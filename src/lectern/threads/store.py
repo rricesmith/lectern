@@ -195,9 +195,9 @@ class ThreadStore:
         return _glob_fullmatch(created, live_pattern)
 
     def live_matches(self, item_id: str) -> list:
-        """All files the live pattern matches for item_id (sorted, files only; empty list when
-        the pattern has no source file for a {stem} pattern). Used by check to detect orphans
-        without triggering a "matches multiple files" error."""
+        """Every file the live pattern matches for item_id, sorted, files only; empty when the
+        pattern uses {stem} and the item has no source file. Used by check to find orphaned
+        thread files without the error live_path() raises when it matches more than one."""
         return self._glob_matches(self.live, item_id)
 
     def live_path(self, item_id: str):

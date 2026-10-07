@@ -113,6 +113,9 @@
 /* direct children only: figure slots draw their own h4 column titles inside .prose */
 .prose > h4 { font: 600 15px/1.4 var(--sans); margin: 1.5em 0 .6em; }
 .prose .equation { margin: 1em 0; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+/* the scroller is a block formatting context: inner margins would stack on its own */
+.prose .equation > .math[data-display="1"],
+.prose .equation .katex-display { margin: 0; }
 .prose .tex-table { margin: 1.2em 0; overflow-x: auto; }
 .prose .tex-table .caption, .prose .tex-table p.caption {
   font: 13px/1.5 var(--sans); color: var(--ink-soft); margin: 0 0 8px; text-align: left; }
@@ -128,7 +131,6 @@
 .prose table.tex-tabular tr.rule-below.thick > td { border-bottom-width: 2px; }
 .tex-raw { font: .86em var(--mono); color: var(--ink-soft); outline: 1px dotted var(--ink-dim);
   outline-offset: 1px; border-radius: 2px; }
-pre.tex-raw { display: block; }
 .prose pre { font: 13px/1.5 var(--mono); white-space: pre-wrap; text-align: left;
   background: var(--panel-2); padding: 10px 12px; border-radius: 4px; }
 .tex-note { background: var(--warn-bg); color: var(--warn); border-radius: 3px;

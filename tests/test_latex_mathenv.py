@@ -32,6 +32,8 @@ def test_render_writes_the_numbers_in():
 def test_fix_and_strip_labels():
     assert mathenv.fix("30\\textdegree + a\\textless b") == "30^{\\circ} + a< b"
     assert mathenv.strip_labels("x\\label{a} = y\\label{b}") == ("x = y", ["a", "b"])
+
+
 def test_substitute_fills_arguments_and_restamps_tokens():
     body = tokenize(prepare("<#1|#2|##1>"))
     at = Token("cs", "m", 3, 17, depth=2, origin=9)

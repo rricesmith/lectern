@@ -12,6 +12,7 @@ from . import NAME, __version__
 from .address import parse_address, parse_thread_id
 from .context import load_context
 from .errors import BadRequest, LecternError, NotFound
+from .guide import FORMATS
 from .threads.anchors import make_anchor
 from .threads.mdstore import VERDICT_RE
 
@@ -392,7 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("init", help=f"write {NAME}.toml and the agent guide "
                                      "(never overwrites)")
-    p.add_argument("--format", choices=("markdown", "latex"), default="markdown",
+    p.add_argument("--format", choices=FORMATS, default="markdown",
                    help="what the documents are written in (default: markdown)")
     p.add_argument("--main", help="LaTeX: the main file, relative to the project (default: the "
                                   "only *.tex file here with \\documentclass)")

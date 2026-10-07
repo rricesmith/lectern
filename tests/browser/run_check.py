@@ -103,9 +103,10 @@ def copy_project(source: Path, dest: Path, paths, config=None):
         else:
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest / rel)
-    # Roots resolve against the original project, wherever the config came from.
+    # Roots resolve against the original project, wherever the config came from. The config
+    # resolves its own path (links, Windows 8.3 short names), so `dest` is compared resolved.
     roots = load_config(dest / CONFIG_FILENAME).roots
-    return {name: source / path.relative_to(dest) for name, path in roots.items()}
+    return {name: source / path.relative_to(dest.resolve()) for name, path in roots.items()}
 
 
 def main(argv=None) -> int:

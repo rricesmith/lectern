@@ -1,4 +1,6 @@
 """The browser half of P4 that runs without a DOM: slot builders and figure targets."""
+import re
+
 from jsharness import run_node
 
 DRIVER = r"""
@@ -40,8 +42,8 @@ def test_slot_builders(tmp_path):
     assert '<img loading="lazy" src="/files/p/a.png" alt="a.png">' in panels
     assert "<figcaption>(a) Left.</figcaption>" in panels
     assert ('<div class="fig-tile fig-error"><code>d.pdf</code> <a href="/files/p/d.pdf" '
-            'target="_blank" rel="noopener">PDF with no browser-viewable SVG, PNG or JPG beside it</a></div>') \
-        in panels
+            'target="_blank" rel="noopener">PDF with no browser-viewable SVG, PNG or JPG '
+            "beside it</a></div>") in panels
     assert panels.endswith("<figcaption><b>Figure 3.2</b> "
                            '<span class="caption-text" data-pid="r-p4">Both.</span>'
                            "</figcaption></figure>")
@@ -115,3 +117,16 @@ def test_latex_css_leaves_figure_markup_alone():
     theme = (ReviewerModule.static_dir.parent.parent.parent / "web" / "theme.css"
              ).read_text(encoding="utf-8")
     assert '.card .count[data-kind="notes"]::before' in theme
+
+
+def test_an_equation_keeps_one_margin():
+    """`.prose .equation` scrolls sideways, so it is a block formatting context and the margins
+    of the display math inside it no longer collapse into its own: they are zeroed there."""
+    from lectern.modules.reviewer.module import ReviewerModule
+    css = (ReviewerModule.static_dir / "view.css").read_text(encoding="utf-8")
+    inner = re.search(r'\.prose \.equation > \.math\[data-display="1"\],\s*'
+                      r"\.prose \.equation \.katex-display\s*\{([^}]*)\}", css)
+    assert inner is not None and inner.group(1).strip() == "margin: 0;"
+    outer = css.split(".prose .equation {")[1].split("}")[0]
+    assert "margin: 1em 0;" in outer and "padding: 4px 0;" in outer
+    assert "pre.tex-raw" not in css                   # a pre is a block already
