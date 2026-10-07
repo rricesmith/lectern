@@ -141,7 +141,7 @@ function thumb(im) {
 /* One row of the figures list (spec §6.1). `link` maps an address to an href. */
 export function figureCardHtml(s, link) {
   const uses = s.used_in.map((u) => '<a href="' + esc(link(u.address)) + '">' + esc(u.title) +
-    " · Fig. " + u.number + "</a>").join(", ");
+    " · Fig. " + esc(u.number) + "</a>").join(", ");
   const open = (s.badges || []).find((b) => b.kind === "open-threads");
   return '<li class="fig-card" data-id="' + esc(s.id) + '">' +
     '<div class="fig-thumbs">' + thumb(s.thumb.reference) + thumb(s.thumb.current) + "</div>" +

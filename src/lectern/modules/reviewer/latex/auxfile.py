@@ -36,7 +36,9 @@ def _clean(value: str) -> str:
 
 
 def parse(text: str) -> tuple:
-    """({label: (number, page)}, [aux files named by \\@input])."""
+    """({label: (number, page)}, [aux files named by \\@input]). A NUL reads as U+FFFD, as in
+    the sources: the converter's placeholders are delimited by NULs."""
+    text = text.replace("\x00", "\N{REPLACEMENT CHARACTER}")
     labels, inputs, i = {}, [], 0
     while True:
         a = text.find("\\newlabel", i)

@@ -731,10 +731,16 @@ class Converter:
                 return
 
     def render_inline(self, tokens, tok, node=None, kind="inline") -> str:
+        """The HTML of `tokens` (a heading's title, a caption, a footnote, a table cell, ...),
+        which run as a group of their own, as LaTeX runs them: a declaration among them
+        (\\bfseries) ends with them, its tag closed inside this HTML."""
         sink = ContainerSink(self, kind, tok, node)
         self.push_sink(sink)
+        self.push_frame(arg=True)
+        frame = self.frames[-1]
         try:
             self.run_tokens(tokens)
+            self.end_group(frame)        # into this sink, while it is still the current one
         finally:
             self.pop_sink()
         return sink.html()
@@ -1085,7 +1091,10 @@ class Converter:
         return num
 
     def number_placeholder(self, num: Numbered) -> str:
-        return self.defer(lambda aux, num=num: num.final(aux))
+        """A placeholder for `num`'s final number as HTML text (escaped: an .aux number is
+        whatever the file says). Every use lands in HTML; an equation tag too, which the
+        browser reads back as text for KaTeX."""
+        return self.defer(lambda aux, num=num: esc(num.final(aux)))
 
     def add_label(self, key: str, tok):
         key = key.strip()

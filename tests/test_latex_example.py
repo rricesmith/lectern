@@ -4,6 +4,7 @@ import html
 import re
 
 from jsharness import run_node
+from latexkit import unbalanced
 from lectern.check import check_project
 from lectern.cli import main
 from lectern.context import load_context
@@ -135,6 +136,13 @@ def test_block_text_is_what_the_browser_reads(example_latex_project):
     for block in _all_blocks(load_context(example_latex_project)):
         assert block["text"] == html_text(block["html"])
         assert "aria-hidden" not in block["html"] and "katex-mathml" not in block["html"]
+
+
+def test_block_html_is_balanced(example_latex_project):
+    """Every tag a block opens is closed inside it: a browser carries an open `<b>` or `<i>`
+    into every later block of the page."""
+    for block in _all_blocks(load_context(example_latex_project)):
+        assert unbalanced(block["html"]) == [], block["pid"]
 
 
 KATEX_DRIVER = r"""

@@ -1,6 +1,7 @@
 """Small LaTeX projects in a temp directory, read with the `latex-documents` reader."""
 from __future__ import annotations
 
+import html.parser
 import json
 import os
 import subprocess
@@ -71,6 +72,39 @@ def bounded(root, body: str = "", *, seconds: float = 30, **kwargs) -> dict:
         pytest.fail(f"the parse did not finish in {seconds} s")
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
+
+
+class _TagStack(html.parser.HTMLParser):
+    VOID = {"area", "br", "col", "hr", "img", "input", "link", "meta", "source", "wbr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.errors = [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        if self.stack and self.stack[-1] == tag:
+            self.stack.pop()
+            return
+        self.errors.append(f"</{tag}> while {self.stack[-3:]} are open")
+        if tag in self.stack:            # carry on as if the elements inside it were closed
+            while self.stack.pop() != tag:
+                pass
+
+
+def unbalanced(html_: str) -> list:
+    """What is wrong with the nesting of `html_`'s tags: an end tag that does not close the
+    innermost open element, and the elements still open at the end. [] when balanced (a browser
+    would otherwise carry an open `<b>` into everything after it)."""
+    parser = _TagStack()
+    parser.feed(html_)
+    parser.close()
+    return parser.errors + [f"<{tag}> never closed" for tag in parser.stack]
 
 
 def documents(rdr) -> list:

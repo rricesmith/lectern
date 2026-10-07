@@ -76,7 +76,8 @@ def test_slots_and_card(tmp_path):
                "wanted": "gone"}
     summary = {"id": "done", "title": "Done <x>", "status": "final", "key": True,
                "address": "figures/done", "problems": 1,
-               "used_in": [{"address": "reviewer/05", "title": "05 Coincidences", "number": 2}],
+               "used_in": [{"address": "reviewer/05", "title": "05 Coincidences", "number": 2},
+                           {"address": "reviewer/x", "title": "x", "number": "3.<i>1"}],
                "thumb": {"reference": IM, "current": None},
                "badges": [{"kind": "open-threads", "count": 3}]}
     out = run(tmp_path, {"manifestSlotHtml": [slot], "tableSlotHtml": [table],
@@ -97,6 +98,8 @@ def test_slots_and_card(tmp_path):
         'f[fn](...args);'), {"figureCardHtml": [summary]})["figureCardHtml"]
     assert card.startswith('<li class="fig-card" data-id="done">')
     assert 'href="#/reviewer/05"' in card and "Done &lt;x&gt;" in card
+    # A LaTeX number is a string, from the .aux when there is one: text, never markup.
+    assert "05 Coincidences · Fig. 2</a>" in card and "x · Fig. 3.&lt;i&gt;1</a>" in card
     assert "1 problem" in card and "3" in card and "fig-thumb-empty" in card
 
 

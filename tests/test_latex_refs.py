@@ -1,7 +1,10 @@
 import os
 import time
 
-from latexkit import blocks, documents, reader, write
+from jsharness import run_node
+from latexkit import blocks, documents, reader, unbalanced, write
+from test_latex_example import KATEX_DRIVER
+from test_latex_math import katex_source
 
 
 def texts(rdr):
@@ -76,6 +79,36 @@ def test_a_stale_or_disabled_aux_is_ignored(tmp_path):
     rdr = reader(tmp_path, split="chapter", aux="",
                  body="\\section{A}\\label{sec:a}\n\\ref{sec:a}")
     assert texts(rdr) == ["1 A", "1"] and rdr.check() == []
+
+
+def test_aux_numbers_land_in_the_html_as_text(tmp_path):
+    """A number from the .aux is text wherever it lands in a block's HTML -- a heading, a
+    footnote marker, a table caption, an equation tag (where the browser hands it to KaTeX) --
+    and a NUL in the .aux is U+FFFD, never the start of a placeholder."""
+    rdr = reader(tmp_path, split="chapter", body=(
+        "\\section{One}\\label{sec:one}\nText.\\footnote{Note.\\label{fn:a}}\n"
+        "\\begin{equation}a=b\\label{eq:a}\\end{equation}\n"
+        "\\begin{table}\\caption{T}\\label{tab:a}\\begin{tabular}{l}x\\\\\\end{tabular}"
+        "\\end{table}\n\\ref{sec:one} \\ref{fn:a} \\eqref{eq:a} \\ref{tab:a}"))
+    write(tmp_path, "main.aux", "\\newlabel{sec:one}{{1.<b>&\x00D0\x00}{1}}\n"
+                                "\\newlabel{fn:a}{{<img src=x onerror=alert(1)>&}{1}}\n"
+                                "\\newlabel{eq:a}{{</span><img src=x>\x00D1\x00}{1}}\n"
+                                "\\newlabel{tab:a}{{<i>&\x00D99\x00}{1}}\n")
+    future = time.time() + 60
+    os.utime(tmp_path / "main.aux", (future, future))
+    heading, para, equation, table, refs = blocks(rdr)
+    bad = "\N{REPLACEMENT CHARACTER}"
+    assert heading.html == f'<h2 data-pid="front-p1">1.&lt;b&gt;&amp;{bad}D0{bad} One</h2>'
+    assert '<sup class="fn">&lt;img src=x onerror=alert(1)&gt;&amp;</sup>' in para.html
+    assert f'<span class="math" data-display="1">a=b \\tag{{&lt;/span&gt;&lt;img src=x&gt;' \
+           f'{bad}D1{bad}}}</span>' in equation.html
+    assert f'<p class="caption"><b>Table &lt;i&gt;&amp;{bad}D99{bad}</b> T</p>' in table.html
+    assert refs.text == (f"1.<b>&{bad}D0{bad} <img src=x onerror=alert(1)>& "
+                         f"(</span><img src=x>{bad}D1{bad}) <i>&{bad}D99{bad}")
+    for block in blocks(rdr):
+        assert unbalanced(block.html) == [], block.html
+    formulas = [(True, katex_source(equation))]
+    assert run_node(tmp_path / "node", KATEX_DRIVER, formulas) == []
 
 
 def test_citations(tmp_path):

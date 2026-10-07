@@ -1,6 +1,6 @@
 import pytest
 
-from latexkit import blocks, documents, reader
+from latexkit import blocks, documents, reader, unbalanced
 
 
 def one(rdr):
@@ -34,6 +34,36 @@ def test_a_declaration_spanning_paragraphs_is_closed_and_reopened(tmp_path):
     first, second = blocks(rdr)
     assert first.html.endswith("><b>one</b></p>")
     assert ">" + "<b>two</b> three</p>" in second.html
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("\\section{One}\\label{sec:one}\n\\subsection{\\itshape Slanted title}\nAfter.",
+     "1.1 <i>Slanted title</i></h2>"),
+    ("Body.\\footnote{\\em note} Rest.",
+     '<span class="tex-footnote"><em>note</em></span> Rest.</p>'),
+    ("\\begin{figure}\\includegraphics{x.png}\\caption{\\bfseries Bold lead. Rest.}"
+     "\\end{figure}\nAfter.", "><b>Bold lead. Rest.</b></span>"),
+    ("\\begin{table}\\caption{\\itshape Counts.}\\begin{tabular}{l}x\\\\\\end{tabular}"
+     "\\end{table}\nAfter.", '<p class="caption"><b>Table 1</b> <i>Counts.</i></p>'),
+    ("\\begin{description}\\item[\\bf Key] value\\end{description}\nAfter.",
+     "<dt><b>Key</b></dt><dd>value</dd>"),
+    ("\\href{https://a.org}{\\tt site} after",
+     '<a href="https://a.org" target="_blank" rel="noopener"><code>site</code></a> after'),
+    ("\\caption*{\\em Free} after", "><em>Free</em> after</p>"),
+    ("\\cite[\\em see][p.~2]{key} after",
+     ">[<em>see</em> key, p.\N{NO-BREAK SPACE}2]</span> after"),
+    ("\\begin{tabular}{ll}\\bfseries Head & Value \\\\\\end{tabular}\nAfter.",
+     '<td class="al-l"><b>Head</b></td><td class="al-l">Value</td>'),
+])
+def test_a_declaration_in_an_argument_ends_with_it(tmp_path, body, expected):
+    """A heading's title, a footnote, a caption, an item's label, a link's text, a cite note
+    and a table cell are groups in LaTeX: a declaration in one (\\bfseries, \\em, \\tt) closes
+    with it, never left open for the browser to carry into the rest of the item."""
+    rdr = reader(tmp_path, body)
+    assert expected in "\n".join(b.html for b in blocks(rdr))
+    for block in blocks(rdr):
+        assert unbalanced(block.html) == [], block.html
+    assert rdr.check() == []
 
 
 def test_comments_paragraphs_and_line_breaks(tmp_path):
