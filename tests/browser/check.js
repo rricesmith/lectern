@@ -46,6 +46,12 @@
           unclaimed images                                   (3a-3e: only when the project
      (3e) a figure's own page: columns, fields, its thread group   enables the figures module)
      (3f) the home page has the figures card
+     (4a) every block's text on the page is the server's text      (4a-4e: only when the
+     (4b) a selection in a figure caption comments on that caption    reviewer reads LaTeX)
+     (4c) a double-click on an equation opens a draft on that equation
+     (4d) clicking a reference scrolls to its target and flashes it
+     (4e) subfigures show as lettered panels; note counts show in the contents and on the
+          home page
      (g) under 1100 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -257,6 +263,15 @@ window.__rc = {
   group(id) { return document.querySelector('.thread-group[data-address="reviewer/' + id + '"]'); },
   anchorOf(card) { try { return JSON.parse(card.dataset.anchor || '{}') || {}; } catch (e) { return {}; } },
   reset() { getSelection().removeAllRanges(); document.getElementById('expand-all').click(); },
+  // Smooth scrolling over a long document (tens of thousands of px) takes longer than a fixed
+  // wait: settle until the pane's position has held still for 300 ms (at most 5 s).
+  async settle(pane) {
+    let last = -1, still = 0;
+    for (let i = 0; i < 100 && still < 6; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      if (pane.scrollTop === last) still++; else { still = 0; last = pane.scrollTop; }
+    }
+  },
 };
 window.__cp = {
   async until(fn, ms) {
@@ -305,6 +320,8 @@ const CHECKS = [
     head.scrollIntoView({ block: 'center' }); await sleep(200);
     const doc = document.querySelector('.reviewer .doc');
     const owner = head.querySelector('.owner');
+    if (!document.querySelector('.item-head .owner'))
+      return { skip: 'no item in this project has an owner in its meta' };
     const detail = {
       ownerTextLength: owner ? owner.textContent.trim().length : 0,
       ownerOverflow: owner ? owner.scrollWidth - owner.clientWidth : null,
@@ -357,7 +374,7 @@ const CHECKS = [
     const gutBefore = gut.scrollTop;
     card.querySelector('.thread-head').click(); await sleep(450);
     const flashed = hl.classList.contains('flash');
-    await sleep(900);
+    await __rc.settle(doc);
     const f = frac(doc, hl);
     const detail = { flashed, frac: +f.toFixed(2), gutMoved: Math.abs(gut.scrollTop - gutBefore) >= 2 };
     return { ok: flashed && f > 0.3 && f < 0.7 && !detail.gutMoved, detail };
@@ -650,7 +667,7 @@ async function checkRealMouseCardClick(cdp, report) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: setup.x, y: setup.y, button: 'left', buttons: 0, clickCount: 1 });
     await sleep(450);
     const flashed = await evaluate(cdp, `__rc.hlsOf(window.__rcCard)[0].classList.contains('flash')`);
-    await sleep(900);
+    await evaluate(cdp, `__rc.settle(__rc.doc)`);
     const res = await evaluate(cdp, `(() => {
       const { doc, gut, frac, hlsOf } = __rc;
       const f = frac(doc, hlsOf(window.__rcCard)[0]);
@@ -673,7 +690,10 @@ async function checkReload(cdp, report, name, withItemInUrl) {
       const { doc, gut } = __rc;
       if (${withItemInUrl}) history.replaceState(null, '', location.pathname + location.search + '#/reviewer/' + ${S});
       const toc = document.querySelector('nav.toc');
-      doc.scrollTop = 3000; gut.scrollTop = 1500; if (toc) toc.scrollTop = 0;
+      // A short panel (few threads) cannot hold 1500 px; ask for one it can hold.
+      doc.scrollTop = 3000;
+      gut.scrollTop = Math.min(1500, Math.floor((gut.scrollHeight - gut.clientHeight) / 2));
+      if (toc) toc.scrollTop = 0;
       return { doc: doc.scrollTop, gut: gut.scrollTop, toc: toc ? toc.scrollTop : null, hash: location.hash };
     })()`);
     await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
@@ -1675,6 +1695,129 @@ async function checkFiguresHomeCard(cdp, report) {
   }
 }
 
+/* ---- P4: LaTeX documents ----
+   Run when the reviewer's blocks carry source lines (a LaTeX reader). They open drafts and
+   cancel them; they never save. */
+
+async function latexProject(cdp) {
+  return evaluate(cdp, `(async () => {
+    for (const s of await (await fetch('/api/reviewer/items')).json()) {
+      const item = await (await fetch('/api/reviewer/items/' + encodeURIComponent(s.id))).json();
+      if (item.blocks.some(b => b.source && b.source.line_start)) return true;
+    }
+    return false;
+  })()`);
+}
+
+async function checkLatex(cdp, report) {
+  const checks = [
+    ['(4a) every block\'s text on the page is the server\'s text', `(async () => {
+      const { blockText } = await import('/web/text.js');
+      const bad = []; let n = 0;
+      for (const s of await (await fetch('/api/reviewer/items')).json()) {
+        const item = await (await fetch('/api/reviewer/items/' + encodeURIComponent(s.id))).json();
+        for (const b of item.blocks) {
+          const el = document.querySelector('[data-pid="' + CSS.escape(b.pid) + '"]');
+          if (!el) { bad.push({ pid: b.pid, missing: true }); continue; }
+          n++;
+          const got = blockText(el).text;
+          if (got !== b.text) bad.push({ pid: b.pid, got: got.slice(0, 80), want: b.text.slice(0, 80) });
+        }
+      }
+      return { ok: n >= 20 && bad.length === 0, detail: { blocks: n, bad: bad.slice(0, 5) } };
+    })()`],
+    ['(4b) a selection in a figure caption comments on that caption', `(async () => {
+      const { gut, sleep } = __rc; __rc.reset(); await sleep(200);
+      const cap = [...document.querySelectorAll('.figure span.caption-text[data-pid]')]
+        .find(c => [...c.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim().length > 12));
+      if (!cap) return { ok: false, detail: 'no figure caption with plain text' };
+      cap.scrollIntoView({ block: 'center' }); await sleep(200);
+      const tn = [...cap.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 12);
+      const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 10);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      const btn = document.getElementById('comment-button');
+      const btnShown = !btn.hidden;
+      btn.click(); await sleep(600);
+      const draft = gut.querySelector('.thread.draft');
+      const sec = cap.closest('section.doc-item');
+      const detail = { btnShown, draft: !!draft, pid: draft && draft.dataset.targetPid,
+                       want: cap.dataset.pid, address: draft && draft.dataset.address };
+      if (draft) draft.querySelector('.cancel').click();          // NEVER Save
+      await sleep(100);
+      return { ok: btnShown && !!draft && detail.pid === cap.dataset.pid &&
+                   detail.address === sec.dataset.address && !gut.querySelector('.thread.draft'),
+               detail };
+    })()`],
+    ['(4c) a double-click on an equation opens a draft on that equation', `(async () => {
+      const { gut, sleep } = __rc; __rc.reset(); await sleep(200);
+      const eq = document.querySelector('.prose .equation[data-pid]');
+      if (!eq) return { ok: false, detail: 'no display equation' };
+      eq.scrollIntoView({ block: 'center' }); await sleep(200);
+      eq.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const draft = await __cp.until(() => gut.querySelector('.thread.draft'));
+      const detail = { draft: !!draft, pid: draft && draft.dataset.targetPid, want: eq.dataset.pid };
+      if (draft) draft.querySelector('.cancel').click();          // NEVER Save
+      await sleep(100);
+      return { ok: !!draft && detail.pid === eq.dataset.pid, detail };
+    })()`],
+    ['(4d) clicking a reference scrolls to its target and flashes it', `(async () => {
+      const { doc, sleep, visibleIn } = __rc; __rc.reset(); await sleep(200);
+      const a = document.querySelector('a.ref[data-target-pid]');
+      if (!a) return { ok: false, detail: 'no resolved reference to a block' };
+      const target = document.querySelector('[data-pid="' + CSS.escape(a.dataset.targetPid) + '"]');
+      a.scrollIntoView({ block: 'center' }); await sleep(200);
+      doc.scrollTop = doc.scrollHeight; await sleep(300);
+      a.click(); await sleep(150);
+      const flashed = target.classList.contains('flash');
+      await __rc.settle(doc);
+      const detail = { flashed, visible: visibleIn(doc, target), hash: location.hash,
+                       href: a.getAttribute('href') };
+      return { ok: flashed && detail.visible && detail.hash === detail.href, detail };
+    })()`],
+    ['(4e) subfigures show as lettered panels; note counts show in the contents', `(async () => {
+      const panels = document.querySelector('figure.panels');
+      if (!panels) return { ok: false, detail: 'no panels slot' };
+      const sec = panels.closest('section.doc-item');
+      const owner = await (await fetch('/api/reviewer/items/' + encodeURIComponent(sec.dataset.item))).json();
+      const slot = owner.figures.find(f => f.fid === panels.dataset.fid);
+      const tiles = panels.querySelectorAll('.panel').length;
+      const letters = [...panels.querySelectorAll('.panel figcaption')]
+        .map(c => (/^\\(([a-z])\\)/.exec(c.textContent) || [])[1]).filter(Boolean);
+      const wantLetters = slot.panels.map(p => p.letter).filter(Boolean);
+      const items = await (await fetch('/api/reviewer/items')).json();
+      const want = items.map(s => (s.badges.find(b => b.kind === 'notes') || {}).count || 0);
+      const got = items.map(s => {
+        const n = document.querySelector('.toc a[data-item="' + s.id + '"] .count.notes');
+        return n ? +n.textContent : 0;
+      });
+      const detail = { tiles, panels: slot.panels.length, letters, wantLetters, want, got };
+      return { ok: tiles === slot.panels.length &&
+                   JSON.stringify(letters) === JSON.stringify(wantLetters) &&
+                   want.some(Boolean) && JSON.stringify(got) === JSON.stringify(want), detail };
+    })()`],
+  ];
+  await go(cdp, '#/reviewer');
+  await ensureSettled(cdp);
+  for (const [name, expr] of checks) {
+    let res;
+    try { res = await evaluate(cdp, expr); } catch (e) { res = { ok: false, detail: String(e) }; }
+    report(name, res);
+  }
+  await shot(cdp, '4-latex.png');
+  const name = '(4e) note counts show on the home page';
+  try {
+    await go(cdp, '#/');
+    const res = await evaluate(cdp, `(async () => {
+      const row = await __cp.until(() => document.querySelector('.card .count[data-kind="notes"]'));
+      return { ok: !!row && row.title === 'notes', detail: { found: !!row } };
+    })()`);
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -1687,6 +1830,7 @@ async function checkFiguresHomeCard(cdp, report) {
   const run = async ([name, expr, after]) => {
     let res;
     try { res = await evaluate(cdp, expr); } catch (e) { res = { ok: false, detail: String(e) }; }
+    if (res && res.skip) { console.log('SKIP  ' + name + '  ' + res.skip); return; }
     report(name, res);
     if (after) await shot(cdp, after);
   };
@@ -1739,6 +1883,12 @@ async function checkFiguresHomeCard(cdp, report) {
       await checkFiguresHomeCard(cdp, report);
     } else {
       console.log('SKIP  (3a)-(3f) the figures module is not enabled in this project');
+    }
+    // P4: LaTeX documents, where the reviewer reads them.
+    if (await latexProject(cdp)) {
+      await checkLatex(cdp, report);
+    } else {
+      console.log('SKIP  (4a)-(4e) the reviewer reads no LaTeX in this project');
     }
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');

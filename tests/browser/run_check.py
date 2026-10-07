@@ -2,13 +2,14 @@
 """End-to-end browser check of the reviewer view, the shared thread panel, the home page and
 (when the project enables them) the checkpoint views and the figures views.
 
-    python tests/browser/run_check.py [--out DIR] [--keep]
+    python tests/browser/run_check.py [--example markdown|latex] [--out DIR] [--keep]
     python tests/browser/run_check.py --project DIR --copy PATH [PATH ...] \\
-        --primary ID --secondary ID
+        --primary ID --secondary ID [--config FILE]
 
 Copies a project into a temp directory -- by default the example project, whole; with
 --project, its config plus the --copy paths, with every [roots] entry still pointing at the
-original project so figures resolve -- adds synthetic anchored threads to two reviewer items,
+original project so figures resolve; with --config, that file instead of the project's own
+config (for a project that has none) -- adds synthetic anchored threads to two reviewer items,
 serves the copy on 127.0.0.1 and drives headless Edge/Chrome through check.js. Never writes to
 the original project. Needs node 22+ and Edge or Chrome (CHECK_BROWSER overrides the path).
 """
@@ -29,6 +30,8 @@ from lectern.threads.anchors import make_anchor
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE.parent / "fixtures" / "example-project"
+EXAMPLES = {"markdown": (EXAMPLE, "03", "02"),
+            "latex": (HERE.parent / "fixtures" / "example-latex-project", "results", "method")}
 
 # Plain prose only: rendered math contributes no text in the browser.
 SAFE_QUOTE = re.compile(r"[A-Za-z0-9 ,.;:()'-]{40}")
@@ -83,12 +86,16 @@ def build_threads(ctx, primary, secondary):
                               verdict="approved")
 
 
-def copy_project(source: Path, dest: Path, paths):
+def copy_project(source: Path, dest: Path, paths, config=None):
+    """Copy the project (or only `paths` of it) to `dest`. `config` replaces the project's own
+    config file in the copy; the original is never written."""
+    config = Path(config) if config else source / CONFIG_FILENAME
     if paths is None:
         shutil.copytree(source, dest)
+        shutil.copy2(config, dest / CONFIG_FILENAME)
         return None
     dest.mkdir(parents=True)
-    shutil.copy2(source / CONFIG_FILENAME, dest / CONFIG_FILENAME)
+    shutil.copy2(config, dest / CONFIG_FILENAME)
     for rel in paths:
         src = source / rel
         if src.is_dir():
@@ -96,16 +103,23 @@ def copy_project(source: Path, dest: Path, paths):
         else:
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest / rel)
-    return dict(load_config(source / CONFIG_FILENAME).roots)
+    # Roots resolve against the original project, wherever the config came from.
+    roots = load_config(dest / CONFIG_FILENAME).roots
+    return {name: source / path.relative_to(dest) for name, path in roots.items()}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--project", type=Path, help="project to check (default: the example project)")
+    ap.add_argument("--project", type=Path, help="project to check (default: an example project)")
+    ap.add_argument("--example", choices=sorted(EXAMPLES), default="markdown",
+                    help="which example project, without --project (default: markdown)")
     ap.add_argument("--copy", nargs="+", default=None,
                     help="paths under --project to copy (default: the whole project)")
-    ap.add_argument("--primary", default="03")
-    ap.add_argument("--secondary", default="02")
+    ap.add_argument("--config", type=Path, default=None,
+                    help="use this config instead of the project's own (it is not written "
+                         "into the project)")
+    ap.add_argument("--primary", default=None)
+    ap.add_argument("--secondary", default=None)
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "lectern-browser-check"),
                     help="screenshot directory (default: %(default)s)")
     ap.add_argument("--keep", action="store_true", help="keep the throwaway project")
@@ -113,12 +127,15 @@ def main(argv=None) -> int:
     if shutil.which("node") is None:
         print("node is not on PATH")
         return 2
-    source = (args.project or EXAMPLE).resolve()
+    example, primary, secondary = EXAMPLES[args.example]
+    source = (args.project or example).resolve()
+    args.primary = args.primary or primary
+    args.secondary = args.secondary or secondary
     tmp = Path(tempfile.mkdtemp(prefix="lectern-check-"))
     srv = None
     try:
         project = tmp / "project"
-        roots_override = copy_project(source, project, args.copy)
+        roots_override = copy_project(source, project, args.copy, args.config)
         ctx = load_context(project, roots_override=roots_override)
         build_threads(ctx, args.primary, args.secondary)
         srv = make_server(ctx, port=0)
