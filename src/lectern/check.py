@@ -25,11 +25,7 @@ def orphan_thread_files(ctx, module, store, item_ids) -> list:
         return []
     owned = set()
     for item_id in item_ids:
-        try:
-            path = store.live_path(item_id)
-        except LecternError:
-            continue
-        if path is not None:
+        for path in store.live_matches(item_id):
             owned.add(path.resolve())
     problems = []
     for path in sorted(ctx.root.glob(store.live.replace("{item}", "*"))):

@@ -38,3 +38,32 @@ def test_latex_items_renamed_in_section_mode(tmp_path):
         "modules.reviewer: reviews/reviewer/old.md matches modules.reviewer.threads.live but "
         "belongs to no reviewer item; its threads are not shown (rename it, or restore the "
         "item's id)"]
+
+
+def test_ambiguous_live_match_is_not_reported_as_orphan(example_project):
+    """An item with multiple files matching live pattern reports the 'must match at most one'
+    error, not 'belongs to no item'."""
+    (example_project / "reviews" / "03-results-extra-review.md").write_text(
+        "## Comment\n\n**AB:** extra\n", encoding="utf-8")
+    problems = check_project(load_context(example_project))
+    must_match_one = [p for p in problems if "must match at most one" in p]
+    belongs_to_no = [p for p in problems if "belongs to no" in p and "03-results" in p]
+    assert len(must_match_one) == 1
+    assert not belongs_to_no
+
+
+def test_archive_files_are_not_reported_as_orphans(example_project):
+    """Archive files don't count toward the owned set; they don't get reported as orphans
+    just because there's no corresponding item."""
+    problems = check_project(load_context(example_project))
+    assert not any("03-results-review-archive" in p and "belongs to no" in p for p in problems)
+
+
+def test_mid_pattern_glob_with_vanished_item(example_project):
+    """A pattern with * in the middle like reviews/{item}-*-review.md reports orphaned files."""
+    (example_project / "reviews" / "99-gone-review.md").write_text(
+        "## Comment\n\n**AB:** orphan\n", encoding="utf-8")
+    problems = check_project(load_context(example_project))
+    orphan_problems = [p for p in problems if "belongs to no" in p]
+    assert len(orphan_problems) == 1
+    assert "99-gone-review.md" in orphan_problems[0]

@@ -152,13 +152,23 @@ class ThreadStore:
         except (OSError, RuntimeError, ValueError):
             return False
 
+    def _glob_matches(self, pattern: str, item_id: str) -> list:
+        """All files the expanded pattern matches for item_id (sorted, files only; empty list
+        when the pattern is None or the {stem} expansion gives None)."""
+        if pattern is None:
+            return []
+        expanded = self._expand(pattern, item_id, for_glob=True)
+        if expanded is None:
+            return []
+        return sorted(p for p in self.root.glob(expanded) if p.is_file())
+
     def _one(self, pattern, item_id: str, key: str):
         if pattern is None:
             return None
         expanded = self._expand(pattern, item_id, for_glob=True)
         if expanded is None:
             return None
-        matches = sorted(p for p in self.root.glob(expanded) if p.is_file())
+        matches = self._glob_matches(pattern, item_id)
         if len(matches) > 1:
             raise ConfigError(f"{self.where}.{key} matches {len(matches)} files for "
                               f"{item_id!r}: {', '.join(m.name for m in matches)}; "
@@ -183,6 +193,12 @@ class ThreadStore:
         if created is None or live_pattern is None:
             return True
         return _glob_fullmatch(created, live_pattern)
+
+    def live_matches(self, item_id: str) -> list:
+        """All files the live pattern matches for item_id (sorted, files only; empty list when
+        the pattern has no source file for a {stem} pattern). Used by check to detect orphans
+        without triggering a "matches multiple files" error."""
+        return self._glob_matches(self.live, item_id)
 
     def live_path(self, item_id: str):
         return self._one(self.live, item_id, "live")
