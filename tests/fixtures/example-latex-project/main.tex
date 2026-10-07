@@ -1,0 +1,31 @@
+% The example project in LaTeX: invented content, invented people (see AGENTS.md).
+\documentclass[11pt]{report}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{todonotes}
+\usepackage{natbib}
+\usepackage{hyperref}
+\input{macros}
+\graphicspath{{figures/}}
+
+\title{Lake ice onset study}
+\author{A. Researcher}
+
+\begin{document}
+\maketitle
+
+\include{chapters/intro}
+\include{chapters/method}
+\include{chapters/results}
+\include{chapters/discussion}
+
+\appendix
+\include{chapters/appendix}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}

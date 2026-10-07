@@ -77,7 +77,8 @@ class ThreadService:
             raise NotFound(f"no item {address!r}")
         return addr, module
 
-    def _thread_json(self, thread, address: str, index: int, rel: str, sha: str) -> dict:
+    def _thread_json(self, thread, address: str, index: int, rel: str, sha: str,
+                     source=None) -> dict:
         prefix = "a" if thread.archived else ""
         return {
             "thread_id": f"{address}#{prefix}{index}",
@@ -92,6 +93,7 @@ class ThreadService:
             "waiting_on": compute_waiting_on(thread, self.ctx.people),
             "file": rel,
             "sha": sha,
+            "source": source,
         }
 
     def load_item(self, module, item_id: str) -> tuple:
@@ -108,8 +110,11 @@ class ThreadService:
             if not archived:
                 target = {"address": address, "file": rel, "sha": sha}
             parsed = mdstore.parse(text, self.speakers, archived=archived)
-            threads.extend(self._thread_json(t, address, i, rel, sha)
-                           for i, t in enumerate(parsed.threads))
+            locate = getattr(module, "source_location", None)
+            threads.extend(self._thread_json(
+                t, address, i, rel, sha,
+                locate(item_id, t.anchor) if locate is not None else None)
+                for i, t in enumerate(parsed.threads))
         return threads, target
 
     def target(self, address: str) -> dict:

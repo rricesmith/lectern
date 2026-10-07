@@ -225,9 +225,12 @@ def test_uses_numbering_and_order(project):
     (project / "docs" / "02-methods.md").write_text(DOC2, encoding="utf-8")
     ctx = load_context(project)
     uses = ctx.module("reviewer").figure_uses()
-    assert uses["done"] == [{"address": "reviewer/01", "title": "01 Results", "number": 1},
-                            {"address": "reviewer/02", "title": "02 Methods", "number": 2}]
-    assert uses["pick"] == [{"address": "reviewer/02", "title": "02 Methods", "number": 1}]
+    assert uses["done"] == [{"address": "reviewer/01", "title": "01 Results", "number": 1,
+                             "order": 0, "strict": True},
+                            {"address": "reviewer/02", "title": "02 Methods", "number": 2,
+                             "order": 2, "strict": True}]
+    assert uses["pick"] == [{"address": "reviewer/02", "title": "02 Methods", "number": 1,
+                             "order": 1, "strict": True}]
     assert "ghost" in uses
     fig = ctx.module("figures")
     assert [s["id"] for s in fig.items()] == ["done", "pick", "later"]

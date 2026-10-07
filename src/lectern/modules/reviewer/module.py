@@ -6,11 +6,21 @@ from pathlib import Path
 from ...address import valid_item_id
 from ...errors import ConfigError, NotFound
 from ...files import relative_to_root
+from ...threads.anchors import resolve as resolve_anchor
 from ...plugins import module
 from ..base import Module
-from .figures import slot, slug
+from .figures import slot, slug, source_slot
 
 MODULE_KEYS = ("reader", "meta", "threads", "figure_roots")
+
+
+def _stem(path: Path) -> str:
+    """A file's resolved path without its extension: x.pdf and its x.png sibling are one
+    figure."""
+    try:
+        return str(path.resolve().with_suffix(""))
+    except (OSError, RuntimeError, ValueError):
+        return str(path.with_suffix(""))
 
 
 @module
@@ -100,21 +110,26 @@ class ReviewerModule(Module):
             m = self._meta_json(meta)
             count = self.ctx.threads.open_count(self, item_id)
             title = (meta or {}).get("title") or (doc.title if doc else item_id)
+            badges = [{"kind": "open-threads", "count": count}] if count else []
+            notes = getattr(doc, "notes", 0) if doc else 0
+            if notes:
+                badges.append({"kind": "notes", "count": notes})
             out.append({
                 "address": f"reviewer/{item_id}", "module": "reviewer", "id": item_id,
                 "title": str(title), "status": m["status"], "date": m["touched"],
-                "stub": doc is None,
-                "badges": [{"kind": "open-threads", "count": count}] if count else [],
+                "stub": doc is None or getattr(doc, "stub", False),
+                "badges": badges,
             })
         return out
 
     def item(self, item_id: str) -> dict:
         item_id, doc, meta = self._find(item_id)
         loaded = self.reader.load(doc) if doc else None
+        if loaded is not None and loaded.stub:
+            loaded = None
         blocks, figures = [], []
         if loaded is not None:
-            blocks = [{"pid": b.pid, "tag": b.tag, "html": b.html, "text": b.text}
-                      for b in loaded.blocks]
+            blocks = [self._block_json(b) for b in loaded.blocks]
             first_ref = {}
             for b in loaded.blocks:
                 for ref in b.figure_refs:
@@ -123,9 +138,12 @@ class ReviewerModule(Module):
             lookup = figures_module.lookup() if figures_module is not None else None
             counters = {"figure": 0, "table": 0}
             for fig in loaded.figures:
-                counters[fig.kind] += 1
-                entry = slot(fig, counters[fig.kind], self.figure_roots,
-                             first_ref.get(fig.fid), lookup)
+                if fig.panels is not None:
+                    entry = source_slot(fig, self.figure_roots, lookup)
+                else:
+                    counters[fig.kind] += 1
+                    entry = slot(fig, counters[fig.kind], self.figure_roots,
+                                 first_ref.get(fig.fid), lookup)
                 if entry["kind"] == "manifest":
                     entry["open_threads"] = self.ctx.threads.open_count(figures_module,
                                                                         fig.fid)
@@ -138,11 +156,23 @@ class ReviewerModule(Module):
             "meta": self._meta_json(meta), "blocks": blocks, "figures": figures,
         }
 
+    @staticmethod
+    def _block_json(b) -> dict:
+        out = {"pid": b.pid, "tag": b.tag, "html": b.html, "text": b.text}
+        if b.source is not None:
+            out["source"] = b.source
+        if b.in_figure is not None:
+            out["in_figure"] = b.in_figure
+        return out
+
     def figure_uses(self) -> dict:
-        """{figure id: [{address, title, number}]} for every `**Figure <id>**` entry in every
-        document's figure list, in document order; `number` is the figure's number there (P3
-        spec §4.1). Documents are loaded without asking the figures module anything, so the
-        figures module can call this without recursion."""
+        """{figure id: [{address, title, number, order, strict}]} for every figure a document
+        names, in document order (P3 spec §4.1, P4 spec §5.2). A markdown `**Figure <id>**`
+        entry is a strict use (the manifest must know the id); a captioned LaTeX figure is not
+        (its label is a manifest id only when the author makes it one). `number` is the
+        figure's number in that document, `order` its position among the document's figures.
+        Documents are loaded without asking the figures module anything, so the figures module
+        can call this without recursion."""
         uses = {}
         for item_id, doc, meta in self._catalog():
             if doc is None:
@@ -150,15 +180,49 @@ class ReviewerModule(Module):
             loaded = self.reader.load(doc)
             title = (meta or {}).get("title") or loaded.title
             number = 0
-            for fig in loaded.figures:
+            for order, fig in enumerate(loaded.figures):
                 if fig.kind != "figure":
+                    continue
+                use = {"address": f"reviewer/{item_id}", "title": f"{item_id} {title}"}
+                if fig.panels is not None:
+                    if fig.number is not None:
+                        uses.setdefault(fig.fid, []).append(
+                            dict(use, number=fig.number, order=fig.order, strict=False))
                     continue
                 number += 1
                 if fig.named:
                     uses.setdefault(fig.fid, []).append(
-                        {"address": f"reviewer/{item_id}", "title": f"{item_id} {title}",
-                         "number": number})
+                        dict(use, number=number, order=order, strict=True))
         return uses
+
+    def source_location(self, item_id: str, anchor) -> dict | None:
+        """Where a thread on reviewer/<item_id> points in the sources (P4 spec §6): the block
+        its anchor resolves to now, else the block its pid names, else the whole item (its file
+        and the item's first and last lines). Markdown blocks carry no lines yet, so a
+        markdown item gives its file alone."""
+        try:
+            _id, doc, _meta = self._find(item_id)
+        except NotFound:
+            return None
+        if doc is None:
+            return None
+        loaded = self.reader.load(doc)
+        path = self._rel(doc.source)
+        lined = [b for b in loaded.blocks if b.source is not None]
+        if not lined:
+            return {"path": path, "line_start": None, "line_end": None}
+        anchor = anchor or {}
+        pid = anchor.get("pid")
+        if anchor.get("quote"):
+            res = resolve_anchor(anchor, [(b.pid, b.text) for b in loaded.blocks])
+            pid = res.pid or pid
+        block = next((b for b in lined if b.pid == pid), None)
+        if block is not None:
+            return dict(block.source)
+        same = [b.source for b in lined if b.source["path"] == path] or \
+            [b.source for b in lined]
+        return {"path": same[0]["path"], "line_start": min(s["line_start"] for s in same),
+                "line_end": max(s["line_end"] for s in same)}
 
     def home_card(self) -> dict:
         """One row per document: its status and open-thread badge."""
@@ -166,8 +230,42 @@ class ReviewerModule(Module):
                  "address": s["address"], "badges": s["badges"]} for s in self.items()]
         return {"module": "reviewer", "title": self.title, "rows": rows}
 
+    def _figure_problems(self) -> list:
+        """Images of reader-placed (LaTeX) figures that cannot be shown, and figures whose
+        \\includegraphics differs from their manifest entry's Final (P4 spec §5.1, §5.2)."""
+        from .latex.graphics import resolve_panel
+        problems = []
+        figures_module = self.ctx.modules.get("figures")
+        lookup = figures_module.lookup() if figures_module is not None else None
+        for item_id, doc, _meta in self._catalog():
+            if doc is None:
+                continue
+            for fig in self.reader.load(doc).figures:
+                if fig.panels is None:
+                    continue
+                where = (f"{fig.source['path']}:{fig.source['line_start']}" if fig.source
+                         else f"reviewer/{item_id}")
+                shown = []
+                for panel in fig.panels:
+                    if not panel["raw"]:
+                        continue
+                    got = resolve_panel(panel["raw"], fig.search, self.figure_roots)
+                    if got["error"]:
+                        problems.append(f"{where}: figure {fig.fid}: {got['error']}")
+                    if got["path"] is not None:
+                        shown.append(_stem(got["path"]))
+                found = lookup(fig.fid) if lookup is not None else None
+                final = (found or {}).get("final")
+                if final and final.get("src") and shown and \
+                        _stem(Path(self.ctx.roots[final["root"]]) / final["path"]) not in shown:
+                    raws = ", ".join(p["raw"] for p in fig.panels if p["raw"])
+                    problems.append(f"{where}: figure {fig.fid} includes {raws} but its "
+                                    f"manifest Final is {final['root']}:{final['path']}")
+        return problems
+
     def check(self) -> list:
         problems = list(self.reader.check())
+        problems.extend(self._figure_problems())
         if self.meta_reader is not None:
             problems.extend(self.meta_reader.check())
             for meta in self.meta_reader.entries():

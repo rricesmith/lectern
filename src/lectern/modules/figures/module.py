@@ -111,8 +111,8 @@ class FiguresModule(Module):
         return get
 
     def _all_uses(self) -> dict:
-        """Every `**Figure <id>**` citation in the reviewer's documents, known to the manifest
-        or not ({} when the reviewer is off)."""
+        """Every figure the reviewer's documents name, known to the manifest or not ({} when
+        the reviewer is off). Strict uses are markdown `**Figure <id>**` citations."""
         reviewer = self.ctx.modules.get("reviewer")
         if reviewer is None or not hasattr(reviewer, "figure_uses"):
             return {}
@@ -135,8 +135,8 @@ class FiguresModule(Module):
             placed = uses.get(entry.id)
             if placed:
                 first = placed[0]
-                return (0, doc_order.get(first["address"], len(doc_order)), first["number"],
-                        index)
+                return (0, doc_order.get(first["address"], len(doc_order)),
+                        first.get("order", 0), index)
             return (1, 0, 0, index)
         return [e for _i, e in sorted(enumerate(entries), key=key)]
 
@@ -272,6 +272,8 @@ class FiguresModule(Module):
         for fid, uses in sorted(self._all_uses().items()):
             if fid not in known:
                 for use in uses:
+                    if not use.get("strict", True):
+                        continue      # a LaTeX label that is not a manifest id: normal
                     problems.append(f"{use['address']} cites Figure {fid}, which the manifest "
                                     "lacks")
         return problems

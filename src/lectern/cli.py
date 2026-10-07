@@ -56,6 +56,14 @@ def _print_threads(data: dict) -> None:
     for t in data["threads"]:
         status = ("waiting on " + ", ".join(t["waiting_on"])) if t["waiting_on"] else t["state"]
         print(f"{t['thread_id']}  {status}  {t['header']}  ({t['file']})")
+        source = t.get("source")
+        if source:
+            lines = ""
+            if source.get("line_start"):
+                lines = f":{source['line_start']}"
+                if source.get("line_end") and source["line_end"] != source["line_start"]:
+                    lines += f"-{source['line_end']}"
+            print(f"    at {source['path']}{lines}")
         if t["entries"]:
             last = t["entries"][-1]
             print(f"    {last['speaker']}: {' '.join(last['text'].split())[:100]}")

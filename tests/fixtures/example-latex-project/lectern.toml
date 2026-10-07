@@ -1,0 +1,31 @@
+[project]
+title = "Lake ice onset study (LaTeX)"
+plugins = ".lectern/plugins"
+
+[people.AB]
+name = "A. Researcher"
+role = "reviewer"
+
+[people.AI]
+name = "Assistant"
+role = "agent"
+
+[roots]
+project = "."
+figures = "figures"
+
+[modules.reviewer]
+enabled = true
+reader = "latex-documents"
+main = "main.tex"
+split = "file"
+notes = ["todo", "textcolor:red"]
+
+[modules.reviewer.meta]
+reader = "status-table"
+source = "status.md"
+
+[modules.figures]
+enabled = true
+manifest = "figures/manifest.md"
+scan = ["figures:"]

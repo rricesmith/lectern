@@ -1,0 +1,31 @@
+\chapter{Station details}
+\label{app:stations}
+
+Each station was visited twice a season. The visits are listed below.
+
+\begin{description}
+  \item[Autumn visit] cleaning the lens and checking the mast;
+  \item[Winter visit] replacing the battery.
+\end{description}
+
+The station code is printed on the mast, for example \verb|ST-04|, and the configuration file
+of that station reads:
+\begin{verbatim}
+station = ST-04
+interval = 60
+\end{verbatim}
+
+Readings were cross-checked against \citet[p.~12]{survey_2004} and against a source missing
+from the bibliography \citep{missing_key}. The cross-check uses the score of \autoref{sec:score};
+see also Section~\ref{sec:nowhere}.
+
+\begin{note}
+The 2023 season was shortened by a power failure.
+\end{note}
+
+\SI{12}{\volt} batteries were used throughout.
+
+\begin{tabular}{ll}
+  mast & 2 m \\
+  lens & wide & heated \\
+\end{tabular}

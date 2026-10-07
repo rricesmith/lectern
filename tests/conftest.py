@@ -84,3 +84,10 @@ def example_project(tmp_path) -> Path:
     dest = tmp_path / "example-project"
     shutil.copytree(FIXTURES / "example-project", dest)
     return dest
+
+
+@pytest.fixture
+def example_latex_project(tmp_path) -> Path:
+    dest = tmp_path / "example-latex-project"
+    shutil.copytree(FIXTURES / "example-latex-project", dest)
+    return dest

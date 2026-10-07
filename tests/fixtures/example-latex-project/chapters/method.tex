@@ -1,0 +1,51 @@
+\chapter{Method}
+\label{ch:method}
+
+Each station is a weatherproof camera on a short mast, aimed across the lake so that the far
+shore sits near the top of the frame. The layout of the stations is shown in
+Figure~\ref{fig:camera-map}.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{maps/sites}
+  \caption{Map of the camera sites, with the reference lake marked at $x_0$.}
+  \label{fig:camera-map}
+\end{figure}
+
+Photographs are taken on the hour from the first of October to the end of January. A
+classifier labels every image as open water, partial ice, full ice, or unusable; unusable
+images are those with fog, snow on the lens, or darkness.
+
+\section{The ice score}
+\label{sec:score}
+
+The score for each image is the fraction of the visible surface that the classifier marks as
+ice:
+\begin{equation}
+  \score{ice} = \frac{A_{\mathrm{ice}}}{A_{\mathrm{visible}}},
+  \label{eq:score}
+\end{equation}
+and an image counts as full ice when \eqref{eq:score} exceeds 0.9. The classes and their score
+ranges are listed in Table~\ref{tab:classes}.
+
+\input{chapters/method-table}
+
+The two thresholds were chosen before looking at the onset dates. Moving either threshold by a
+small amount shifts individual onset dates by at most one day, which is below the resolution we
+claim.
+
+\section{The onset rule}
+\label{sec:onset-rule}
+
+The onset date is the first day on which every usable image is labelled full ice, provided the
+same holds for the following two days:
+\begin{align}
+  d_{\onset} &= \min\{d : f(d) = f(d+1) = f(d+2) = 1\} \label{eq:onset} \\
+  f(d) &= \prod_{i \in d} [\score{i} > 0.9] \nonumber
+\end{align}
+A single day of full ice followed by open water is recorded as a short freeze, not as onset.
+\textcolor{red}{Check the two-day rule against the 2019 report.}
+
+Two stations lost power for part of one winter. For those gaps we report no onset date at all
+rather than filling them from nearby lakes, because nearby lakes can freeze on quite different
+days.
