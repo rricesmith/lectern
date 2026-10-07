@@ -3,6 +3,34 @@
 Known follow-ups from the P1 reviews, not yet scheduled. Newest phase first. Each item names where the
 problem is and the proposed fix. Promote an item into a phase plan when it is picked up.
 
+## From P4 LaTeX documents (2026-10-05)
+
+### Deferred by the spec (§15)
+
+- **Source lines for markdown blocks.** A markdown thread's `source` gives its file only.
+- **Matching figures to manifest entries by graphics path**, not only by `\label{fig:<id>}`.
+- **`\import`, `\subimport`, `\subfile`, and the unbraced `\input file`.**
+- **Theorem-like environments declared by `\newtheorem`**, with their numbers; they render as
+  unknown environments (labelled boxes) meanwhile.
+- **Commentable subfigure captions** (a figure's own caption is commentable; a subcaption is not).
+- **Citation text in a bibliography style** (author–year) instead of keys; reading `.bbl` files.
+- **SyncTeX, or a PDF pane.**
+
+### Found while planning
+
+- **Text inside a figure environment is dropped** with a check note (spec §5.1), so a "figure"
+  that is a tabular or a quotation shows nothing. Render a figure body that holds no
+  `\includegraphics` as a block inside the slot.
+- **A user environment that wraps a float** (`\newenvironment{myfig}{\begin{figure}}{\end{figure}}`)
+  is not supported: the float's body is collected up to a literal `\end{figure}`, which never
+  comes, so the rest of that file is lost (and reported). Expand user environments before
+  collecting a float's body.
+- **The adopting project's browser parity check fails 6 content-dependent checks at HEAD**
+  ((2h), (2d), (3a)–(3e)): its content currently has no proposed decision and no placed manifest
+  figure. Make those checks skip, as (t) now does, when the project lacks what they need.
+- **`tests/test_http.py::test_write_guards` flaked once** (status `None`: the connection was
+  dropped) during the P4 prototype runs; it passed on every rerun.
+
 ## From P3 figures (2026-09-27)
 
 ### Backlog

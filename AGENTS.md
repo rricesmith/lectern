@@ -8,10 +8,10 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
 ## Where things stand
 
 The design is `docs/specs/2026-09-24-architecture.md`; its §13 lists the phases. P1 (core +
-`reviewer`), P2 (`checkpoints` + home page) and P3 (`figures`) have shipped. P4 (LaTeX documents,
+`reviewer`), P2 (`checkpoints` + home page) and P3 (`figures`) and P4 (LaTeX documents,
 spec `docs/specs/2026-10-05-p4-latex-documents-design.md`, plan
-`docs/plans/2026-10-05-p4-latex-documents.md`) is next, then P5 (`artifacts`) and P6 (the
-`questions` add-on, off by default). Update this paragraph when a phase lands.
+`docs/plans/2026-10-05-p4-latex-documents.md`) have shipped. P5 (`artifacts`) and P6 (the
+`questions` add-on, off by default) are next. Update this paragraph when a phase lands.
 
 Work moves spec → plan → code: a phase gets a design spec in `docs/specs/` and an implementation
 plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled live in
@@ -27,14 +27,19 @@ plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled li
     `cli.py`, `http/` (server + routes).
   - `threads/` — thread format, anchors, markdown store, service.
   - `modules/` — one package per module, each with a `static/` holding its `view.js`:
-    `reviewer/` (documents, math/cite protection, figure slots), `checkpoints/` (records, home
+    `reviewer/` (documents, math/cite protection, figure slots), `reviewer/latex/` (the `latex-documents` reader: `lexer.py`, `macros.py`,
+    `mathenv.py` (display math for KaTeX), `convert.py` (the engine), `handlers.py` (what each
+    command and environment does), `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`,
+    `sources.py`, `reader.py`), `checkpoints/` (records, home
     card), `figures/` (manifest, image resolution).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
   - `web/` — shell, home page, API client, thread panel, shared text layer `text.js`, anchors
     mirror, figure slot and card renderer `figure.js`, KaTeX glue `math.js`, theme, vendored
     KaTeX.
-- `tests/` — pytest, hermetic. `tests/fixtures/example-project/` is the generic example project.
+- `tests/` — pytest, hermetic. `tests/fixtures/example-project/` is the generic example project;
+  `tests/fixtures/example-latex-project/` is the LaTeX example project (the same invented study, as
+  a report-class LaTeX project).
 - `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`).
 - `docs/specs/` — design specs; `docs/plans/` — implementation plans; `docs/api.md` — API + CLI;
   `docs/backlog.md` — unscheduled follow-ups.
@@ -44,6 +49,7 @@ plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled li
     python -m pip install -e ".[dev]"
     python -m pytest
     python tests/browser/run_check.py      # after any change under web/ or a module's static/
+    python tests/browser/run_check.py --example latex   # the LaTeX example, same rule
 
 The hermetic suite must be green after every change. JS tests need `node` (22+); they fail, never
 skip, when it is missing.
@@ -77,6 +83,10 @@ Never point a development run at an adopting project's own files.
 - KaTeX renders with `output: "html"` only; anchor text excludes rendered math, so selection
   offsets and server-side block text agree.
 - Never call `scrollIntoView` in the front end; scroll the specific pane (`scrollToCenter`).
+- Every `[data-pid]` element in the reviewer is a commentable block. Markup that points at a
+  block uses `data-target-pid` / `data-target-fid`.
+- Never name a file after a Windows device (`aux`, `con`, `prn`, `nul`, `com1`…, `lpt1`…, with
+  any extension): git on Windows cannot index it.
 - When a route or command changes, update `docs/api.md`; when an agent action changes, update its
   section in `templates/`.
 
@@ -93,10 +103,16 @@ or curly quotes.
   `__init__(self, ctx, options, where)` validates its options with `plugins.read_options`.
   Built-ins are listed in `plugins._builtin_classes()`; a project adds its own in a `*.py` file
   under the directory named by `[project] plugins`.
+- A document reader may define `guide_rows()` (the agent guide's file-map rows) and
+  `source_format` (`"latex"` selects the guide's LaTeX variants); the LaTeX reader's handler tables
+  are its `COMMANDS` and `ENVIRONMENTS` class attributes, which a plugin subclass may extend.
 - Module: subclass `modules.base.Module`, decorate with `@module`, set `name`, `title`,
   `default_enabled`, `static_dir` (holding `view.js`), implement `items()` and `item(id)`.
   Optional: `owes()` (entries for `lectern status`), `home_card()` (a card for the home page),
-  `routes()`, `check()`. The name `home` is reserved. A card is drawn from its generic `rows`
+  `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines,
+  P4 spec §6; the thread `source` field is null for a module without it) and
+  `source_locators(item_ids)` (the same for many items at once, returning
+  `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is reserved. A card is drawn from its generic `rows`
   unless the module's `view.js` exports `async homeCard(el, card, ctx)`, which may return
   thread-panel hooks (`threadTargets`, `locate`, `orderKey`, `selectionAnchor`, `reveal`).
 - Dates written into records come from `modules/checkpoints/records.today()`; tests patch it.

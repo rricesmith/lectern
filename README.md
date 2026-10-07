@@ -9,15 +9,22 @@ page opens on the latest one, with who owes what. The human reads it, comments o
 acknowledges it and approves or rejects each proposed decision; `lectern status` tells an agent
 what it owes as a result.
 
+Documents are markdown or LaTeX. For LaTeX, `lectern init --format latex` points the reviewer at
+the main file; lectern renders it for review (it never compiles), numbers headings, figures,
+tables and equations (from the last compile's `.aux` when it is up to date), resolves references
+and citations, and tells an agent which source lines a comment is about.
+
 A project can also enable a `figures` module: a manifest of the project's figures (a reference
-image, candidates, and a final pick), cited from documents as `**Figure <id>**`. Comments on a
-figure are threads like any other; an agent updates the manifest, never the images themselves.
+image, candidates, and a final pick), cited from documents as `**Figure <id>**` (markdown) or by
+`\label{fig:<id>}` (LaTeX). Comments on a figure are threads like any other; an agent updates the
+manifest, never the images themselves.
 
 ## Quick start
 
     pip install -e <path-to-lectern>
     cd <your project>
-    python -m lectern init        # writes lectern.toml and LECTERN.md (never overwrites)
+    python -m lectern init        # writes lectern.toml and LECTERN.md (never overwrites);
+                                  # --format latex for a LaTeX project
     python -m lectern check       # validates the config, readers and paths
     python -m lectern serve --open
 

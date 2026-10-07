@@ -19,15 +19,19 @@ JSON `{"error": "message"}`.
 | `GET /api/project` | `{name, title, reviewer, people: [{key, name, role}], modules: [{name, title}]}` |
 | `GET /api/status` | who owes what: `{people: [{key, name, role, owes: [{kind, what, address, count?, n?}]}]}` |
 | `GET /api/home` | `{status, cards: [card]}`: the status above plus one card per enabled module that has one, in nav order |
-| `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` |
-| `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, module, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text}], figures: [...]}`) |
+| `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` (badge kinds: `open-threads`, `pending-decisions`, `notes`) |
+| `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, module, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text, source?, in_figure?}], figures: [...]}`; see "LaTeX documents" for `source`, `in_figure` and the LaTeX slots) |
 | `GET /api/threads?target=A&target=B&waiting_on=P&state=open\|resolved\|all` | `{threads: [Thread], targets: [{address, file, sha}]}` (no `target`: every item of every module) |
 | `GET /files/<root>/<path>` | a file inside a configured root (containment checked after resolving links) |
 | `GET /`, `/web/...`, `/modules/<name>/...` | the shell and module assets |
 
 Thread: `{thread_id, address, index, header, anchor, entries: [{speaker, text, verdict?}],
-state, archived, pending, waiting_on: [person], file, sha}`. `thread_id` is `module/item#N`
-for live threads and `module/item#aN` for archived (read-only) ones.
+state, archived, pending, waiting_on: [person], file, sha, source}`. `thread_id` is
+`module/item#N` for live threads and `module/item#aN` for archived (read-only) ones. `source` is
+where the thread points in the sources now, `{path, line_start, line_end}`, or null for a module
+that cannot say: the reviewer resolves the anchor against the current blocks (the block its quote
+is found in, else the block its pid names, else the whole item). Markdown documents give their
+file with null lines; a LaTeX block gives its lines.
 
 ## Writes
 
@@ -91,7 +95,8 @@ relative to the project root that exist inside a configured file root.
 ## Figures
 
 The `figures` module reads a manifest of the project's figures (format:
-`docs/specs/2026-09-26-p3-figures-design.md` §2), cited from documents as `**Figure <id>**`.
+`docs/specs/2026-09-26-p3-figures-design.md` §2), cited from markdown documents as
+`**Figure <id>**` and from LaTeX ones by `\label{fig:<id>}` in the figure environment.
 `GET /api/figures/items` lists summary items; `GET /api/figures/items/<id>` returns the full item.
 
 **Resolved image:** `{root, path, note, note_html, name, src | null, svg_src | null,
@@ -103,7 +108,8 @@ string; it is still listed.
 **Summary item:**
 
 ```
-{address, module: "figures", id, title, status, key, used_in: [{address, title, number}],
+{address, module: "figures", id, title, status, key,
+ used_in: [{address, title, number, order, strict}],
  thumb: {reference: image | null, current: image | null}, problems: n, badges}
 ```
 
@@ -115,15 +121,46 @@ string; it is still listed.
  reference: [image], candidates: [image], final: image | null,
  current: {mode: "final" | "candidates" | "to-make", images: [image]},
  made_by, to_make, notes,            # rendered html strings, or null
- used_in: [{address, title, number}], problems: [str]}
+ used_in: [{address, title, number, order, strict}], problems: [str]}
 ```
 
-`used_in` is derived, never written: the reviewer module (when enabled) reports which documents'
-figure lists cite each id, with the slot number there.
+`used_in` is derived, never written: the reviewer module (when enabled) reports which documents
+cite each id, with the figure's number there (an integer for markdown, a string such as `"3.2"`
+for LaTeX) and its `order` among the document's figures. A `strict` use (markdown
+`**Figure <id>**`) of an id the manifest lacks is a `check` problem; a LaTeX label that is not a
+manifest id is normal.
 
 | Request | Returns |
 |---|---|
 | `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; stops after listing 5000 unclaimed images, with `truncated: true` past the cap) |
+
+## LaTeX documents
+
+With `reader = "latex-documents"` (spec `docs/specs/2026-10-05-p4-latex-documents-design.md`), the
+reviewer's item has the same shape, with these additions:
+
+- **Blocks** carry `source: {path, line_start, line_end}` (project-relative path; 1-based,
+  inclusive lines) and, for a figure caption, `in_figure: <fid>` (the view draws the caption inside
+  its figure, not on its own). `text` is what the browser's text layer reads: rendered math
+  contributes nothing.
+- **References** in block HTML are `<a class="ref" href="#/reviewer/<item>"
+  data-target-pid|data-target-fid="…">3.2</a>`; an unresolved one is
+  `<span class="ref unresolved">??</span>`. Citations are `<span class="cite" data-key="k1,k2"
+  title="Surname et al. (Year). Title.">[k1, k2]</span>` (`cite missing` for a key in no .bib).
+- **Figure slots** of a LaTeX document carry `number` (a string, `"3.2 (continued)"` for a
+  continued float, null for a figure without a caption), `order`, `caption_pid`, `at_start`
+  (drawn before the item's first block) and `source`. Besides the existing kinds a slot may be
+  `panels`:
+
+```
+{fid, number, kind: "panels", kind_of: "figure", caption_html, caption_pid, after_pid, at_start,
+ order, source, panels: [{letter | null, src | null, name, wanted, caption_html | null,
+                          error | null, href | null}]}
+```
+
+  A panel with no `src` is shown as an error tile; `href`, when set, links a file the browser
+  cannot show inline (a PDF).
+- **Item summaries** carry a `{kind: "notes", count}` badge for the note markers in the item.
 
 ## CLI
 
@@ -132,10 +169,10 @@ holding `lectern.toml`; for `init`, the current directory).
 
 | Command | Does |
 |---|---|
-| `lectern init` | write `lectern.toml` and `LECTERN.md` if absent; never overwrites |
+| `lectern init [--format markdown\|latex] [--main FILE]` | write `lectern.toml` and `LECTERN.md` if absent; never overwrites. `--format latex` writes a LaTeX reviewer (`--main`: the main file; default: the only `*.tex` file there with `\documentclass`) |
 | `lectern serve [--port N] [--open]` | run the server (default port 8765) |
 | `lectern check` | validate config, readers, paths and links; exit 1 on problems |
-| `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object |
+| `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object; the text output adds `at <path>[:<lines>]` under each thread with a source |
 | `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply or give a verdict |
 | `lectern comment ADDRESS --as P --text T [--pid PID [--quote Q]] [--header H] [--sha SHA] [--json]` | start a thread |
 | `lectern status [--json]` | who owes what (`--json`: the `/api/status` object) |
