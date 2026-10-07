@@ -129,6 +129,19 @@ From the final review (2026-10-07), by the plan task that wrote the code:
   document. No markdown content uses them today; if a markdown project objects, scope them with
   an item `format` field.
 
+From the re-review of the final fix wave (2026-10-07):
+
+- **`tables._covered` recurses outside the nesting limit**: a covered cell under a `\multirow`
+  holding ~1,500 nested `\multicolumn{1}{c}{…}` raises `RecursionError`. The build-level catch
+  keeps it from a 500, but the whole document goes blank. Unwrap `\multicolumn` in a loop.
+- **A failed parse is noisy**: it is not cached, so a deterministic failure (e.g. a
+  `RecursionError`) is re-parsed on every call; with no items, `lectern check` lists every
+  reviewer thread file as an orphan, burying the one real problem; and the backstop's `OSError`
+  message does not name the file. Cache a failed parse on its stat signature (retry only an
+  `OSError`), skip the orphan check when the reader reports a failed parse, and name the file.
+- **Test helpers shared across test modules**: `tests/test_latex_refs.py` imports `KATEX_DRIVER`
+  and `katex_source` from other test modules. Move them into `tests/latexkit.py`.
+
 ## From P3 figures (2026-09-27)
 
 ### Backlog
