@@ -149,13 +149,14 @@ reviewer's item has the same shape, with these additions:
   title="Surname et al. (Year). Title.">[k1, k2]</span>` (`cite missing` for a key in no .bib).
 - **Figure slots** of a LaTeX document carry `number` (a string, `"3.2 (continued)"` for a
   continued float, null for a figure without a caption), `order`, `caption_pid`, `at_start`
-  (drawn before the item's first block) and `source`. Besides the existing kinds a slot may be
-  `panels`:
+  (drawn before the item's first block), `source` and `parsed: true`. Besides the existing kinds
+  a slot may be `panels`:
 
 ```
-{fid, number, kind: "panels", kind_of: "figure", caption_html, caption_pid, after_pid, at_start,
- order, source, panels: [{letter | null, src | null, name, wanted, caption_html | null,
-                          error | null, href | null}]}
+{fid, number, kind: "panels", kind_of: "figure", parsed: true, caption_html, caption_pid,
+ after_pid, at_start, order, source,
+ panels: [{letter | null, src | null, name, wanted, caption_html | null, error | null,
+           href | null}]}
 ```
 
   A panel with no `src` is shown as an error tile; `href`, when set, links a file the browser
@@ -171,7 +172,7 @@ holding `lectern.toml`; for `init`, the current directory).
 |---|---|
 | `lectern init [--format markdown\|latex] [--main FILE]` | write `lectern.toml` and `LECTERN.md` if absent; never overwrites. `--format latex` writes a LaTeX reviewer (`--main`: the main file; default: the only `*.tex` file there with `\documentclass`) |
 | `lectern serve [--port N] [--open]` | run the server (default port 8765) |
-| `lectern check` | validate config, readers, paths and links; exit 1 on problems |
+| `lectern check` | validate config, readers, paths and links; exit 1 on problems. Also reports a thread file that a module's `live` pattern matches but whose item no longer exists (its threads are not shown; skipped for `{stem}` patterns), and each problem the document reader reports itself (LaTeX: a stale `.aux`, unresolved references, cite keys in no `.bib`, text inside a figure environment, tables shown as source, unknown commands and environments, …) |
 | `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object; the text output adds `at <path>[:<lines>]` under each thread with a source |
 | `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply or give a verdict |
 | `lectern comment ADDRESS --as P --text T [--pid PID [--quote Q]] [--header H] [--sha SHA] [--json]` | start a thread |

@@ -8,8 +8,8 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
 ## Where things stand
 
 The design is `docs/specs/2026-09-24-architecture.md`; its §13 lists the phases. P1 (core +
-`reviewer`), P2 (`checkpoints` + home page) and P3 (`figures`) and P4 (LaTeX documents,
-spec `docs/specs/2026-10-05-p4-latex-documents-design.md`, plan
+`reviewer`), P2 (`checkpoints` + home page), P3 (`figures`) and P4 (LaTeX documents, spec
+`docs/specs/2026-10-05-p4-latex-documents-design.md`, plan
 `docs/plans/2026-10-05-p4-latex-documents.md`) have shipped. P5 (`artifacts`) and P6 (the
 `questions` add-on, off by default) are next. Update this paragraph when a phase lands.
 
@@ -27,11 +27,11 @@ plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled li
     `cli.py`, `http/` (server + routes).
   - `threads/` — thread format, anchors, markdown store, service.
   - `modules/` — one package per module, each with a `static/` holding its `view.js`:
-    `reviewer/` (documents, math/cite protection, figure slots), `reviewer/latex/` (the `latex-documents` reader: `lexer.py`, `macros.py`,
-    `mathenv.py` (display math for KaTeX), `convert.py` (the engine), `handlers.py` (what each
-    command and environment does), `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`,
-    `sources.py`, `reader.py`), `checkpoints/` (records, home
-    card), `figures/` (manifest, image resolution).
+    `reviewer/` (documents, math/cite protection, figure slots), `reviewer/latex/` (the
+    `latex-documents` reader: `lexer.py`, `macros.py`, `mathenv.py` (display math for KaTeX),
+    `convert.py` (the engine), `handlers.py` (what each command and environment does),
+    `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
+    `checkpoints/` (records, home card), `figures/` (manifest, image resolution).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
   - `web/` — shell, home page, API client, thread panel, shared text layer `text.js`, anchors
@@ -112,9 +112,10 @@ or curly quotes.
   `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines,
   P4 spec §6; the thread `source` field is null for a module without it) and
   `source_locators(item_ids)` (the same for many items at once, returning
-  `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is reserved. A card is drawn from its generic `rows`
-  unless the module's `view.js` exports `async homeCard(el, card, ctx)`, which may return
-  thread-panel hooks (`threadTargets`, `locate`, `orderKey`, `selectionAnchor`, `reveal`).
+  `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is
+  reserved. A card is drawn from its generic `rows` unless the module's `view.js` exports
+  `async homeCard(el, card, ctx)`, which may return thread-panel hooks (`threadTargets`,
+  `locate`, `orderKey`, `selectionAnchor`, `reveal`).
 - Dates written into records come from `modules/checkpoints/records.today()`; tests patch it.
 
 ## Renaming

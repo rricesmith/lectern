@@ -15,8 +15,10 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
 - **Commentable subfigure captions** (a figure's own caption is commentable; a subcaption is not).
 - **Citation text in a bibliography style** (author–year) instead of keys; reading `.bbl` files.
 - **SyncTeX, or a PDF pane.**
+- **Live refresh on file change** (architecture §8, later add-ons): the page shows an edit to the
+  sources on the next load only.
 
-### Found while planning
+### Found during P4
 
 - **Text inside a figure environment is dropped** with a check note (spec §5.1), so a "figure"
   that is a tabular or a quotation shows nothing. Render a figure body that holds no
@@ -30,6 +32,102 @@ problem is and the proposed fix. Promote an item into a phase plan when it is pi
   figure. Make those checks skip, as (t) now does, when the project lacks what they need.
 - **`tests/test_http.py::test_write_guards` flaked once** (status `None`: the connection was
   dropped) during the P4 prototype runs; it passed on every rerun.
+
+From the final review (2026-10-07), by the plan task that wrote the code:
+
+- **An unclosed verbatim environment swallows the rest of its file silently** (Task 1).
+  `lexer.tokenize` takes everything after `\begin{verbatim}` (or `lstlisting`, `minted`,
+  `comment`) to the file's end when no `\end{…}` follows, and §4.1 wants a `check` problem. Flag
+  the token as unclosed and have `Converter.verbatim` report it with file:line.
+- **`detokenize` loses `\verb*` and the delimiter** (Task 1). A `VERB` token keeps only its body,
+  so the raw rendering of `\verb*+a|b+` reads `\verb|a|b|`. Keep the star and the delimiter on
+  the token and write them back.
+- **A raw `\url` / `\href` argument after a line end is not read raw** (Task 1). The lexer looks
+  for the `{` of a `RAW_ARG_COMMANDS` argument on the same line only, so a `%` in a URL on the next
+  line starts a comment. Skip one line end and the blanks after it, as TeX does.
+- **`mathenv.split_rows` matches `\begin` / `\end` without a word boundary and ignores `\\*`**
+  (Task 2): a macro named `\endpoint` shifts the environment count, and a `\\*` row end leaves
+  its `*` at the start of the next row. Match `\begin{` / `\end{` only, and take an optional `*`
+  with the `\\`.
+- **`.bib` author edge cases** (Task 3). `bib.describe` takes "and others" for a surname and the
+  last word of a brace-grouped corporate author (`{Lake Survey Office}`) for its name, and keeps
+  the backslash of a literal `\&`; `bib.parse` misreads an entry whose `(…)` delimiters hold a
+  stray parenthesis. Write "et al." for "and others", keep a fully braced author whole, decode
+  `\&`, and match the entry's own closing delimiter.
+- **The message for an extensionless graphic has an empty suffix** (Task 3):
+  `graphics.resolve_panel` says " with no browser-viewable SVG, PNG or JPG beside it" for a file
+  found without an extension. Say "a file with no extension" there.
+- **References to footnotes and `\refstepcounter` targets render `span.ref`, not `a.ref`**
+  (Task 4): their `Numbered.node` is None at the top level, so `ref_link` has no item to link.
+  Point them at the paragraph block that holds them once it exists.
+- **`\nameref` renders the number** (Task 4): `render_ref` treats it as `\ref`. Render the
+  target's title (a heading's text, a caption's).
+- **Unsupported macros are silent in `expand_all`** (Task 4): a `\def` with delimited parameters
+  used in math, a label or a path is left unexpanded without a `check` problem, unlike in text.
+  Report it as `expand()` does.
+- **An unclosed `{` or environment in the preamble is silent** (Task 4): `reader._build` resets
+  the converter's frames and environments after the preamble without `close_since`. Report what
+  the preamble left open, as the body does.
+- **An unknown environment wrapping `\chapter` in chapter or section mode** (Task 4) is a
+  container, so the heading inside it renders as bold text and starts no item. Let an unknown
+  environment holding a split-level heading be transparent, or report it.
+- **`\end` inside an argument ends the environment silently** (Task 4):
+  `\textbf{x \end{itemize}}` ends a list opened outside the argument with no `check` problem.
+  Refuse an `\end` whose environment was opened outside the current argument, and report it.
+- **A declaration in a list item does not reach a nested list, and a stray `<br>` precedes it**
+  (Task 4): the nested container reopens no tags of the outer list, and its `par()` writes a line
+  break first. Reopen the enclosing item's tags in a nested container; write no break before a
+  block.
+- **An empty `<b></b>` in a `<ul>`** (Task 4) for a declaration before the first `\item`. Emit no
+  tag into a list sink outside an item.
+- **Tags opened outside an inner environment can be lost** (Task 4, malformed input): when a
+  group closes while an inner container's sink is current (`\todo{ \begin{enumerate} …` never
+  closed), `pop_frame` writes the close tags only into the current sink, so the outer `<span>`
+  stays open. Write each tag's close into its own sink when that sink is open. The fuzz test's
+  fixed seed does not reach it; about one mutation in a thousand at other seeds does.
+- **A figure inside a top-level `render_inline` context flushes late** (Task 4): a figure in a
+  footnote is placed at the next top-level block, so its `after_pid` can be a later paragraph.
+  Flush pending slots when the paragraph that holds the context ends.
+- **A longtable that falls back to source keeps its number but shows no caption** (Task 5, §5.3):
+  `tables.convert` returns only the `pre.tex-raw`. Render the caption rows before the source.
+- **The stray-`&` message blames braces or `\input` when an unknown environment holds the `&`**
+  (Task 5), e.g. a `tblr` inside a cell. Name the environment when one holds it.
+- **Early macro expansion freezes a `\renewcommand` inside a tabular** (Task 5): `tables.convert`
+  expands every user macro before splitting rows, with the definitions in force before the
+  table, so a redefinition in the body never reaches the rows after it. Expand row by row, or
+  only the macros whose bodies hold `&` or `\\`.
+- **Rows from an `\input` file** (Task 5) fall back to source when they hold `&`, and a
+  single-column table's rows from one still collapse into one cell silently. Splice the
+  `\input`'s tokens into the body before splitting rows.
+- **Figures with several captions** (Task 5): the second `\caption` is reported and not shown.
+  Show one caption block per caption.
+- **No test of a junction or symlink root for "compared by resolved file"** (Task 6, §17.2): the
+  Final-mismatch test reaches the image through two roots of one tree. Add one through a junction
+  root (`make_junction` in `tests/test_figures_module.py`).
+- **A cold CLI listing parses markdown documents to learn they carry no lines** (Task 6):
+  `source_locators` loads each markdown document to answer `{path, null, null}`. Use the reader's
+  `source_format` to skip the load.
+- **No test of the per-anchor fallback** (Task 6): `ThreadService._add_sources` with a module that
+  has only `source_location` is untested. Add a module with only that hook to a test.
+- **Light-theme `lightgray` is `gray` at 1.03:1** (Task 8): `--tc-lightgray` and `--tc-gray` in
+  `view.css` are nearly the same colour. Make them distinct.
+- **The error tile repeats the name** (Task 8) for the missing and outside-root reasons
+  (`<code>x.png</code> missing: x.png`). Drop the name from those reasons.
+- **No test reaches a panel's `wanted`** (Task 8). Assert it in `tests/test_web_latex.py`.
+- **A figure thread target's title escapes its number twice** (found in the fix wave):
+  `figureTargets` builds the title with `slotLabel`, which escapes for markup, and the panel sets
+  it as text, so an `.aux` number holding `<` or `&` reads `&lt;`. Use the plain number there.
+- **`init --main` is ignored with `--format markdown`, and not checked for existence** (Task 9).
+  Refuse `--main` without `--format latex`; report a main file that does not exist.
+- **Browser check (4a) queries every `[data-pid]` on the page** (Task 10). Scope it to
+  `.reviewer .doc`.
+- **For the owner (spec level): `split = "auto"` picks file mode for any body `\input`**, so a
+  single-file article with one `\input{table}` loses its body text (`check` reports it). Proposal:
+  file mode only for `\include`, or only when the body has no text outside its includes.
+- **The LaTeX element styles reach markdown documents** (spec §18): `.prose > h4`, `.prose pre`,
+  `.prose blockquote`, `dl` and `.figure.flash` apply to the same elements in a markdown
+  document. No markdown content uses them today; if a markdown project objects, scope them with
+  an item `format` field.
 
 ## From P3 figures (2026-09-27)
 

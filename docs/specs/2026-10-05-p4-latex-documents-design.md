@@ -704,3 +704,50 @@ thesis. These points changed or were settled there; the plan follows them.
    instead of a fixed time (a long document scrolls longer); (t) skips a project with no owner in
    its meta; (i) asks the panel for a scroll position it can hold; (4e) compares the panels with
    the item's API slot rather than requiring lettered subfigures.
+
+## 18. Amendments while implementing (2026-10-07)
+
+The phase was reviewed against this spec once its code was complete. These points differ from the
+text above, or settle what it left open; the code follows them.
+
+1. **A panel's `src` is the image the browser shows** (§5.2). For a PDF or EPS with an SVG, PNG or
+   JPG beside it, that sibling (SVG first) is the `src`, so a panel has no `svg_src`. A panel with
+   nothing viewable has `src: null` and an `error`, and `href` links the file itself when a figure
+   root holds it (a PDF the browser's own viewer opens). The panel is `{letter | null, src | null,
+   name, wanted, caption_html | null, error | null, href | null}`.
+2. **`order` increases in document order** (§5.2). For LaTeX it counts the figures of the whole
+   project, not of one document, so it also orders figures across documents.
+3. **`\newcounter` is consumed silently** (§4.3), not rendered raw and reported: the declaration
+   shows nothing in LaTeX either. The new counter is never stepped, and `\the<counter>` stays an
+   unknown command.
+4. **Footnotes are plain `n` under chapter numbering** (§4.5), reset each chapter, as in the
+   report class.
+5. **Unbalanced braces and unended environments are closed where their file or the body ends**
+   (§4.1). `check` reports each where it was opened, and what they hold renders normally; only
+   unterminated math renders raw.
+6. **A `\label` inside a heading's title counts as directly following the heading** (§3.2):
+   `\section{Intro\label{sec:intro}}` is the item `intro`. One inside a footnote in the title
+   still names the footnote.
+7. **The expansion limits also apply to `\newenvironment`** (§4.3): a user environment's begin
+   and end code share the macro limits. An `\input` of a file already being read (a cycle) is
+   refused and reported.
+8. **Groups** (§4.2). An environment is a group, and so is every argument converted on its own (a
+   heading's title, a caption, a footnote, an item's label, a link's text, a cite note, a table
+   cell) and a table float: a declaration inside one ends with it.
+9. **A second `\caption` in one figure is reported** (§5.2) and not shown: a figure has one
+   caption block. LaTeX numbers it, so the figures after it keep their numbers.
+10. **Longtable captions are numbered** (§5.3): a longtable outside a table float is a table float
+    of its own, whose `\caption` takes a table number and whose `\label` names it.
+11. **The thread service's batch hook `source_locators(item_ids)`** (§6, §7) returns
+    `{item_id: locate(anchor)}`, so a listing locates each item once rather than once per thread.
+    `source_location(item_id, anchor)` stays the per-anchor hook and the fallback. `status()`
+    asks for no sources: it counts threads and shows no lines.
+12. **The LaTeX element styles also reach markdown documents** (§13): `.prose > h4`, `.prose pre`,
+    `.prose blockquote`, `dl` and `.figure.flash` apply to the same elements in a markdown
+    document. Accepted: no markdown content uses them today. If a markdown project objects, scope
+    them with an item `format` field (a backlog entry).
+13. **No parse takes the reviewer down** (§4.9, §9). Arguments, cells and floats nested more than
+    30 deep render as source and are reported, far below Python's recursion limit. A file that
+    cannot be read (an `\input`, the `.aux`, a `.bib`) is reported like a missing one. A parse
+    that still raises leaves the reader with no items and one `check` problem, so every route
+    still answers.
