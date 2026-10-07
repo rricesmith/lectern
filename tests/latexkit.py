@@ -59,13 +59,19 @@ def bounded(root, body: str = "", *, seconds: float = 30, **kwargs) -> dict:
     "source"}]}]}"""
     reader(root, body, **kwargs)                   # writes the files
     options = {"main": "main.tex", **{k: v for k, v in kwargs.items() if k not in READER_ARGS}}
+    return in_child(CHILD, json.dumps([str(root), options]), seconds=seconds)
+
+
+def in_child(code: str, *args: str, seconds: float = 30):
+    """What Python `code` prints as JSON, run with `args` in a child process that is killed
+    after `seconds`: a parse that never ends fails the test instead of hanging the suite, and
+    one that raises fails it with the child's traceback."""
     env = dict(os.environ)
     paths = [str(Path(lectern.__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]
     env["PYTHONPATH"] = os.pathsep.join(p for p in paths if p)
     try:
-        done = subprocess.run([sys.executable, "-c", CHILD, json.dumps([str(root), options])],
-                              capture_output=True, text=True, encoding="utf-8", env=env,
-                              timeout=seconds)
+        done = subprocess.run([sys.executable, "-c", code, *args], capture_output=True,
+                              text=True, encoding="utf-8", env=env, timeout=seconds)
     except subprocess.TimeoutExpired:
         done = None
     if done is None:

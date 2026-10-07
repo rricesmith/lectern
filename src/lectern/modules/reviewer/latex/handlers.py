@@ -974,17 +974,13 @@ def table_env(conv, tok, name):
     conv.sink.par()
     node = Block("div", "", (tok.src, tok.line), (end_tok.src, end_tok.line),
                  ' class="tex-table"')
-    sink = ContainerSink(conv, "table", tok, node)
     saved = conv.label_target            # the table's number names nothing after it (§4.5)
     conv.floats.append(TableCtx(node))
-    conv.push_sink(sink)
-    try:
-        conv.run_tokens(body)
+    try:                                 # a group: a declaration in it closes inside the block
+        node.inner = conv.render_inline(body, tok, node, kind="table")
     finally:
-        conv.pop_sink()
         conv.floats.pop()
     conv.label_target = saved
-    node.inner = sink.html()
     conv.add_block(node)
 
 

@@ -1,6 +1,6 @@
 import pytest
 
-from latexkit import blocks, bounded, reader
+from latexkit import blocks, bounded, reader, unbalanced
 from lectern.modules.reviewer.latex.tables import TableError, parse_spec
 
 
@@ -76,6 +76,18 @@ def test_a_table_float_has_a_numbered_caption(tmp_path):
     assert table.text.startswith("Table 1 Sizes.")
     assert 'data-target-pid="front-p1">1</a>' in para.html
     assert para.text == "See 1 (Table 1)."
+
+
+def test_a_declaration_in_a_table_float_ends_with_it(tmp_path):
+    """A table float is a group: a declaration at its top level closes inside its block (the
+    final review's fuzz: `<i>` was left open in the div)."""
+    rdr = reader(tmp_path, "\\begin{table}\\itshape\\caption{T.}\\begin{tabular}{l}x\\\\"
+                           "\\end{tabular}\\end{table}\nAfter.")
+    table, para = blocks(rdr)
+    assert table.html.startswith('<div class="tex-table" data-pid="front-p1"><i>'
+                                 '<p class="caption">')
+    assert table.html.endswith("</table></i></div>")
+    assert unbalanced(table.html) == [] and para.html == '<p data-pid="front-p2">After.</p>'
 
 
 def test_longtable_caption_rows(tmp_path):
