@@ -125,7 +125,7 @@ class ReviewerModule(Module):
     def item(self, item_id: str) -> dict:
         item_id, doc, meta = self._find(item_id)
         loaded = self.reader.load(doc) if doc else None
-        if loaded is not None and loaded.stub:
+        if loaded is not None and getattr(loaded, "stub", False):
             loaded = None
         blocks, figures = [], []
         if loaded is not None:
@@ -138,7 +138,7 @@ class ReviewerModule(Module):
             lookup = figures_module.lookup() if figures_module is not None else None
             counters = {"figure": 0, "table": 0}
             for fig in loaded.figures:
-                if fig.panels is not None:
+                if getattr(fig, "panels", None) is not None:
                     entry = source_slot(fig, self.figure_roots, lookup)
                 else:
                     counters[fig.kind] += 1
@@ -148,7 +148,9 @@ class ReviewerModule(Module):
                     entry["open_threads"] = self.ctx.threads.open_count(figures_module,
                                                                         fig.fid)
                 figures.append(entry)
-        title = (meta or {}).get("title") or (loaded.title if loaded else item_id)
+        # A stub is titled as items() titles it: by its reader (from the file name, P4 §3.1).
+        title = (meta or {}).get("title") or (
+            loaded.title if loaded is not None else doc.title if doc is not None else item_id)
         return {
             "address": f"reviewer/{item_id}", "module": "reviewer", "id": item_id,
             "title": str(title), "stub": loaded is None,
@@ -158,11 +160,13 @@ class ReviewerModule(Module):
 
     @staticmethod
     def _block_json(b) -> dict:
+        """A block for the API. The P4 fields are optional on a reader's objects (spec §7), so
+        they are read with defaults here, as everywhere in this module."""
         out = {"pid": b.pid, "tag": b.tag, "html": b.html, "text": b.text}
-        if b.source is not None:
-            out["source"] = b.source
-        if b.in_figure is not None:
-            out["in_figure"] = b.in_figure
+        for key in ("source", "in_figure"):
+            value = getattr(b, key, None)
+            if value is not None:
+                out[key] = value
         return out
 
     def figure_uses(self) -> dict:
@@ -170,9 +174,11 @@ class ReviewerModule(Module):
         names, in document order (P3 spec §4.1, P4 spec §5.2). A markdown `**Figure <id>**`
         entry is a strict use (the manifest must know the id); a captioned LaTeX figure is not
         (its label is a manifest id only when the author makes it one). `number` is the
-        figure's number in that document, `order` its position among the document's figures.
-        Documents are loaded without asking the figures module anything, so the figures module
-        can call this without recursion."""
+        figure's number in that document. `order` increases in document order and only its
+        ordering within one document means anything: a markdown use's is its position among
+        the document's figures and tables, a LaTeX use's counts the figures of the whole
+        project. Documents are loaded without asking the figures module anything, so the
+        figures module can call this without recursion."""
         uses = {}
         for item_id, doc, meta in self._catalog():
             if doc is None:
@@ -184,10 +190,11 @@ class ReviewerModule(Module):
                 if fig.kind != "figure":
                     continue
                 use = {"address": f"reviewer/{item_id}", "title": f"{item_id} {title}"}
-                if fig.panels is not None:
-                    if fig.number is not None:
+                if getattr(fig, "panels", None) is not None:
+                    if getattr(fig, "number", None) is not None:
                         uses.setdefault(fig.fid, []).append(
-                            dict(use, number=fig.number, order=fig.order, strict=False))
+                            dict(use, number=fig.number, order=getattr(fig, "order", 0),
+                                 strict=False))
                     continue
                 number += 1
                 if fig.named:
@@ -195,34 +202,52 @@ class ReviewerModule(Module):
                         dict(use, number=number, order=order, strict=True))
         return uses
 
+    # -- source locations (P4 spec §6) ------------------------------------------------------
     def source_location(self, item_id: str, anchor) -> dict | None:
         """Where a thread on reviewer/<item_id> points in the sources (P4 spec §6): the block
         its anchor resolves to now, else the block its pid names, else the whole item (its file
-        and the item's first and last lines). Markdown blocks carry no lines yet, so a
-        markdown item gives its file alone."""
-        try:
-            _id, doc, _meta = self._find(item_id)
-        except NotFound:
-            return None
-        if doc is None:
-            return None
-        loaded = self.reader.load(doc)
+        and the item's first and last lines in it). Markdown blocks carry no lines yet, so a
+        markdown item gives its file alone. `anchor` is a thread anchor as the thread service's
+        `clean_anchor` returns it, or None. None for an item with no document."""
+        locate = self.source_locators([item_id]).get(item_id)
+        return locate(anchor) if locate is not None else None
+
+    def source_locators(self, item_ids) -> dict:
+        """{item id: locate(anchor)} for each of `item_ids` that has a document: the batch form
+        of source_location, which the thread service uses to locate a whole listing. One pass
+        over the reader's documents (sources need no meta), and each document loaded once."""
+        wanted, documents = set(item_ids), {}
+        for doc in self.reader.entries():
+            if doc.id in wanted:
+                documents.setdefault(doc.id, doc)
+        return {item_id: self._locator(doc) for item_id, doc in documents.items()}
+
+    def _locator(self, doc):
+        """locate(anchor) -> {path, line_start, line_end} for one document, loaded here once.
+        The whole item is its own file with the first and last lines of its blocks in that
+        file; with no such block (a stub, a markdown document, an item whose text all comes
+        from the files it inputs) it is that file with null lines, never one file's name with
+        another file's lines."""
         path = self._rel(doc.source)
-        lined = [b for b in loaded.blocks if b.source is not None]
-        if not lined:
-            return {"path": path, "line_start": None, "line_end": None}
-        anchor = anchor or {}
-        pid = anchor.get("pid")
-        if anchor.get("quote"):
-            res = resolve_anchor(anchor, [(b.pid, b.text) for b in loaded.blocks])
-            pid = res.pid or pid
-        block = next((b for b in lined if b.pid == pid), None)
-        if block is not None:
-            return dict(block.source)
-        same = [b.source for b in lined if b.source["path"] == path] or \
-            [b.source for b in lined]
-        return {"path": same[0]["path"], "line_start": min(s["line_start"] for s in same),
-                "line_end": max(s["line_end"] for s in same)}
+        blocks = self.reader.load(doc).blocks
+        lined = {b.pid: source for b in blocks
+                 if (source := getattr(b, "source", None)) is not None}
+        own = [s for s in lined.values() if s.get("path") == path
+               and isinstance(s.get("line_start"), int) and isinstance(s.get("line_end"), int)]
+        whole = {"path": path,
+                 "line_start": min(s["line_start"] for s in own) if own else None,
+                 "line_end": max(s["line_end"] for s in own) if own else None}
+        if not lined:         # the reader gives no lines: no anchor needs resolving
+            return lambda anchor: dict(whole)
+        texts = [(b.pid, b.text) for b in blocks]
+
+        def locate(anchor):
+            anchor = anchor or {}
+            pid = anchor.get("pid")
+            if anchor.get("quote"):
+                pid = resolve_anchor(anchor, texts).pid or pid
+            return dict(lined.get(pid, whole))
+        return locate
 
     def home_card(self) -> dict:
         """One row per document: its status and open-thread badge."""
@@ -241,15 +266,17 @@ class ReviewerModule(Module):
             if doc is None:
                 continue
             for fig in self.reader.load(doc).figures:
-                if fig.panels is None:
+                if getattr(fig, "panels", None) is None:
                     continue
-                where = (f"{fig.source['path']}:{fig.source['line_start']}" if fig.source
+                source = getattr(fig, "source", None)
+                where = (f"{source['path']}:{source['line_start']}" if source
                          else f"reviewer/{item_id}")
                 shown = []
                 for panel in fig.panels:
                     if not panel["raw"]:
                         continue
-                    got = resolve_panel(panel["raw"], fig.search, self.figure_roots)
+                    got = resolve_panel(panel["raw"], getattr(fig, "search", []),
+                                        self.figure_roots)
                     if got["error"]:
                         problems.append(f"{where}: figure {fig.fid}: {got['error']}")
                     if got["path"] is not None:

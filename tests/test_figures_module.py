@@ -243,6 +243,16 @@ def test_uses_numbering_and_order(project):
     assert item["figures"][1]["open_threads"] == 0
 
 
+def test_placed_figures_without_an_order_sort_by_number(project, monkeypatch):
+    """P4 spec §5.2: placed figures sort by `order`, falling back to `number` for a use that
+    has none (a reviewer whose figure_uses predates `order`)."""
+    ctx = load_context(project)
+    use = {"address": "reviewer/01", "title": "01 Results"}
+    monkeypatch.setattr(ctx.module("reviewer"), "figure_uses", lambda: {
+        "done": [dict(use, number=2)], "pick": [dict(use, number=1)]})
+    assert [s["id"] for s in ctx.module("figures").items()] == ["pick", "done", "later"]
+
+
 def test_reviewer_without_figures_module_is_unchanged(project):
     text = (project / "lectern.toml").read_text(encoding="utf-8")
     (project / "lectern.toml").write_text(

@@ -22,6 +22,18 @@ def test_items_badges_and_stubs(example_latex_project):
                                   {"kind": "notes", "count": 1}]
 
 
+def test_a_stub_without_a_meta_title_is_titled_from_its_file_name(example_latex_project):
+    """P4 spec §3.1: the list and the page agree on a stub's title."""
+    status = example_latex_project / "status.md"
+    status.write_text("\n".join(line for line in status.read_text(encoding="utf-8").split("\n")
+                                if not line.startswith("| discussion")), encoding="utf-8")
+    module = load_context(example_latex_project).module("reviewer")
+    listed = next(s for s in module.items() if s["id"] == "discussion")
+    page = module.item("discussion")
+    assert (listed["title"], listed["stub"]) == ("Discussion", True)
+    assert (page["title"], page["stub"]) == ("Discussion", True)
+
+
 def test_blocks_carry_their_source_and_captions_their_figure(example_latex_project):
     item = load_context(example_latex_project).module("reviewer").item("method")
     first, caption = item["blocks"][:2]
@@ -51,6 +63,23 @@ def test_results_slots(example_latex_project):
     assert item["figures"][0]["open_threads"] == 0
 
 
+def test_the_appendix_covers_the_remaining_block_rows(example_latex_project):
+    """P4 spec §12.1 and §3.3: headings at three levels with labels, a run-in \\paragraph, a
+    quote, a center (its content an ordinary paragraph), an enumerate and a listing."""
+    blocks = load_context(example_latex_project).module("reviewer").item("appendix")["blocks"]
+    assert [b["tag"] for b in blocks] == [
+        "p", "dl", "p", "pre", "p", "div", "p", "div",
+        "h2", "p", "h3", "p", "blockquote", "h4", "p", "ol", "p", "pre"]
+    assert [b["text"] for b in blocks if b["tag"] in ("h2", "h3", "h4")] == [
+        "A.1 Camera housings", "A.1.1 Mounting", "Checks after mounting"]
+    assert blocks[11]["html"].startswith(
+        '<p data-pid="appendix-p12"><b>Height.</b> The housing is bolted')
+    assert blocks[14]["text"] == ("A housing that moves in the wind is fixed again on the "
+                                  "next visit.")
+    assert blocks[17]["source"] == {"path": "chapters/appendix.tex", "line_start": 63,
+                                    "line_end": 66}
+
+
 def test_check_lists_what_the_example_gets_wrong_on_purpose(example_latex_project):
     assert check_project(load_context(example_latex_project)) == [
         "modules.reviewer: main.tex:24: \\include{chapters/discussion}: chapters/discussion.tex "
@@ -64,6 +93,37 @@ def test_check_lists_what_the_example_gets_wrong_on_purpose(example_latex_projec
         "modules.reviewer: chapters/results.tex:48: figure melt-trend: missing: "
         "current/melt-trend",
     ]
+
+
+def _set_final(project, final: str) -> None:
+    manifest = project / "figures" / "manifest.md"
+    text = manifest.read_text(encoding="utf-8")
+    assert "**Final:** `figures:current/onset-map.png`" in text
+    manifest.write_text(text.replace("**Final:** `figures:current/onset-map.png`",
+                                     f"**Final:** `{final}`"), encoding="utf-8")
+
+
+def test_check_reports_a_figure_that_typesets_another_file_than_its_final(
+        example_latex_project):
+    _set_final(example_latex_project, "figures:reference/onset-map-2019.png")
+    problems = check_project(load_context(example_latex_project))
+    assert [p for p in problems if "Final" in p] == [
+        "modules.reviewer: chapters/results.tex:8: figure onset-map includes current/onset-map "
+        "but its manifest Final is figures:reference/onset-map-2019.png"]
+
+
+def test_one_image_reached_through_two_roots_is_not_a_mismatch(example_latex_project):
+    """The comparison is by resolved file (P4 spec §9, §17): the document reaches the image as
+    figures:current/onset-map.png, the manifest as current:onset-map.png."""
+    config = example_latex_project / "lectern.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace(
+        'figures = "figures"\n', 'figures = "figures"\ncurrent = "figures/current"\n'),
+        encoding="utf-8")
+    _set_final(example_latex_project, "current:onset-map.png")
+    ctx = load_context(example_latex_project)
+    final = ctx.module("figures").lookup()("onset-map")["final"]
+    assert (final["root"], final["path"]) == ("current", "onset-map.png") and final["src"]
+    assert not [p for p in check_project(ctx) if "Final" in p]
 
 
 def _all_blocks(ctx):
@@ -125,6 +185,47 @@ def test_threads_carry_their_source(example_latex_project, capsys):
     assert "    at chapters/method.tex:4-6\n" in capsys.readouterr().out
 
 
+def test_threads_text_output_at_line_forms(example_latex_project, example_project, capsys):
+    """`lectern threads` prints `at <path>:<start>-<end>`, `at <path>:<line>` for a one-line
+    source, `at <path>` when the lines are null, and no `at` line without a source."""
+    ctx = load_context(example_latex_project)
+    ctx.threads.create("reviewer/method", text="Is the lake named?", author="AB",
+                       sha=ctx.threads.target("reviewer/method")["sha"],
+                       anchor={"pid": "method-p2", "quote": ""})
+    assert main(["--root", str(example_latex_project), "threads",
+                 "--target", "reviewer/method"]) == 0
+    lines = capsys.readouterr().out.split("\n")
+    assert [line for line in lines if line.startswith("    at ")] == [
+        "    at chapters/method.tex:4-6", "    at chapters/method.tex:11"]
+    assert main(["--root", str(example_project), "threads", "--target", "reviewer/01",
+                 "--target", "reviewer/04"]) == 0
+    lines = capsys.readouterr().out.split("\n")
+    assert [line for line in lines if line.startswith("    at ")] == [
+        "    at docs/01-overview.md"] * 3
+    stub = next(i for i, line in enumerate(lines) if line.startswith("reviewer/04#0 "))
+    assert not lines[stub + 1].startswith("    at ")   # a meta-only item: no source
+
+
+def test_a_malformed_anchor_never_breaks_the_listing(example_latex_project):
+    """A hand-edited anchor of the wrong shape locates nothing (source null); the other
+    threads, and every command that lists threads, carry on."""
+    path = example_latex_project / "reviews" / "reviewer" / "method.md"
+    path.write_text(path.read_text(encoding="utf-8") + (
+        '\n## A number for a quote\n<!-- anchor: {"pid": "method-p1", "quote": 5} -->\n\n'
+        "**AB:** One.\n"
+        '\n## A list for a pid\n<!-- anchor: {"pid": ["method-p1"], "quote": "camera"} -->\n\n'
+        "**AB:** Two.\n"), encoding="utf-8")
+    ctx = load_context(example_latex_project)
+    threads = ctx.threads.list_threads(targets=["reviewer/method"])["threads"]
+    assert [t["source"] for t in threads] == [
+        {"path": "chapters/method.tex", "line_start": 4, "line_end": 6}, None, None]
+    assert threads[1]["anchor"] == {"pid": "method-p1", "quote": 5}   # shown as written
+    assert len(ctx.threads.list_threads()["threads"]) == 3
+    root = str(example_latex_project)
+    assert main(["--root", root, "threads"]) == 0
+    assert main(["--root", root, "status"]) == 0
+
+
 def test_source_location_for_every_kind_of_anchor(example_latex_project):
     module = load_context(example_latex_project).module("reviewer")
     caption = {"path": "chapters/method.tex", "line_start": 11, "line_end": 11}
@@ -139,6 +240,30 @@ def test_source_location_for_every_kind_of_anchor(example_latex_project):
     # A stub item has no lines, but its file says where it should be written.
     assert module.source_location("discussion", None) == {
         "path": "chapters/discussion.tex", "line_start": None, "line_end": None}
+
+
+def test_whole_item_source_never_mixes_files(example_latex_project):
+    """An item whose own file holds no blocks (they all come from its \\input files) is its
+    file with null lines, never one file's name with another file's lines (P4 spec §6)."""
+    chapters = example_latex_project / "chapters"
+    (chapters / "intro.tex").write_text(
+        "\\chapter{Introduction}\n\\label{ch:intro}\n\n\\input{chapters/intro-a}\n"
+        "\\input{chapters/intro-b}\n", encoding="utf-8")
+    (chapters / "intro-a.tex").write_text(
+        "First file, first paragraph.\n\nFirst file, second paragraph,\nwhich runs on.\n",
+        encoding="utf-8")
+    (chapters / "intro-b.tex").write_text(
+        "\n" * 20 + "Second file, a paragraph far down,\nat lines 21-22.\n", encoding="utf-8")
+    module = load_context(example_latex_project).module("reviewer")
+    assert [b["source"] for b in module.item("intro")["blocks"]] == [
+        {"path": "chapters/intro-a.tex", "line_start": 1, "line_end": 1},
+        {"path": "chapters/intro-a.tex", "line_start": 3, "line_end": 4},
+        {"path": "chapters/intro-b.tex", "line_start": 21, "line_end": 22}]
+    assert module.source_location("intro", None) == {
+        "path": "chapters/intro.tex", "line_start": None, "line_end": None}
+    # A pid still finds its own block in whichever file holds it.
+    assert module.source_location("intro", {"pid": "intro-p3", "quote": ""}) == {
+        "path": "chapters/intro-b.tex", "line_start": 21, "line_end": 22}
 
 
 def test_markdown_items_give_their_file_only(example_project):

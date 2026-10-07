@@ -124,8 +124,9 @@ class FiguresModule(Module):
 
     # -- items ----------------------------------------------------------------------------
     def _ordered(self, entries, uses) -> list:
-        """Placed figures in paper order (document order, then number), then the unplaced ones
-        in manifest order."""
+        """Placed figures in paper order -- by the document of their first use, then by that
+        use's `order` (increasing in document order; for a use without one, its `number`) --
+        then the unplaced ones in manifest order (P4 spec §5.2)."""
         reviewer = self.ctx.modules.get("reviewer")
         doc_order = ({f"reviewer/{i}": n for n, i in enumerate(reviewer.item_ids())}
                      if reviewer is not None else {})
@@ -136,7 +137,7 @@ class FiguresModule(Module):
             if placed:
                 first = placed[0]
                 return (0, doc_order.get(first["address"], len(doc_order)),
-                        first.get("order", 0), index)
+                        first.get("order", first.get("number", 0)), index)
             return (1, 0, 0, index)
         return [e for _i, e in sorted(enumerate(entries), key=key)]
 

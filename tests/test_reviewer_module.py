@@ -68,6 +68,35 @@ def test_threads_live_archive_and_stubs(ctx):
                                           "General comment"]
 
 
+def test_a_listing_resolves_each_item_once_however_many_threads(ctx):
+    """Thread sources (P4 spec §6) are resolved per item, not per thread: a listing asks the
+    reader for its documents a fixed number of times and loads each document at most once."""
+    reader = ctx.module("reviewer").reader
+    entries, load = reader.entries, reader.load
+    calls = {"entries": 0, "load": []}
+
+    def counting_entries():
+        calls["entries"] += 1
+        return entries()
+
+    def counting_load(entry):
+        calls["load"].append(entry.id)
+        return load(entry)
+    reader.entries, reader.load = counting_entries, counting_load
+
+    def listing() -> tuple:
+        calls["entries"], calls["load"] = 0, []
+        listed = len(ctx.threads.list_threads()["threads"])
+        return listed, calls["entries"], sorted(calls["load"])
+    listed, passes, loads = listing()
+    assert len(loads) == len(set(loads))
+    for n in range(5):
+        ctx.threads.create("reviewer/01", text=f"One more, {n}.", author="AB",
+                           sha=ctx.threads.target("reviewer/01")["sha"],
+                           anchor={"pid": "01-p1", "quote": ""})
+    assert listing() == (listed + 5, passes, loads)
+
+
 def test_create_uses_the_document_stem_and_refuses_sourceless_stubs(ctx, example_project):
     out = ctx.threads.create("reviewer/02", text="First comment.", author="AB", sha="")
     assert out["file"] == "reviews/02-methods-review.md"
@@ -143,3 +172,101 @@ def test_reviewer_over_http(example_project):
             assert status == 200 and headers["Content-Type"] == "image/png"
             assert body.startswith(b"\x89PNG")
         assert raw_request(port, "GET", "/files/figures/../lectern.toml")[0] == 404
+
+
+OWN_READER_CONFIG = """\
+[project]
+title = "Own reader"
+plugins = "plugins"
+
+[people.AB]
+name = "A. Researcher"
+role = "reviewer"
+
+[people.AI]
+name = "Assistant"
+role = "agent"
+
+[roots]
+project = "."
+
+[modules.reviewer]
+enabled = true
+reader = "plain-notes"
+"""
+
+OWN_READER_PLUGIN = '''\
+"""A project's own document reader, with its own objects carrying only the fields readers had
+before P4: no stub, notes, source, in_figure, panels, number or order."""
+from pathlib import Path
+
+from lectern.plugins import reader
+
+
+class Entry:
+    def __init__(self, id, source, title):
+        self.id, self.source, self.title = id, source, title
+
+
+class Block:
+    def __init__(self, pid, text):
+        self.pid, self.tag, self.text = pid, "p", text
+        self.html = f'<p data-pid="{pid}">{text}</p>'
+        self.figure_refs = []
+
+
+class Fig:
+    def __init__(self, fid, caption):
+        self.fid, self.caption, self.paths, self.raw = fid, caption, [], ""
+        self.parsed, self.kind, self.named = True, "figure", True
+
+
+class Doc:
+    def __init__(self, entry, lines):
+        self.id, self.title, self.source = entry.id, entry.title, entry.source
+        self.blocks = [Block(f"{entry.id}-p{n}", line) for n, line in enumerate(lines, 1)]
+        self.figures = [Fig("ice-map", "Where the ice formed first.")]
+
+
+@reader("plain-notes", shape="document")
+class PlainNotes:
+    def __init__(self, ctx, options, where):
+        self.root = Path(ctx.root)
+
+    def entries(self):
+        return [Entry(p.stem, p, p.stem.title()) for p in sorted(self.root.glob("*.txt"))]
+
+    def load(self, entry):
+        return Doc(entry, entry.source.read_text(encoding="utf-8").split("\\n\\n"))
+
+    def check(self):
+        return []
+'''
+
+
+def test_a_project_document_reader_without_the_p4_fields(tmp_path):
+    """A project's own reader returning its own objects keeps working: every P4 field is read
+    with a default (P4 spec §7: the fields are optional)."""
+    (tmp_path / "plugins").mkdir()
+    (tmp_path / "plugins" / "plain.py").write_text(OWN_READER_PLUGIN, encoding="utf-8")
+    (tmp_path / "lectern.toml").write_text(OWN_READER_CONFIG, encoding="utf-8")
+    (tmp_path / "shore.txt").write_text("The ice came early.\n\nIt left late.",
+                                        encoding="utf-8")
+    ctx = load_context(tmp_path)
+    rv = ctx.module("reviewer")
+    assert [(s["id"], s["title"], s["stub"], s["badges"]) for s in rv.items()] == [
+        ("shore", "Shore", False, [])]
+    page = rv.item("shore")
+    assert [b["pid"] for b in page["blocks"]] == ["shore-p1", "shore-p2"]
+    assert "source" not in page["blocks"][0] and "in_figure" not in page["blocks"][0]
+    assert [(f["fid"], f["number"]) for f in page["figures"]] == [("ice-map", 1)]
+    assert rv.figure_uses() == {"ice-map": [{"address": "reviewer/shore",
+                                             "title": "shore Shore", "number": 1, "order": 0,
+                                             "strict": True}]}
+    assert rv.source_location("shore", {"pid": "shore-p2", "quote": ""}) == {
+        "path": "shore.txt", "line_start": None, "line_end": None}
+    ctx.threads.create("reviewer/shore", text="Which year?", author="AB", sha="",
+                       anchor={"pid": "shore-p1", "quote": "came early"})
+    (thread,) = ctx.threads.list_threads()["threads"]
+    assert thread["source"] == {"path": "shore.txt", "line_start": None, "line_end": None}
+    assert check_project(ctx) == []

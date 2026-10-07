@@ -5,6 +5,7 @@ safewrite.update, so a stale sha is refused with 409 and nothing is written.
 """
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 from .. import NAME, safewrite
@@ -55,6 +56,19 @@ def clean_anchor(anchor):
     return out
 
 
+def _source(locate, anchor):
+    """locate(anchor), with the anchor as clean_anchor normalises it. Null without a locator,
+    or when a hand-edited anchor has the wrong shape (a number for a quote, a list for a pid):
+    one bad thread never breaks a listing."""
+    if locate is None:
+        return None
+    try:
+        anchor = clean_anchor(anchor)
+    except BadRequest:
+        return None
+    return locate(anchor)
+
+
 class ThreadService:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -96,7 +110,9 @@ class ThreadService:
             "source": source,
         }
 
-    def load_item(self, module, item_id: str) -> tuple:
+    def _read_item(self, module, item_id: str) -> tuple:
+        """(threads, target) for one item: its live and archive threads, each `source` still
+        None, and {address, file, sha} of its live thread file."""
         address = f"{module.name}/{item_id}"
         store = module.thread_store()
         threads = []
@@ -110,16 +126,40 @@ class ThreadService:
             if not archived:
                 target = {"address": address, "file": rel, "sha": sha}
             parsed = mdstore.parse(text, self.speakers, archived=archived)
-            locate = getattr(module, "source_location", None)
-            threads.extend(self._thread_json(
-                t, address, i, rel, sha,
-                locate(item_id, t.anchor) if locate is not None else None)
-                for i, t in enumerate(parsed.threads))
+            threads.extend(self._thread_json(t, address, i, rel, sha)
+                           for i, t in enumerate(parsed.threads))
         return threads, target
 
+    @staticmethod
+    def _add_sources(module, item_threads: dict) -> None:
+        """Set `source` (P4 spec §6) on the threads of `item_threads` ({item id: [thread
+        json]}, all on `module`), locating each item once rather than once per thread: through
+        the module's batch hook source_locators(item_ids) when it has one, else its per-anchor
+        source_location(item_id, anchor). A module with neither leaves `source` null."""
+        many = getattr(module, "source_locators", None)
+        one = getattr(module, "source_location", None)
+        if many is not None:
+            locators = many(list(item_threads))
+        elif one is not None:
+            locators = {item_id: functools.partial(one, item_id) for item_id in item_threads}
+        else:
+            return
+        for item_id, threads in item_threads.items():
+            locate = locators.get(item_id)
+            for thread in threads:
+                thread["source"] = _source(locate, thread["anchor"])
+
     def target(self, address: str) -> dict:
+        """{address, file, sha} of the item's live thread file (no file and sha "" before its
+        first thread): what a write needs, read without parsing a thread or locating a
+        source."""
         addr, module = self._item(address)
-        return self.load_item(module, addr.item)[1]
+        target = {"address": f"{module.name}/{addr.item}", "file": None, "sha": ""}
+        path = module.thread_store().live_path(addr.item)
+        if path is not None:
+            _text, sha = safewrite.read_file(path)
+            target.update(file=self._rel(path), sha=sha)
+        return target
 
     def list_threads(self, targets=None, waiting_on=None, state: str = "all") -> dict:
         if state not in STATES:
@@ -134,16 +174,23 @@ class ThreadService:
         else:
             for module in self.ctx.modules.values():
                 pairs.extend((module, item_id) for item_id in module.item_ids())
-        threads, target_info = [], []
+        found, target_info = [], []
         for module, item_id in pairs:
-            found, target = self.load_item(module, item_id)
-            threads.extend(found)
+            threads, target = self._read_item(module, item_id)
+            found.extend((module, item_id, t) for t in threads)
             target_info.append(target)
         if state != "all":
-            threads = [t for t in threads if t["state"] == state]
+            found = [f for f in found if f[2]["state"] == state]
         if waiting_on is not None:
-            threads = [t for t in threads if waiting_on in t["waiting_on"]]
-        return {"threads": threads, "targets": target_info}
+            found = [f for f in found if waiting_on in f[2]["waiting_on"]]
+        # Sources last, for the threads kept only, each item located once.
+        by_module = {}
+        for module, item_id, thread in found:
+            by_item = by_module.setdefault(module.name, (module, {}))[1]
+            by_item.setdefault(item_id, []).append(thread)
+        for module, item_threads in by_module.values():
+            self._add_sources(module, item_threads)
+        return {"threads": [t for _m, _i, t in found], "targets": target_info}
 
     def open_count(self, module, item_id: str) -> int:
         path = module.thread_store().live_path(item_id)
