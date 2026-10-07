@@ -101,13 +101,19 @@ export function missingSlotHtml(slot) {
 /* One image of a `panels` slot: the image, or an error tile naming what is wanted (linking the
    file when it exists but a browser cannot show it, e.g. a PDF), then the panel's letter and
    subcaption. */
+function panelError(p) {
+  const name = p.name || p.wanted;
+  const named = name ? "<code>" + esc(name) + "</code> " : "";
+  const why = esc(p.error);
+  return named + (p.href
+    ? '<a href="' + esc(p.href) + '" target="_blank" rel="noopener">' + why + "</a>" : why);
+}
+
 function panelHtml(p) {
   const body = p.src
     ? '<a class="fig-open" href="' + esc(p.src) + '" target="_blank" rel="noopener">' +
       '<img loading="lazy" src="' + esc(p.src) + '" alt="' + esc(p.name) + '"></a>'
-    : '<div class="fig-tile fig-error">' +
-      (p.href ? '<a href="' + esc(p.href) + '" target="_blank" rel="noopener">' + esc(p.error) +
-       "</a>" : esc(p.error)) + "</div>";
+    : '<div class="fig-tile fig-error">' + panelError(p) + "</div>";
   const cap = (p.letter ? "(" + esc(p.letter) + ") " : "") + (p.caption_html || "");
   return '<figure class="panel">' + body + (cap ? '<figcaption>' + cap + "</figcaption>" : "") +
     "</figure>";
