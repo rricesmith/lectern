@@ -153,3 +153,14 @@ def test_an_environment_is_a_group(tmp_path):
         '<blockquote data-pid="front-p3"><i>Said.</i></blockquote>',
         '<ul data-pid="front-p4"><li><em>one</em></li></ul>', '<p data-pid="front-p5">After.</p>']
     assert rdr.check() == []
+
+
+def test_a_declaration_in_a_list_item_carries_into_the_next(tmp_path):
+    # Items are not groups in LaTeX: the declaration goes on, closed and reopened per item.
+    rdr = reader(tmp_path, "\\begin{itemize}\\item \\bfseries a \\item b\\end{itemize}\n"
+                           "\\begin{description}\\item[K] \\itshape v \\item[L] w"
+                           "\\end{description}")
+    ul, dl = blocks(rdr)
+    assert ul.html == '<ul data-pid="front-p1"><li><b>a </b></li><li><b>b</b></li></ul>'
+    assert dl.html == ('<dl data-pid="front-p2"><dt>K</dt><dd><i>v </i></dd>'
+                       "<dt><i>L</i></dt><dd><i>w</i></dd></dl>")

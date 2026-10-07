@@ -596,13 +596,18 @@ def item(conv, tok):
     if not sink.container or not sink.list_tag:
         conv.inline("• ", tok)
         return
+    # An item is not a group: a declaration open in the list goes on into the next item, its
+    # tags closed before the item ends and reopened in the next (as at a paragraph break).
+    sink.parts.append(conv.close_tags(sink))
     if sink.item_open:
         sink.parts.append("</dd>" if sink.list_tag == "dl" else "</li>")
     label_html = conv.render_inline(opt, tok) if opt is not None else None
     if sink.list_tag == "dl":
-        sink.parts.append("<dt>" + (label_html or "") + "</dt><dd>")
+        sink.parts.append("<dt>" + conv.reopen_tags(sink) + (label_html or "")
+                          + conv.close_tags(sink) + "</dt><dd>" + conv.reopen_tags(sink))
     else:
-        sink.parts.append("<li>" + (f"<b>{label_html}</b> " if label_html else ""))
+        sink.parts.append("<li>" + conv.reopen_tags(sink)
+                          + (f"<b>{label_html}</b> " if label_html else ""))
     sink.item_open = True
     sink.fresh = True
     if sink.list_tag == "ol":

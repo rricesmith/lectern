@@ -1,3 +1,5 @@
+import pytest
+
 from latexkit import blocks, bounded, reader
 
 
@@ -140,3 +142,24 @@ def test_a_user_environment_never_ended_is_one_problem(tmp_path):
     assert [(b.tag, b.text) for b in blocks(rdr)] == [("p", "A"), ("blockquote", "in"),
                                                      ("p", "B")]
     assert rdr.check() == ["d.tex:1: \\begin{outer} is never ended"]
+
+
+INNER = "\\newenvironment{inner}{}{\\end{quote}}\n"     # its end code ends what is around it
+
+
+@pytest.mark.parametrize("body, files, expected, problems", [
+    ("\\begin{quote}\\begin{inner}x\\end{quote} after", {},
+     [("blockquote", "x"), ("p", "after")],
+     ["main.tex:4: \\begin{inner} is ended by \\end{quote}"]),
+    ("\\begin{quote}\\begin{inner}x\\end{inner} y\\end{quote} after", {},
+     [("blockquote", "x"), ("p", "y after")],
+     ["main.tex:4: \\begin{inner} is ended by \\end{quote}",
+      "main.tex:4: \\end{quote} without a matching \\begin"]),
+    ("A \\input{d} B", {"d.tex": "\\begin{quote}\\begin{inner}x"},
+     [("p", "A"), ("blockquote", "x"), ("p", "B")], ["d.tex:1: \\begin{inner} is never ended"]),
+])
+def test_end_code_that_ends_the_environment_around_it(tmp_path, body, files, expected, problems):
+    # Parsed in a child process (latexkit.bounded): this used to raise IndexError.
+    out = bounded(tmp_path, body, preamble=INNER, files=files, split="section")
+    assert [(b["tag"], b["text"]) for b in bounded_blocks(out)] == expected
+    assert out["check"] == problems

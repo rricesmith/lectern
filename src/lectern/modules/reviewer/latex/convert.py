@@ -278,7 +278,8 @@ class Converter:
         self.sinks = [self.top]
         self.frames = [Frame()]
         self.arg_frames = {}          # serial of an endframe token -> the frame it closes
-        self.arg_serial = 0
+        self.env_markers = {}         # serial of an endenv token -> the environment it ends
+        self.serial = 0
         self.env_stack = []
         self.floats = []
         self.pending_slots = []
@@ -550,11 +551,11 @@ class Converter:
     def with_frame(self, tokens, open_="", close="", reopen=None, typewriter=False):
         """Run `tokens` inside a new frame carrying one tag (none when `open_` is empty)."""
         self.push_frame(arg=True)
-        self.arg_serial += 1
-        self.arg_frames[self.arg_serial] = self.frames[-1]
+        self.serial += 1
+        self.arg_frames[self.serial] = self.frames[-1]
         if open_:
             self.add_tag(open_, close, reopen, typewriter)
-        self.stream.push(list(tokens) + [Token("endframe", str(self.arg_serial), 0, 0)])
+        self.stream.push(list(tokens) + [Token("endframe", str(self.serial), 0, 0)])
 
     def typewriter(self) -> bool:
         return any(tag.typewriter for frame in self.frames for tag in frame.tags)
@@ -656,47 +657,55 @@ class Converter:
     # -- ending environments (LaTeX's \end: the end code, then the check, then the group) --
     def end_env(self, name, tok):
         """\\end{name} at `tok`. A user environment's end code runs first, with the
-        environment still open, and an `endenv` marker after it does the check (it may close
-        what its own \\begin code opened); any other is checked and ended at once."""
+        environment still open, and an `endenv` marker naming it does the check afterwards (the
+        code may close what its own \\begin code opened); any other is checked and ended at
+        once."""
         entry = next((e for e in reversed(self.env_stack) if e.name == name), None)
-        if entry is not None and entry.origin:
-            self.stream.push([Token("endenv", name, tok.src, tok.line)])
+        if entry is None:
+            self.problem(tok, f"\\end{{{name}}} without a matching \\begin")
+        elif entry.origin:
+            self.serial += 1
+            self.env_markers[self.serial] = entry
+            self.stream.push([Token("endenv", str(self.serial), tok.src, tok.line)])
             entry.end(tok)
         else:
-            self.end_named(name, tok)
+            self.end_checked(entry, tok, run_end=True)
 
-    def end_named(self, name, tok, ran=False):
-        """The check of \\end{name} at `tok` (`ran`: after a user environment's end code ran):
-        the innermost open environment must be `name`; one opened inside it and still open is
-        reported and ended first. Then `name` ends: the groups opened in it close, and its own
-        end runs unless it already did."""
-        if not any(e.name == name for e in self.env_stack):
-            self.problem(tok, f"\\end{{{name}}} without a matching \\begin")
-            return
-        while self.env_stack[-1].name != name:
+    def end_checked(self, entry, tok, run_end=False):
+        """The check of an \\end at `tok` for the open environment `entry`: one opened inside it
+        and still open is reported and ended first; then `entry` ends (the groups opened in it
+        close, then its own end runs if `run_end`). Ending an inner one can end `entry` as well
+        (a user environment's end code may end what is around it): then nothing is left."""
+        while self.is_open(entry) and self.env_stack[-1] is not entry:
             inner = self.env_stack[-1]
-            self.problem(inner.tok, f"\\begin{{{inner.name}}} is ended by \\end{{{name}}}")
+            self.problem(inner.tok, f"\\begin{{{inner.name}}} is ended by \\end{{{entry.name}}}")
             self.end_env_now(inner, tok)
-        entry = self.env_stack.pop()
+        if not self.drop_env(entry):
+            return
         self.end_group(entry.frame)
-        if not (ran and entry.origin):
+        if run_end:
             entry.end(tok)
 
     def end_env_now(self, entry, tok):
         """End the open environment `entry` as an \\end{name} at `tok` would, converting what
-        that runs at once (its problem is already reported). It is off the stack after."""
-        stop = Token("stop", "", 0, 0)
-        self.stream.push([stop])
-        if entry.origin:
-            self.stream.push([Token("endenv", entry.name, tok.src, tok.line)])
-            entry.end(tok)
-        else:
-            self.drop_env(entry)
+        that runs at once (its problem is already reported). It is closed first, so a user
+        environment's end code runs around it, never into a check of itself; and that code is
+        not run a second time when it is what found the problem."""
+        if not self.drop_env(entry):
+            return
+        if not entry.origin:
             self.end_group(entry.frame)
             entry.end(tok)
-        self.run(stop)
-        if self.drop_env(entry):       # its end code never let the marker end it
-            self.end_group(entry.frame)
+            return
+        if not any(e is entry for e in self.env_markers.values()):
+            stop = Token("stop", "", 0, 0)
+            self.stream.push([stop])
+            entry.end(tok)
+            self.run(stop)
+        self.end_group(entry.frame)
+
+    def is_open(self, entry) -> bool:
+        return any(e is entry for e in self.env_stack)
 
     def drop_env(self, entry) -> bool:
         for i, e in enumerate(self.env_stack):
@@ -748,8 +757,10 @@ class Converter:
             frame = self.arg_frames.pop(int(tok.value), None)
             if frame is not None:        # None, or no longer open: an \end closed it early
                 self.end_group(frame)
-        elif k == "endenv":
-            self.end_named(tok.value, tok, ran=True)
+        elif k == "endenv":              # a user environment's end code has run
+            entry = self.env_markers.pop(int(tok.value), None)
+            if entry is not None:
+                self.end_checked(entry, tok)
         elif k == MATH:
             self.dollar(tok)
         elif k == TILDE:
