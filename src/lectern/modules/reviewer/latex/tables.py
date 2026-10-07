@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .convert import TableCtx
 from .lexer import ALIGN, BGROUP, CS, EGROUP, PAR, SPACE, TEXT, Token, detokenize
 from .nodes import esc
 
@@ -12,6 +13,9 @@ RULES = ("hline", "toprule", "midrule", "bottomrule", "cline", "cmidrule", "hdas
          "specialrule", "addlinespace", "noalign", "rowcolor", "endhead", "endfirsthead",
          "endfoot", "endlastfoot", "morecmidrules", "cdashline")
 ROW_ENDS = ("\\", "tabularnewline")
+MAX_COLUMNS = 1000
+ALIGNS = {"l": "l", "c": "c", "r": "r", "L": "l", "C": "c", "R": "r", "J": "l"}   # J: tabulary
+COLOUR_ONLY = ("cellcolor", "rowcolor")
 
 
 class TableError(Exception):
@@ -31,6 +35,7 @@ class Row:
     above: set = field(default_factory=set)          # row rule classes
     cell_rules: dict = field(default_factory=dict)   # column -> rule class
     caption: list | None = None
+    labels: list = field(default_factory=list)       # \label commands at the row's start
 
 
 def _group(text: str, i: int) -> int:
@@ -67,7 +72,11 @@ def parse_spec(spec: str) -> list:
                 n = int(spec[i + 2:j - 1])
             except ValueError:
                 raise TableError("bad *{n}{...} in the column specification") from None
-            spec = spec[:i] + spec[j + 1:k - 1] * n + spec[k:]
+            repeated = spec[j + 1:k - 1]
+            # Bounded before it is built: *{n}{*{n}{c}} grows as n squared.
+            if n > MAX_COLUMNS or len(spec) + n * len(repeated) > 20 * MAX_COLUMNS:
+                raise TableError(f"more than {MAX_COLUMNS} columns")
+            spec = spec[:i] + repeated * n + spec[k:]
         elif c in "pmbw" and i + 1 < len(spec) and spec[i + 1] == "{":
             cols.append(Column("l", pending_left))
             pending_left = False
@@ -75,7 +84,7 @@ def parse_spec(spec: str) -> list:
         elif c == "{":
             i = _group(spec, i)
         elif c.isalpha():
-            align = c if c in "lcr" else "l"
+            align = ALIGNS.get(c, "l")
             cols.append(Column(align, pending_left))
             pending_left = False
             i += 1
@@ -86,6 +95,8 @@ def parse_spec(spec: str) -> list:
                 i = len(spec) if close == -1 else close + 1
         else:
             i += 1
+        if len(cols) > MAX_COLUMNS:
+            raise TableError(f"more than {MAX_COLUMNS} columns")
     return cols
 
 
@@ -195,6 +206,12 @@ def split_rows(body: list) -> list:
                                Token(EGROUP, "}", t.src, t.line)]
                 i = j
                 continue
+            if t.kind == CS and t.value == "label" and at_row_start():   # not a cell of its own
+                group, j = _take_group(body, i + 1)
+                row.labels.append([t, Token(BGROUP, "{", t.src, t.line), *group,
+                                   Token(EGROUP, "}", t.src, t.line)])
+                i = j
+                continue
             if t.kind == CS and t.value in ROW_ENDS:
                 row.cells.append(cell)
                 rows.append(row)
@@ -211,7 +228,7 @@ def split_rows(body: list) -> list:
                 continue
         cell.append(t)
         i += 1
-    if row.cells or _strip(cell) or row.above or row.cell_rules or row.caption:
+    if row.cells or _strip(cell) or row.above or row.cell_rules or row.caption or row.labels:
         row.cells.append(cell)
         rows.append(row)
     return rows
@@ -244,7 +261,11 @@ def _cell(conv, tokens, tok):
         except ValueError:
             raise TableError("\\multirow needs a number") from None
         tokens = _strip(content + tokens[i:])
+    aligns = conv.stray_aligns
     html = conv.render_inline(tokens, tok, kind="cell") if tokens else ""
+    if conv.stray_aligns != aligns:      # rows written in an \input file, an & in braces
+        raise TableError("a cell holds an & that does not separate cells (one inside braces, "
+                         "or from an \\input), so its row cannot be split")
     return html, colspan, max(rowspan, 1), align
 
 
@@ -252,18 +273,47 @@ def _empty(tokens) -> bool:
     return not _strip(tokens)
 
 
+def _covered(tokens):
+    """How many columns a cell under a \\multirow spans when it holds nothing -- written as
+    nothing, a \\multicolumn of nothing, or only a \\cellcolor -- else None."""
+    tokens, span = _strip(tokens), 1
+    while tokens and tokens[0].kind == CS and tokens[0].value in COLOUR_ONLY:
+        _, i = _take_optional(tokens, 1)
+        _, i = _take_group(tokens, i)
+        tokens = _strip(tokens[i:])
+    if tokens and tokens[0].kind == CS and tokens[0].value == "multicolumn":
+        n, i = _take_group(tokens, 1)
+        _, i = _take_group(tokens, i)
+        content, i = _take_group(tokens, i)
+        try:
+            span = int(detokenize(n).strip())
+        except ValueError:
+            return None
+        if _covered(content) is None:
+            return None
+        tokens = _strip(tokens[i:])
+    return None if tokens else max(span, 1)
+
+
 def render(conv, spec: str, body: list, tok) -> str:
     cols = parse_spec(spec)
     rows = split_rows(body)
     ncols = max(len(cols), 1)
     remaining = [0] * ncols
+    # In a table float (or a longtable, which is its own), the caption handler numbers the
+    # caption and writes its paragraph; elsewhere the caption is plain text.
+    numbered = bool(conv.floats) and isinstance(conv.floats[-1], TableCtx)
     out_rows, captions = [], []
     pending_above, pending_cells = set(), {}
     for row in rows:
         if row.caption is not None:
-            captions.append(conv.render_inline(row.caption, tok, kind="cell"))
-        content = [c for c in row.cells if not _empty(c)]
-        if not content:                  # a rule-only row: it rules the next row (or the last)
+            html = conv.render_inline(row.caption, tok, kind="cell")
+            captions.append(html if numbered else f'<p class="caption">{html}</p>')
+        for label in row.labels:         # after the caption: a \label names its table
+            conv.render_inline(label, tok, kind="cell")
+        # A row with no cells is a rule-only row: it rules the next row (or the last). One
+        # with & between empty cells is a row (it may sit under a \multirow).
+        if len(row.cells) < 2 and all(_empty(c) for c in row.cells):
             pending_above |= row.above
             pending_cells.update(row.cell_rules)
             continue
@@ -271,9 +321,10 @@ def render(conv, spec: str, body: list, tok) -> str:
         cells_html, col = [], 0
         for cell in row.cells:
             if col < ncols and covered[col]:   # under a \multirow: must be empty, dropped
-                if not _empty(cell):
+                span = _covered(cell)
+                if span is None:
                     raise TableError("a \\multirow covers a cell that is not empty")
-                col += 1
+                col += span
                 continue
             if col >= ncols:
                 if _empty(cell):
@@ -307,14 +358,16 @@ def render(conv, spec: str, body: list, tok) -> str:
     rows_html = "".join((f'<tr class="{" ".join(cls)}">' if cls else "<tr>") + cells + "</tr>"
                         for cls, cells in out_rows)
     table = '<table class="tex-tabular"><tbody>' + rows_html + "</tbody></table>"
-    caption_html = "".join(f'<p class="caption">{c}</p>' for c in captions)
-    return caption_html + table
+    return "".join(captions) + table
 
 
 def render_inline(conv, body: list, tok) -> str:
-    """A tabular nested in a cell: its rows joined with line breaks."""
+    """A tabular nested in a cell, or a \\makecell / \\shortstack: its rows joined with line
+    breaks."""
     lines = []
     for row in split_rows(body):
+        for label in row.labels:
+            conv.render_inline(label, tok, kind="cell")
         cells = [conv.render_inline(_strip(c), tok, kind="cell") for c in row.cells
                  if not _empty(c)]
         if cells:
@@ -324,9 +377,12 @@ def render_inline(conv, body: list, tok) -> str:
 
 def convert(conv, spec: str, body: list, tok, name: str) -> str:
     try:
+        # User macros are expanded before the rows are split, so a command that writes a row
+        # (`\newcommand{\row}{a & b \\}`) is split like one written out.
+        expanded = conv.expand_all(body)
         if conv.sink.container and conv.sink.kind == "cell":
-            return render_inline(conv, body, tok)
-        return render(conv, spec, body, tok)
+            return render_inline(conv, expanded, tok)
+        return render(conv, spec, expanded, tok)
     except TableError as exc:
         conv.problem(tok, f"\\begin{{{name}}}: {exc}; shown as source")
         source = ("\\begin{" + name + "}{" + spec + "}" + detokenize(body) +

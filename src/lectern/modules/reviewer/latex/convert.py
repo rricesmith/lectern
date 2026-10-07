@@ -209,6 +209,8 @@ class SubGroup:
     panels: list = field(default_factory=list)
     letter: str | None = None
     caption_html: str | None = None
+    numbered: object = None       # what a \label in it names (spec §5.1: "3.2a")
+    saved: object = None          # what a \label named before it began
 
 
 @dataclass
@@ -291,7 +293,8 @@ class Converter:
         self.labels = {}              # label -> (Numbered | None, src, line)
         self.slots = []
         self.fids = set()
-        self.last_subcount = 0
+        self.last_subcount = 0        # subfigures of the last figure environment
+        self.stray_aligns = 0         # & converted as text (one in a table cell: rows lost)
         self.deferred = []
         self.problems = []            # (src | None, line, message)
         self.unknown_commands = {}    # name -> [count, src, line]
@@ -765,7 +768,8 @@ class Converter:
             self.dollar(tok)
         elif k == TILDE:
             self.inline("\N{NO-BREAK SPACE}", tok)
-        elif k == ALIGN:
+        elif k == ALIGN:                 # an & no tabular split: a table checks for these
+            self.stray_aligns += 1
             self.inline("&amp;", tok)
         elif k == PARAM:
             self.inline("#", tok)

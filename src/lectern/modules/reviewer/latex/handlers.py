@@ -12,7 +12,7 @@ from . import tables
 from .convert import (COUNTER_OF_LEVEL, LEVELS, ContainerSink, EnvEntry, FigCtx, NullSink,
                       SubGroup, TableCtx)
 from .lexer import BGROUP, CS, EGROUP, PARAM, RAWARG, TEXT, Token, detokenize
-from .macros import EnvMacro, Macro, substitute
+from .macros import EnvMacro, Macro
 from .nodes import (NAMED_COLOURS, Block, Heading, ItemEnd, ItemMark, Numbered, Panel, Slot,
                     esc, label_slug, letters, safe_href, slug)
 from .sources import resolve_input
@@ -753,6 +753,7 @@ def figure_env(conv, tok, name):
 
 
 def _run_figure(conv, slot, body, tok):
+    saved = conv.label_target            # the figure's number names nothing after it (§4.5)
     conv.floats.append(FigCtx(slot))
     sink = NullSink(conv, "figure", tok)
     conv.push_sink(sink)
@@ -761,13 +762,14 @@ def _run_figure(conv, slot, body, tok):
     finally:
         conv.pop_sink()
         conv.floats.pop()
+    conv.label_target = saved
+    conv.last_subcount = slot.subcount   # a \ContinuedFloat's letters go on from these
     if sink.content:
         conv.problem(tok, "text inside a figure environment is not shown")
     _finish_slot(conv, slot)
 
 
 def _finish_slot(conv, slot):
-    conv.last_subcount = slot.subcount
     base = None
     for key in slot.labels:
         base = label_slug(key)
@@ -827,17 +829,26 @@ def includegraphics(conv, tok):
 
 
 def caption(conv, tok):
-    conv.read_optional()
+    star = conv.read_star()              # \caption*: no number, still the caption
+    conv.read_optional()                 # the short form; the long one is shown (§5.1)
     arg = conv.read_arg()
     if conv.preamble:
         return
     ctx = conv.floats[-1] if conv.floats else None
     if isinstance(ctx, FigCtx):
         if ctx.groups:                   # a subfigure's caption
-            _subcaption(conv, ctx, arg, tok)
+            _subcaption(conv, ctx, arg, tok, lettered=not star)
             return
         slot = ctx.slot
-        if slot.continued:
+        if slot.caption is not None:     # one caption block per figure (§5.2), never silent
+            conv.problem(tok, "a second \\caption in one figure is not shown; split the figure "
+                              "or use subfigures")
+            if not star and not slot.continued:
+                conv.refstep("figure", slot)     # LaTeX numbers it: later figures keep theirs
+            return
+        if star:
+            num = None
+        elif slot.continued:
             num = Numbered("figure", conv.number_of("figure"), node=slot)
             conv.label_target = num
         else:
@@ -849,39 +860,51 @@ def caption(conv, tok):
         end_tok = conv.last or tok
         caption_block.end = (end_tok.src, end_tok.line)
         slot.caption = caption_block
-        conv.label_target = num
         return
     if isinstance(ctx, TableCtx):
-        num = conv.refstep("table", ctx.node)
+        # A table inside a list or a quotation is part of that block: refer to it.
+        num = None if star else conv.refstep("table", conv.target_node(ctx.node))
         body = conv.render_inline(arg, tok, ctx.node)
-        conv.label_target = num
-        conv.inline('<p class="caption"><b>Table ' + conv.number_placeholder(num) + "</b> "
-                    + body + "</p>", tok)
+        head = "" if num is None else "<b>Table " + conv.number_placeholder(num) + "</b> "
+        conv.inline('<p class="caption">' + head + body + "</p>", tok)
         return
     conv.inline(conv.render_inline(arg, tok), tok)
 
 
-def _subcaption(conv, ctx, arg, tok):
+def _open_group(conv, ctx):
+    """A subfigure begins. Until it ends, a \\label in it names it (spec §5.1: "3.2a"), its
+    letter known once its caption is read."""
+    slot = ctx.slot
+    group = SubGroup(saved=conv.label_target)
+    group.numbered = Numbered(
+        "subfigure", lambda aux, slot=slot, group=group:
+        (slot.numbered.final(aux) if slot.numbered else "") + (group.letter or ""), node=slot)
+    ctx.groups.append(group)
+    conv.label_target = group.numbered
+    return group
+
+
+def _subcaption(conv, ctx, arg, tok, lettered=True):
     """A subfigure's caption: the next letter, shown on the subfigure's first image. A label
-    after it names "<figure number><letter>", known once the figure's own caption is read."""
+    in it or after it names the subfigure, "<figure number><letter>", known once the figure's
+    own caption is read."""
     slot = ctx.slot
     group = ctx.groups[-1]
-    slot.subcount += 1
-    group.letter = letters(slot.subcount).lower()
+    if lettered:
+        slot.subcount += 1
+        group.letter = letters(slot.subcount).lower()
+    conv.label_target = group.numbered   # before the argument: a \label in it names it
     group.caption_html = conv.render_inline(arg, tok)
     if group.panels:
         group.panels[0].letter = group.letter
         group.panels[0].caption_html = group.caption_html
-    letter_ = group.letter
-    conv.label_target = Numbered(
-        "subfigure", lambda aux, slot=slot, letter_=letter_:
-        (slot.numbered.final(aux) if slot.numbered else "") + letter_, node=slot)
 
 
-def _close_group(ctx):
+def _close_group(conv, ctx):
     """End a subfigure; one that held no image but has a caption still shows as a panel."""
     group = ctx.groups.pop()
-    if not group.panels and group.letter is not None:
+    conv.label_target = group.saved
+    if not group.panels and (group.letter is not None or group.caption_html):
         ctx.slot.panels.append(Panel(None, group.letter, group.caption_html))
 
 
@@ -894,16 +917,14 @@ def continued_float(conv, tok):
 
 def subfigure_env(conv, tok, name):
     ctx = _fig_ctx(conv)
-    conv.read_optional()
-    conv.read_optional()
-    conv.read_arg()
+    conv.consume("[][][]{}")             # [pos][height][inner-pos]{width}
     if ctx is None:
         transparent_env()(conv, tok, name)
         return
-    ctx.groups.append(SubGroup())
+    _open_group(conv, ctx)
 
     def finish(end_tok, ctx=ctx):
-        _close_group(ctx)
+        _close_group(conv, ctx)
     conv.env_stack.append(EnvEntry(name, finish, tok))
 
 
@@ -916,11 +937,11 @@ def subfloat(conv, tok):
     if ctx is None:
         conv.with_frame(body)
         return
-    ctx.groups.append(SubGroup())
+    _open_group(conv, ctx)
     if cap is not None:
         _subcaption(conv, ctx, cap, tok)
     conv.run_tokens(body)
-    _close_group(ctx)
+    _close_group(conv, ctx)
 
 
 def subcaptionbox(conv, tok):
@@ -933,10 +954,10 @@ def subcaptionbox(conv, tok):
     if ctx is None:
         conv.with_frame(body)
         return
-    ctx.groups.append(SubGroup())
+    _open_group(conv, ctx)
     _subcaption(conv, ctx, cap, tok)
     conv.run_tokens(body)
-    _close_group(ctx)
+    _close_group(conv, ctx)
 
 
 def table_env(conv, tok, name):
@@ -949,6 +970,7 @@ def table_env(conv, tok, name):
     node = Block("div", "", (tok.src, tok.line), (end_tok.src, end_tok.line),
                  ' class="tex-table"')
     sink = ContainerSink(conv, "table", tok, node)
+    saved = conv.label_target            # the table's number names nothing after it (§4.5)
     conv.floats.append(TableCtx(node))
     conv.push_sink(sink)
     try:
@@ -956,6 +978,7 @@ def table_env(conv, tok, name):
     finally:
         conv.pop_sink()
         conv.floats.pop()
+    conv.label_target = saved
     node.inner = sink.html()
     conv.add_block(node)
 
@@ -968,18 +991,44 @@ def tabular_env(conv, tok, name):
     body = conv.collect_env(name, tok)
     if conv.preamble:
         return
-    html = tables.convert(conv, conv.text_of(spec), body, tok, name)
+    end_tok = conv.last or tok
+    node = Block("div", "", (tok.src, tok.line), (end_tok.src, end_tok.line),
+                 ' class="tex-table"')
+    # A longtable is its own table float: its \caption is numbered, its \label names it.
+    own = name == "longtable" and not (conv.floats and isinstance(conv.floats[-1], TableCtx))
+    saved = conv.label_target
+    if own:
+        conv.floats.append(TableCtx(node))
+    try:
+        html = tables.convert(conv, conv.text_of(spec), body, tok, name)
+    finally:
+        if own:
+            conv.floats.pop()
+    conv.label_target = saved
     if conv.sink is conv.top:
-        end_tok = conv.last or tok
-        conv.add_block(Block("div", html, (tok.src, tok.line), (end_tok.src, end_tok.line),
-                             ' class="tex-table"'))
+        node.inner = html
+        conv.add_block(node)
     else:
         conv.inline(html, tok)
+
+
+def makecell(conv, tok):
+    """\\makecell[pos]{a \\\\ b}, \\shortstack[pos]{...}: the lines joined with br (§5.3)."""
+    conv.read_optional()
+    body = conv.read_arg()
+    if conv.preamble:
+        return
+    try:
+        conv.inline(tables.render_inline(conv, conv.expand_all(body), tok), tok)
+    except tables.TableError as exc:
+        conv.problem(tok, f"\\{tok.value}: {exc}; shown as source")
+        conv.raw(tok, f"\\{tok.value}{{{detokenize(body)}}}")
 
 
 COMMANDS.update({
     "includegraphics": includegraphics, "caption": caption, "ContinuedFloat": continued_float,
     "subfloat": subfloat, "subcaptionbox": subcaptionbox,
+    "makecell": makecell, "shortstack": makecell,
 })
 ENVIRONMENTS.update({
     "figure": figure_env, "figure*": figure_env, "wrapfigure": figure_env,
