@@ -49,7 +49,8 @@ def status(ctx) -> dict:
     titles, people = {}, []
     for person in ctx.people.values():
         counts = {}
-        for thread in ctx.threads.list_threads(waiting_on=person.key)["threads"]:
+        for thread in ctx.threads.list_threads(waiting_on=person.key,
+                                               with_sources=False)["threads"]:
             counts[thread["address"]] = counts.get(thread["address"], 0) + 1
         owes = []
         for address, count in counts.items():

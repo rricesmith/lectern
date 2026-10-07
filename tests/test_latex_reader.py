@@ -1,11 +1,13 @@
 import os
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from latexkit import blocks, bounded, documents, reader, write
 from lectern.errors import ConfigError
+from lectern.modules.reviewer.latex.convert import MAX_NESTING, Converter
 from lectern.modules.reviewer.latex.reader import LatexDocuments
 from lectern.plugins import Registry
 
@@ -63,6 +65,25 @@ def test_section_mode_front_matter_and_ids(tmp_path):
         "main.tex:8: id 'intro' is used twice; this item is 'intro-2'",
         "main.tex:8: item 'intro-2' takes its id from the heading text; add \\label{sec:...} "
         "so renaming the heading keeps its threads"]
+
+
+@pytest.mark.parametrize("split, cls, heading", [
+    ("section", "article", "section"), ("chapter", "report", "chapter")])
+def test_a_label_inside_the_heading_title_names_the_item(tmp_path, split, cls, heading):
+    """P4 spec §3.2, §18: a \\label inside the heading's title counts as one directly after
+    it -- the id is the label's, and check gives no advice to add one."""
+    rdr = reader(tmp_path, split=split, cls=cls, body=(
+        f"\\{heading}{{Introduction\\label{{sec:intro}}}}\nText \\ref{{sec:intro}}.\n"
+        f"\\{heading}[Short]{{Method}}\n\\label{{sec:method}}\nMore \\ref{{sec:method}}."))
+    assert [(e.id, e.title) for e in rdr.entries()] == [
+        ("intro", "1 Introduction"), ("method", "2 Method")]
+    assert [b.text for b in blocks(rdr)] == ["Text 1.", "More 2."]
+    assert rdr.check() == []
+    # A label in a footnote of the title names the footnote, not the heading.
+    rdr = reader(tmp_path, split=split, cls=cls,
+                 body=f"\\{heading}{{Noted\\footnote{{x\\label{{fn:a}}}}}}\nA.")
+    assert [e.id for e in rdr.entries()] == ["noted"]
+    assert "takes its id from the heading text" in rdr.check()[0]
 
 
 def test_auto_split_and_numbering(tmp_path):
@@ -241,6 +262,65 @@ def test_a_bibliography_outside_the_root_or_not_utf8_is_reported(tmp_path):
     assert 'title="Caf\N{REPLACEMENT CHARACTER} (2001). One."' in blocks(rdr)[0].html
     assert rdr.check() == ["refs.bib: bibliography file is not valid UTF-8; undecodable bytes "
                            "replaced"]
+
+
+@pytest.mark.parametrize("opening, closing", [
+    ("\\footnote{", "}"), ("\\href{https://a.org}{", "}"),
+    ("\\begin{tabular}{l}", "\\end{tabular}"), ("\\begin{figure}", "\\end{figure}"),
+    ("\\begin{figure}\\caption{", "}\\end{figure}"),
+])
+def test_nesting_past_the_limit_is_shown_as_source(tmp_path, opening, closing):
+    """Arguments, cells and floats nested more than MAX_NESTING deep (far below Python's
+    recursion limit, far above any real document) render as source and are reported; the rest
+    is read as usual. Parsed in a child process (latexkit.bounded): this used to raise
+    RecursionError on every route."""
+    out = bounded(tmp_path, "Before.\n\n" + opening * 400 + "x" + closing * 400 + "\n\nAfter.")
+    (doc,) = out["documents"]
+    texts = [b["text"] for b in doc["blocks"]]
+    assert texts[0] == "Before." and "After." in texts
+    assert [p for p in out["check"] if "nested" in p] == [
+        f"main.tex:5: nested more than {MAX_NESTING} levels deep (arguments, cells, floats); "
+        "shown as source"]
+
+
+def test_a_parse_that_fails_is_a_problem_not_an_error(tmp_path, monkeypatch):
+    """What still escapes the conversion leaves the reader serving no items and one check
+    problem, never an exception on every route; the next call parses again."""
+    rdr = reader(tmp_path, "Text.")
+
+    def fail(self, stop=None):
+        raise RecursionError("maximum recursion depth exceeded")
+    monkeypatch.setattr(Converter, "run", fail)
+    assert rdr.entries() == []
+    assert rdr.check() == ["main.tex: the document nests too deeply to read (maximum recursion "
+                           "depth exceeded); nothing is shown"]
+    monkeypatch.undo()
+    assert [b.text for b in blocks(rdr)] == ["Text."]
+
+
+def test_a_file_that_cannot_be_read_is_reported(tmp_path, monkeypatch):
+    rdr = reader(tmp_path, "\\input{locked}\n\\cite{k1}\\bibliography{refs}", split="section",
+                 files={"locked.tex": "Hidden.", "refs.bib": "@book{k1, title={One}}\n",
+                        "main.aux": "\\newlabel{x}{{1}{1}}\n"})
+    future = time.time() + 60
+    os.utime(tmp_path / "main.aux", (future, future))
+    denied = ("locked.tex", "refs.bib", "main.aux")
+    read_bytes, read_text = Path.read_bytes, Path.read_text
+
+    def deny(real):
+        def read(path, *args, **kwargs):
+            if path.name in denied:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+        return read
+    monkeypatch.setattr(Path, "read_bytes", deny(read_bytes))
+    monkeypatch.setattr(Path, "read_text", deny(read_text))
+    assert [b.html for b in blocks(rdr)] == [
+        '<p data-pid="front-p1"><span class="cite" data-key="k1">[k1]</span></p>']
+    assert rdr.check() == [
+        "main.tex:3: \\input{locked}: locked.tex could not be read (Permission denied)",
+        "main.aux could not be read (Permission denied); numbers computed by lectern",
+        "refs.bib: bibliography file could not be read (Permission denied)"]
 
 
 def test_a_nul_byte_is_text(tmp_path):

@@ -55,7 +55,10 @@ class FileSet:
             return None, f"{self.rel_path(path)} is outside the project root; not read"
         if not path.is_file():
             return None, f"{self.rel_path(path)} not found"
-        raw = path.read_bytes()
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            return None, f"{self.rel_path(path)} could not be read ({why_unreadable(exc)})"
         try:
             text = raw.decode("utf-8")
             problem = None
@@ -69,6 +72,11 @@ class FileSet:
         if problem:
             self.problems[src] = problem
         return src, problem
+
+
+def why_unreadable(exc: OSError) -> str:
+    """Why a file could not be read, without its absolute path ("Permission denied")."""
+    return exc.strerror or type(exc).__name__
 
 
 def resolve_input(name: str, base: Path):

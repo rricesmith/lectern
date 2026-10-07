@@ -91,8 +91,7 @@ class ThreadService:
             raise NotFound(f"no item {address!r}")
         return addr, module
 
-    def _thread_json(self, thread, address: str, index: int, rel: str, sha: str,
-                     source=None) -> dict:
+    def _thread_json(self, thread, address: str, index: int, rel: str, sha: str) -> dict:
         prefix = "a" if thread.archived else ""
         return {
             "thread_id": f"{address}#{prefix}{index}",
@@ -107,7 +106,7 @@ class ThreadService:
             "waiting_on": compute_waiting_on(thread, self.ctx.people),
             "file": rel,
             "sha": sha,
-            "source": source,
+            "source": None,              # located later (_add_sources), for kept threads
         }
 
     def _read_item(self, module, item_id: str) -> tuple:
@@ -161,7 +160,11 @@ class ThreadService:
             target.update(file=self._rel(path), sha=sha)
         return target
 
-    def list_threads(self, targets=None, waiting_on=None, state: str = "all") -> dict:
+    def list_threads(self, targets=None, waiting_on=None, state: str = "all",
+                     with_sources: bool = True) -> dict:
+        """{threads, targets} of the items `targets` names (default: every item), filtered by
+        `state` and `waiting_on`. Each thread's `source` is located (P4 spec §6) unless
+        `with_sources` is False, which leaves it null for a caller that does not show it."""
         if state not in STATES:
             raise BadRequest("state: must be open, resolved or all")
         if waiting_on is not None and waiting_on not in self.ctx.people:
@@ -185,7 +188,7 @@ class ThreadService:
             found = [f for f in found if waiting_on in f[2]["waiting_on"]]
         # Sources last, for the threads kept only, each item located once.
         by_module = {}
-        for module, item_id, thread in found:
+        for module, item_id, thread in found if with_sources else ():
             by_item = by_module.setdefault(module.name, (module, {}))[1]
             by_item.setdefault(item_id, []).append(thread)
         for module, item_threads in by_module.values():

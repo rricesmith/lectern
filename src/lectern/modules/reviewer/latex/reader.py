@@ -23,7 +23,7 @@ from .convert import MAX_INPUT_DEPTH, Converter, Frame, NullSink
 from .handlers import COMMANDS, ENVIRONMENTS
 from .lexer import BGROUP, CS, EGROUP, TEXT, Token, detokenize
 from .nodes import PLACEHOLDER, Block, Heading, ItemEnd, ItemMark, Slot, label_slug, slug
-from .sources import FileSet, resolve_input
+from .sources import FileSet, resolve_input, why_unreadable
 
 SPLITS = ("auto", "file", "chapter", "section")
 NUMBERINGS = ("auto", "chapter", "global")
@@ -50,6 +50,7 @@ class Project:
     problems: list = field(default_factory=list)
     read: dict = field(default_factory=dict)       # path -> stat signature (None: missing)
     split: str = "file"
+    failed: bool = False           # the parse raised: nothing shown, nothing cached
 
 
 def _find_env(tokens, name):
@@ -165,7 +166,8 @@ class LatexDocuments:
             if all(FileSet.stat(Path(p)) == sig for p, sig in signature):
                 return project
         project = build(self)
-        self._cache = (tuple((str(p), sig) for p, sig in project.read.items()), project)
+        self._cache = None if project.failed else (
+            tuple((str(p), sig) for p, sig in project.read.items()), project)
         return project
 
     def entries(self) -> list:
@@ -219,8 +221,22 @@ def _scan_includes(files, tokens, depth=0, seen=None):
 
 
 def build(rdr: LatexDocuments) -> Project:
-    project = Project()
+    """The project, read whole. A parse that raises -- past Python's recursion limit, or a file
+    that cannot be read where none was expected -- is a project with no items and one problem,
+    so every route still answers and `check` says why."""
     files = FileSet(rdr.root, rdr.main.parent)
+    try:
+        return _build(rdr, files)
+    except RecursionError as exc:
+        why = f"the document nests too deeply to read ({exc})"
+    except OSError as exc:
+        why = f"a file could not be read ({why_unreadable(exc)})"
+    return Project(problems=[f"{rdr.main_rel}: {why}; nothing is shown"],
+                   read=dict(files.read), failed=True)
+
+
+def _build(rdr: LatexDocuments, files: FileSet) -> Project:
+    project = Project()
     src, problem = files.load(rdr.main)
     if src is None:
         project.problems.append(f"main file {rdr.main_rel}: {problem}")
@@ -433,8 +449,13 @@ def _aux(rdr, files, conv, project) -> dict:
         project.problems.append(f"{files.rel_path(path)} is older than the sources; numbers "
                                 "computed by lectern; recompile to refresh")
         return {}
-    labels = auxfile.load(path, files.inside,
-                          lambda p: files.read.__setitem__(p, FileSet.stat(p)))
+    try:
+        labels = auxfile.load(path, files.inside,
+                              lambda p: files.read.__setitem__(p, FileSet.stat(p)))
+    except OSError as exc:
+        project.problems.append(f"{files.rel_path(path)} could not be read "
+                                f"({why_unreadable(exc)}); numbers computed by lectern")
+        return {}
     for key, (num, src, line) in conv.labels.items():
         if num is None or key not in labels:
             continue
@@ -466,11 +487,14 @@ def _bib(rdr, files, conv, project):
         if not path.is_file():
             project.problems.append(f"{rel}: bibliography file not found")
             continue
-        any_read = True
         try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text, valid = _read_text(path)
+        except OSError as exc:
+            project.problems.append(f"{rel}: bibliography file could not be read "
+                                    f"({why_unreadable(exc)})")
+            continue
+        any_read = True
+        if not valid:
             project.problems.append(f"{rel}: bibliography file is not valid UTF-8; "
                                     "undecodable bytes replaced")
         # A NUL would read as the start of a placeholder once in a citation's title.
@@ -478,6 +502,14 @@ def _bib(rdr, files, conv, project):
         for key, fields in bib_mod.parse(text).items():
             out.setdefault(key, bib_mod.describe(fields))
     return out if any_read else None
+
+
+def _read_text(path: Path) -> tuple:
+    """(text, valid UTF-8?) of `path`, undecodable bytes replaced. Raises OSError."""
+    try:
+        return path.read_text(encoding="utf-8"), True
+    except UnicodeDecodeError:
+        return path.read_text(encoding="utf-8", errors="replace"), False
 
 
 def _resolve(conv, items, aux, files, project):

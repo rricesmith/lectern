@@ -128,11 +128,16 @@ def heading(conv, tok):
             depth = 2 if conv.numbering == "chapter" else 3
         if level <= depth or level == 0:
             num = conv.refstep(COUNTER_OF_LEVEL[level])
+    target, first = conv.label_target, len(conv.labels)
     title = conv.render_inline(title_tokens, tok)
     end = conv.last or tok
     node = Heading(level, num, title, (tok.src, tok.line), (end.src, end.line))
     if num is not None:
         num.node = node
+    # A \label in the title names the heading as one right after it does (spec §3.2); one in
+    # a footnote there names the footnote.
+    node.label = next((key for key in list(conv.labels)[first:]
+                       if conv.labels[key][0] is target), None)
     if conv.sink is conv.top:
         conv.top.nodes.append(node)
         conv.flush_slots()

@@ -117,3 +117,24 @@ def test_home_is_a_reserved_module_name(notes_project):
 
     with pytest.raises(ConfigError, match="reserved"):
         Registry().add(Home, "plugin x.py")
+
+
+def test_status_never_locates_thread_sources(example_latex_project):
+    """status() counts the threads waiting on each person; where a thread is in the source is
+    not needed there, so the reader is never asked (P4 spec §6). A listing still locates."""
+    ctx = load_context(example_latex_project)
+    reviewer = ctx.module("reviewer")
+    locators, calls = reviewer.source_locators, []
+
+    def counting(item_ids):
+        calls.append(list(item_ids))
+        return locators(item_ids)
+    reviewer.source_locators = counting
+    owes = [o for p in status(ctx)["people"] for o in p["owes"]]
+    assert [o["address"] for o in owes if o["kind"] == "threads"] == ["reviewer/method"]
+    assert calls == []
+    assert [t["source"] for t in ctx.threads.list_threads(with_sources=False)["threads"]] == [
+        None]
+    assert calls == []
+    (thread,) = ctx.threads.list_threads()["threads"]
+    assert calls == [["method"]] and thread["source"]["path"] == "chapters/method.tex"

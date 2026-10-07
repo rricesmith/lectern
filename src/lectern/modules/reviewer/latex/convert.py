@@ -34,6 +34,9 @@ KIND_NAMES = {"chapter": "Chapter", "section": "Section", "subsection": "Section
               "figure": "Figure", "subfigure": "Figure", "table": "Table",
               "equation": "Equation", "item": "Item", "footnote": "Footnote"}
 MAX_INPUT_DEPTH = 20    # nested \input / \include files
+# Runs inside runs (arguments, cells, floats; spec §4.9): far below Python's recursion limit
+# (up to about 14 frames a level), far above any real document.
+MAX_NESTING = 30
 # What an item-making include sets aside of the main body's context (spec §3.2: the main body
 # between includes is not rendered, so nothing it leaves open reaches an item).
 CONTEXT = ("sinks", "frames", "env_stack", "floats", "pending_slots", "enum_depth")
@@ -304,6 +307,7 @@ class Converter:
         self.preamble = False
         self.quiet = False
         self.file_depth = 0
+        self.nesting = 0              # run_tokens() runs open, one inside another
         self.inputs = []              # InputCtx of each input file being read, innermost last
         self.main_src = None          # the main file (set by the reader): never input again
         self.encoding_reported = set()  # srcs whose decode problem is already reported
@@ -612,12 +616,23 @@ class Converter:
 
     def run_tokens(self, tokens):
         """Convert `tokens` into the current sink, then close the environments and groups
-        that they opened and did not close."""
+        that they opened and did not close. A run nested more than MAX_NESTING deep in others
+        shows its tokens as source instead (each level costs Python stack)."""
+        if self.nesting >= MAX_NESTING:
+            if tokens:
+                self.raw(tokens[0], detokenize(tokens))
+                self.problem(tokens[0], f"nested more than {MAX_NESTING} levels deep "
+                                        "(arguments, cells, floats); shown as source")
+            return
         stop = Token("stop", "", 0, 0)
         mark = self.mark()
         self.stream.push(list(tokens) + [stop])
-        self.run(stop)
-        self.close_since(mark, self.last)
+        self.nesting += 1
+        try:
+            self.run(stop)
+            self.close_since(mark, self.last)
+        finally:
+            self.nesting -= 1
 
     def mark(self) -> tuple:
         """The environments and groups open now, for close_since()."""
