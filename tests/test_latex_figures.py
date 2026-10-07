@@ -1,0 +1,100 @@
+"""Figures in LaTeX documents (P4 spec §5.1, §5.2): placement, numbering, subfigures, slots."""
+from latexkit import blocks, documents, reader
+from lectern.modules.reviewer.figures import source_slot
+
+
+def png(root, name):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    return path
+
+
+def slots(rdr, roots):
+    return [source_slot(fig, roots) for doc in documents(rdr) for fig in doc.figures]
+
+
+def test_figures_become_slots_placed_after_their_paragraph(tmp_path):
+    png(tmp_path, "figs/one.png")
+    png(tmp_path, "figs/two.png")
+    rdr = reader(tmp_path, preamble="\\graphicspath{{figs/}}\\newcommand{\\fd}{figs}\n",
+                 body="\\begin{figure}\\includegraphics{one}\\caption{First.}"
+                      "\\label{fig:My First}\\end{figure}\n"
+                      "Text with \\ref{fig:My First}.\n\n"
+                      "\\begin{figure}\\includegraphics{\\fd/two.png}\\caption{Second.}"
+                      "\\end{figure}\n"
+                      "\\begin{figure}\\centering stray words\\end{figure}")
+    roots = [("project", tmp_path)]
+    first, second, third = slots(rdr, roots)
+    assert first["kind"] == "file" and first["src"] == "/files/project/figs/one.png"
+    assert (first["fid"], first["number"], first["at_start"]) == ("my-first", "1", True)
+    assert first["caption_html"] == ('<span class="caption-text" data-pid="front-p1">First.'
+                                     "</span>")
+    assert (second["fid"], second["after_pid"], second["at_start"]) == ("two", "front-p2", False)
+    assert third["kind"] == "placeholder" and third["number"] is None
+    caption, text_block, caption2 = blocks(rdr)
+    assert caption.in_figure == "my-first" and caption2.in_figure == "two"
+    assert 'data-target-fid="my-first">1</a>' in text_block.html
+    assert rdr.check() == ["main.tex:8: text inside a figure environment is not shown"]
+
+
+def test_subfigures_continued_floats_and_their_references(tmp_path):
+    for name in ("a", "b", "c"):
+        png(tmp_path, f"{name}.png")
+    rdr = reader(tmp_path, split="chapter", body=(
+        "\\begin{figure}\\begin{subfigure}{.5\\linewidth}\\includegraphics{a}"
+        "\\caption{Left.}\\label{fig:a}\\end{subfigure}"
+        "\\subfloat[Right.]{\\includegraphics{b}\\label{fig:b}}"
+        "\\caption{Both.}\\label{fig:ab}\\end{figure}\n"
+        "\\begin{figure}\\ContinuedFloat\\begin{subfigure}{1\\linewidth}\\includegraphics{c}"
+        "\\caption{More.}\\end{subfigure}\\caption{Both, continued.}\\end{figure}\n"
+        "\\ref{fig:a} \\ref{fig:b} \\ref{fig:ab}"))
+    roots = [("project", tmp_path)]
+    first, second = slots(rdr, roots)
+    assert first["kind"] == "panels" and first["number"] == "1"
+    assert [(p["letter"], p["caption_html"], p["src"]) for p in first["panels"]] == [
+        ("a", "Left.", "/files/project/a.png"), ("b", "Right.", "/files/project/b.png")]
+    assert second["number"] == "1 (continued)"
+    assert [p["letter"] for p in second["panels"]] == ["c"]
+    assert blocks(rdr)[-1].text == "1a 1b 1"
+
+
+def test_a_missing_image_is_a_panel_with_an_error(tmp_path):
+    rdr = reader(tmp_path, "\\begin{figure}\\includegraphics{gone}\\caption{X}\\end{figure}")
+    (slot,) = slots(rdr, [("project", tmp_path)])
+    assert slot["kind"] == "panels"
+    assert slot["panels"][0]["error"] == "missing: gone"
+
+
+def test_includegraphics_outside_a_figure_is_a_slot_of_its_own(tmp_path):
+    png(tmp_path, "logo.png")
+    rdr = reader(tmp_path, "Before.\n\n\\includegraphics{logo}\n\nAfter.")
+    (slot,) = slots(rdr, [("project", tmp_path)])
+    assert slot["kind"] == "file" and slot["number"] is None and slot["after_pid"] == "front-p1"
+
+
+def test_figure_ids_are_unique(tmp_path):
+    rdr = reader(tmp_path, "\\begin{figure}\\label{fig:x}\\end{figure}"
+                           "\\begin{figure}\\label{fig:x2}\\label{x}\\end{figure}"
+                           "\\begin{figure}\\includegraphics{dir/x.png}\\end{figure}")
+    assert [s["fid"] for s in slots(rdr, [])] == ["x", "x2", "x-2"]
+    assert "duplicate" not in " ".join(rdr.check())
+
+
+def test_reference_links_point_at_blocks_slots_and_items(tmp_path):
+    rdr = reader(tmp_path, split="section", body=(
+        "\\section{Intro}\\label{sec:intro}\n\\subsection{Sub}\\label{sec:sub}\n"
+        "\\begin{figure}\\caption{F}\\label{fig:f}\\end{figure}\n"
+        "\\ref{sec:intro} \\ref{sec:sub} \\ref{fig:f}"))
+    last = blocks(rdr)[-1].html
+    assert '<a class="ref" href="#/reviewer/intro">1</a>' in last
+    assert '<a class="ref" href="#/reviewer/intro" data-target-pid="intro-p1">1.1</a>' in last
+    assert '<a class="ref" href="#/reviewer/intro" data-target-fid="f">1</a>' in last
+
+
+def test_figures_are_numbered_by_chapter(tmp_path):
+    rdr = reader(tmp_path, cls="report", split="chapter", body=(
+        "\\chapter{One}\\begin{figure}\\caption{F}\\label{fig:f}\\end{figure}\n"
+        "\\chapter{Two}\\begin{figure}\\caption{G}\\label{fig:g}\\end{figure}\n"
+        "\\ref{fig:f} \\ref{fig:g} \\autoref{fig:g}"))
+    assert blocks(rdr)[-1].text == "1.1 2.1 Figure 2.1"

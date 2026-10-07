@@ -233,3 +233,34 @@ def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
     else:
         out["kind"] = "table" if fig.kind == "table" else "placeholder"
     return out
+
+
+def source_slot(fig: Figure, roots, lookup=None) -> dict:
+    """A figure the reader placed and numbered itself (LaTeX, P4 spec §5.2): a manifest slot when
+    the figures module knows its id, one `file` when it is a single viewable image, else
+    `panels` (several images, or any that cannot be shown)."""
+    from .latex.graphics import resolve_panel
+    out = {
+        "fid": fig.fid, "number": fig.number, "order": fig.order,
+        "caption_html": fig.caption_html or "", "caption_pid": fig.caption_pid,
+        "parsed": True, "after_pid": fig.after_pid, "at_start": fig.at_start,
+        "kind_of": "figure", "source": fig.source,
+    }
+    if lookup is not None:
+        found = lookup(fig.fid)
+        if found is not None:
+            out.update(kind="manifest", address=f"figures/{fig.fid}", figure=found)
+            return out
+    panels = []
+    for p in fig.panels or []:
+        resolved = resolve_panel(p["raw"], fig.search, roots)
+        panels.append({"letter": p["letter"], "src": resolved["src"], "name": resolved["name"],
+                       "wanted": p["raw"] or "", "caption_html": p["caption_html"],
+                       "error": resolved["error"], "href": resolved["href"]})
+    if not panels:
+        out.update(kind="placeholder", wanted="no \\includegraphics in this figure")
+    elif len(panels) == 1 and panels[0]["src"] and not panels[0]["letter"]:
+        out.update(kind="file", src=panels[0]["src"], wanted=panels[0]["wanted"])
+    else:
+        out.update(kind="panels", panels=panels)
+    return out
