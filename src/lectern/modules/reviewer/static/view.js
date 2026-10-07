@@ -2,7 +2,9 @@
    the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
 import { NO_POSITION, pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
 import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
-import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, tableSlotHtml } from "../../web/figure.js";
+import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, panelsSlotHtml, slotLabel,
+         tableSlotHtml } from "../../web/figure.js";
+import { flash, scrollToCenter } from "../../web/threads.js";
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -39,9 +41,12 @@ export function figureHtml(f) {
   if (f.kind === "manifest") return manifestSlotHtml(f);
   if (f.kind === "table") return tableSlotHtml(f);
   if (f.kind === "missing") return missingSlotHtml(f);
+  if (f.kind === "panels") return panelsSlotHtml(f);
   const noun = f.kind_of === "table" ? "Table" : "Figure";
-  const caption = "<figcaption><b>" + noun + " " + f.number + "</b> " + f.caption_html +
-    "</figcaption>";
+  const label = f.number === null || f.number === undefined
+    ? "" : "<b>" + slotLabel(noun, f.number) + "</b> ";
+  const caption = label || f.caption_html
+    ? "<figcaption>" + label + f.caption_html + "</figcaption>" : "";
   if (f.kind === "file") {
     return '<figure class="figure" data-fid="' + esc(f.fid) + '"><img src="' + esc(f.src) +
       '" alt="' + esc(f.fid) + '">' + caption + "</figure>";
@@ -70,7 +75,8 @@ export function figureTargets(items) {
     for (const f of item.figures || []) {
       if (f.kind !== "manifest" || seen.has(f.address)) continue;
       seen.add(f.address);
-      out.push({ address: f.address, title: "Figure " + f.number + ": " + f.figure.title });
+      out.push({ address: f.address,
+                 title: slotLabel("Figure", f.number) + ": " + f.figure.title });
     }
   }
   return out;
@@ -139,6 +145,7 @@ const view = {
     this.wireCollapse();
     this.wireDblclick(doc);
     this.wireFigureComments(doc);
+    this.wireRefs(doc);
     await ctx.imagesSettled(doc);
     if (route.item) this.scrollToItem(route.item, false);
   },
@@ -151,6 +158,12 @@ const view = {
     a.append(h("span", "toc-id", item.id), " ", h("span", "toc-title", item.title));
     const open = badges.find((b) => b.kind === "open-threads");
     if (open && open.count) a.appendChild(h("span", "count", String(open.count)));
+    const notes = badges.find((b) => b.kind === "notes");
+    if (notes && notes.count) {
+      const n = h("span", "count notes", String(notes.count));
+      n.title = notes.count === 1 ? "1 note" : notes.count + " notes";
+      a.appendChild(n);
+    }
     // replaceState, not a hash change: the page stays rendered, the URL still bookmarks.
     a.addEventListener("click", (ev) => {
       ev.preventDefault();
@@ -198,20 +211,25 @@ const view = {
       sec.appendChild(h("p", "stub-note", "Not drafted yet."));
       return sec;
     }
-    // Figures go after the block that first refers to them; the rest at the end, in order.
+    // Figures go after the block that first refers to them (markdown) or that precedes them in
+    // the source (LaTeX, which may also place one at the very start); the rest at the end, in
+    // order. A LaTeX caption is a block of its own, drawn inside its figure, not on its own.
     const after = new Map();
+    const start = [];
     const tail = [];
     for (const f of item.figures) {
-      if (f.after_pid) {
+      if (f.at_start) {
+        start.push(f);
+      } else if (f.after_pid) {
         if (!after.has(f.after_pid)) after.set(f.after_pid, []);
         after.get(f.after_pid).push(f);
       } else {
         tail.push(f);
       }
     }
-    let html = "";
+    let html = start.map(figureHtml).join("");
     for (const b of item.blocks) {
-      html += b.html;
+      if (!b.in_figure) html += b.html;
       for (const f of after.get(b.pid) || []) html += figureHtml(f);
     }
     for (const f of tail) html += figureHtml(f);
@@ -298,6 +316,33 @@ const view = {
       ev.preventDefault();
       this.ctx.panel.openDraft({ address: button.dataset.address, anchor: {},
                                  key: NO_POSITION.slice() });
+    });
+  },
+
+  /* A click on a resolved LaTeX reference (P4 spec §8) expands the target's section, scrolls
+     the document pane to the target block or figure and flashes it; the URL follows with
+     replaceState. A modified click (new tab, ...) is left to the browser. */
+  wireRefs(doc) {
+    doc.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a.ref");
+      if (!a || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      const m = /^#\/reviewer\/(.+)$/.exec(a.getAttribute("href") || "");
+      if (!m) return;
+      ev.preventDefault();
+      const address = "reviewer/" + decodeURIComponent(m[1]);
+      this.reveal(address);
+      const sec = this.section(address);
+      if (!sec) return;
+      let target = null;
+      if (a.dataset.targetPid) {
+        target = sec.querySelector('[data-pid="' + CSS.escape(a.dataset.targetPid) + '"]');
+      } else if (a.dataset.targetFid) {
+        target = sec.querySelector('figure[data-fid="' + CSS.escape(a.dataset.targetFid) + '"]');
+      }
+      target = target || sec.querySelector(".item-head");
+      scrollToCenter(target);
+      flash(target);
+      history.replaceState(null, "", a.getAttribute("href"));
     });
   },
 

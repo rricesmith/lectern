@@ -66,9 +66,16 @@ function threadCount(n) {
   return '<span class="fig-threads">' + n + (n === 1 ? " thread" : " threads") + "</span>";
 }
 
+/* "Figure N" for a slot, or "Figure" alone when the slot has no number (a LaTeX figure without
+   a caption, P4 spec §5.2). Numbers are integers (markdown) or strings ("3.2"). */
+export function slotLabel(noun, number) {
+  return number === null || number === undefined ? noun : noun + " " + esc(number);
+}
+
 export function manifestSlotHtml(slot) {
   const f = slot.figure;
-  const head = '<header class="fig-head"><b class="fig-num">Figure ' + slot.number + "</b>" +
+  const head = '<header class="fig-head"><b class="fig-num">' + slotLabel("Figure", slot.number) +
+    "</b>" +
     statusChip(f.status) + keyStar(f) + '<a class="fig-id" href="#/figures/' +
     encodeURIComponent(f.id) + '">' + esc(f.id) + "</a>" + threadCount(slot.open_threads) +
     '<button type="button" class="fig-comment" data-address="' + esc(slot.address) +
@@ -80,15 +87,42 @@ export function manifestSlotHtml(slot) {
 
 export function tableSlotHtml(slot) {
   return '<figure class="figure table-slot" data-fid="' + esc(slot.fid) + '">' +
-    '<div class="table-box">Table ' + slot.number + "</div><figcaption><b>Table " +
-    slot.number + "</b> " + slot.caption_html + "</figcaption></figure>";
+    '<div class="table-box">' + slotLabel("Table", slot.number) + "</div><figcaption><b>" +
+    slotLabel("Table", slot.number) + "</b> " + slot.caption_html + "</figcaption></figure>";
 }
 
 export function missingSlotHtml(slot) {
   return '<figure class="figure placeholder missing" data-fid="' + esc(slot.fid) + '">' +
     '<div class="figure-placeholder">Figure “' + esc(slot.wanted) +
-    "” is not in the manifest</div><figcaption><b>Figure " + slot.number + "</b> " +
-    slot.caption_html + "</figcaption></figure>";
+    "” is not in the manifest</div><figcaption><b>" + slotLabel("Figure", slot.number) +
+    "</b> " + slot.caption_html + "</figcaption></figure>";
+}
+
+/* One image of a `panels` slot: the image, or an error tile naming what is wanted (linking the
+   file when it exists but a browser cannot show it, e.g. a PDF), then the panel's letter and
+   subcaption. */
+function panelHtml(p) {
+  const body = p.src
+    ? '<a class="fig-open" href="' + esc(p.src) + '" target="_blank" rel="noopener">' +
+      '<img loading="lazy" src="' + esc(p.src) + '" alt="' + esc(p.name) + '"></a>'
+    : '<div class="fig-tile fig-error">' +
+      (p.href ? '<a href="' + esc(p.href) + '" target="_blank" rel="noopener">' + esc(p.error) +
+       "</a>" : esc(p.error)) + "</div>";
+  const cap = (p.letter ? "(" + esc(p.letter) + ") " : "") + (p.caption_html || "");
+  return '<figure class="panel">' + body + (cap ? '<figcaption>' + cap + "</figcaption>" : "") +
+    "</figure>";
+}
+
+/* Several images of one figure (LaTeX subfigures, or any image that cannot be shown; P4 spec
+   §5.2), then the figure's own caption. */
+export function panelsSlotHtml(slot) {
+  const label = slot.number === null || slot.number === undefined
+    ? "" : "<b>" + slotLabel("Figure", slot.number) + "</b> ";
+  const caption = label || slot.caption_html
+    ? "<figcaption>" + label + slot.caption_html + "</figcaption>" : "";
+  return '<figure class="figure panels" data-fid="' + esc(slot.fid) + '"><div class="panel-grid' +
+    (slot.panels.length > 1 ? " multi" : "") + '">' + slot.panels.map(panelHtml).join("") +
+    "</div>" + caption + "</figure>";
 }
 
 function thumb(im) {

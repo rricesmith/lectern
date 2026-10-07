@@ -19,7 +19,8 @@ function h(tag, cls, text) {
   return el;
 }
 
-const BADGE_TITLES = { "open-threads": "open threads", "pending-decisions": "decisions to make" };
+const BADGE_TITLES = { "open-threads": "open threads", "pending-decisions": "decisions to make",
+                       notes: "notes" };
 
 function badgeEls(badges) {
   return (badges || []).filter((b) => b.count).map((b) => {
