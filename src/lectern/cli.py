@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -340,6 +341,19 @@ def _add_checkpoint_parser(sub) -> None:
     p.set_defaults(func=cmd_checkpoint_applied)
 
 
+def find_main(root: Path):
+    """The only *.tex file directly in `root` that has an uncommented \\documentclass, or None."""
+    found = []
+    for path in sorted(root.glob("*.tex")):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if re.search(r"^[^%\n]*\\documentclass", text, re.MULTILINE):
+            found.append(path.name)
+    return found[0] if len(found) == 1 else None
+
+
 def cmd_init(args) -> int:
     from .config import AGENT_GUIDE_FILENAME, CONFIG_FILENAME
     from .guide import render_agent_guide, render_config
@@ -350,7 +364,14 @@ def cmd_init(args) -> int:
     if config.exists():
         print(f"{CONFIG_FILENAME} exists; left unchanged")
     else:
-        config.write_text(render_config(root.resolve().name), encoding="utf-8", newline="\n")
+        main = args.main
+        if args.format == "latex" and main is None:
+            main = find_main(root)
+            if main is None:
+                print("no single *.tex file with \\documentclass here; set main in "
+                      f"{CONFIG_FILENAME}")
+        config.write_text(render_config(root.resolve().name, args.format, main),
+                          encoding="utf-8", newline="\n")
         print(f"wrote {CONFIG_FILENAME}")
     guide = root / AGENT_GUIDE_FILENAME
     if guide.exists():
@@ -371,6 +392,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("init", help=f"write {NAME}.toml and the agent guide "
                                      "(never overwrites)")
+    p.add_argument("--format", choices=("markdown", "latex"), default="markdown",
+                   help="what the documents are written in (default: markdown)")
+    p.add_argument("--main", help="LaTeX: the main file, relative to the project (default: the "
+                                  "only *.tex file here with \\documentclass)")
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("serve", help="run the local server on 127.0.0.1")

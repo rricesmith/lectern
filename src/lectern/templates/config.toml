@@ -26,15 +26,13 @@ dir = "checkpoints"
 
 [modules.reviewer]
 enabled = true
-reader = "markdown-documents"
-documents = "docs/*.md"
-exclude = []
+{{reviewer_source}}
 
 [modules.reviewer.threads]
 live = "reviews/reviewer/{item}.md"
 
 # Figures: a manifest of the project's figures (reference | current), cited from documents as
-# **Figure <id>**. Uncomment to enable.
+# {{figure_cite}}. Uncomment to enable.
 # [modules.figures]
 # enabled = true
 # manifest = "figures/manifest.md"

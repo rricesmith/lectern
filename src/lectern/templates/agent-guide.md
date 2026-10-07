@@ -16,7 +16,7 @@ commands below. Read this file at the start of every session.
 |---|---|
 {{files}}
 
-## Threads
+{{documents}}## Threads
 
 Every comment is a thread in a markdown file (see "Where things live"):
 
@@ -44,6 +44,9 @@ Every comment is a thread in a markdown file (see "Where things live"):
   could have shifted.
 - {{name}} never edits documents. When a thread asks for a change, make it in the document
   yourself, then reply in the thread saying what changed.
+- `{{name}} threads --json` gives each reviewer thread a `source`: the file and, where the
+  reader knows them, the lines its anchor points at now. Look there: the quoted text is what
+  the page shows, which can differ from the source (rendered references, math, escapes).
 - A `*.md.lock` file next to a thread file is transient (created and removed around each
   write); projects may add `*.md.lock` to `.gitignore`.
 
