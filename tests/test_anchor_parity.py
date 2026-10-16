@@ -87,7 +87,9 @@ process.stdout.write(JSON.stringify(out));
 
 HEADER_ANCHORS = [None, {"pid": "03-p12", "quote": ""},
                   {"pid": "03-p12", "quote": "the rate\n  rises"},
-                  {"pid": "03-p1", "quote": "x" * 80}, {"pid": "odd", "quote": ""}]
+                  {"pid": "03-p1", "quote": "x" * 80}, {"pid": "odd", "quote": ""},
+                  {"pid": "03-fig2", "quote": ""}, {"pid": "03-tab1", "quote": "a  table"},
+                  {"pid": "03-fig12", "quote": "caption"}]
 
 
 def test_js_mirror_is_structurally_complete():

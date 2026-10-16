@@ -199,12 +199,20 @@ export function compareSortKeys(a, b) {
   return 0;
 }
 
+/* Mirrors anchors.py block_label(): "¶12"; a markdown caption block by its figure's label,
+   "Figure 2" / "Table 1" (P5 spec §7); any other shape "¶<pid>". */
+export function blockLabel(pid) {
+  const m = /-(fig|tab)(\d+)$/.exec(pid || "");
+  if (m) return (m[1] === "tab" ? "Table " : "Figure ") + m[2];
+  return "¶" + paragraphNumber(pid);
+}
+
 /* Mirrors anchors.py default_header(). */
 export function defaultHeader(anchor) {
   if (!anchor || !anchor.pid) return "General comment";
-  const n = paragraphNumber(anchor.pid);
+  const label = blockLabel(anchor.pid);
   const quote = (anchor.quote || "").split(/\s+/).filter(Boolean).join(" ");
-  if (!quote) return "¶" + n;
+  if (!quote) return label;
   const cut = quote.length > 60 ? quote.slice(0, 59) + "…" : quote;
-  return "¶" + n + " · “" + cut + "”";
+  return label + " · “" + cut + "”";
 }

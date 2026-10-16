@@ -46,12 +46,14 @@
           unclaimed images                                   (3a-3e: only when the project
      (3e) a figure's own page: columns, fields, its thread group   enables the figures module)
      (3f) the home page has the figures card
-     (4a) every block's text on the page is the server's text      (4a-4e: only when the
-     (4b) a selection in a figure caption comments on that caption    reviewer reads LaTeX)
+     (4a) every block's text on the page is the server's text      (4a, 4c-4e: only when the
+                                                                      reviewer reads LaTeX)
      (4c) a double-click on an equation opens a draft on that equation
      (4d) clicking a reference scrolls to its target and flashes it
      (4e) subfigures show as lettered panels; note counts show in the contents and on the
           home page
+     (7a) a selection in a figure caption comments on that caption, in its figure's place
+          (both formats; skipped where the page has no caption)
      (g) under 1100 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -248,7 +250,14 @@ window.__rc = {
   doc: document.querySelector('.doc'),
   gut: document.getElementById('thread-panel'),
   sleep: ms => new Promise(r => setTimeout(r, ms)),
-  ord: pid => { const m = /-p(\\d+)$/.exec(pid || ''); return m ? +m[1] : Infinity; },
+  // A block's place in its item, as the reviewer orders threads (P5 spec §7): its position
+  // among the item's [data-pid] elements; a pid not on the page keeps its paragraph number.
+  ord: pid => {
+    const el = document.querySelector('.doc [data-pid="' + CSS.escape(pid || '') + '"]');
+    const sec = el && el.closest('section.doc-item');
+    if (sec) return [...sec.querySelectorAll('[data-pid]')].indexOf(el) + 1;
+    const m = /-p(\\d+)$/.exec(pid || ''); return m ? +m[1] : Infinity;
+  },
   frac(pane, el) {            // el's vertical centre within pane: 0 top .. 1 bottom
     const p = pane.getBoundingClientRect(), r = el.getBoundingClientRect();
     return ((r.top + r.height / 2) - p.top) / p.height;
@@ -1699,6 +1708,51 @@ async function checkFiguresHomeCard(cdp, report) {
    Run when the reviewer's blocks carry source lines (a LaTeX reader). They open drafts and
    cancel them; they never save. */
 
+/* (7a) Both formats: a caption is a block (P5 spec §7). A selection in it offers Comment, and
+   the draft opens on that caption, with the header its label gives, in its figure's place. */
+async function checkCaptionComment(cdp, report) {
+  const name = '(7a) a selection in a figure caption comments on that caption';
+  await go(cdp, '#/reviewer');
+  await ensureSettled(cdp);
+  const res = await evaluate(cdp, `(async () => {
+    const { gut, sleep } = __rc; __rc.reset(); await sleep(200);
+    const cap = [...document.querySelectorAll('.figure span.caption-text[data-pid]')]
+      .find(c => [...c.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim().length > 12));
+    if (!cap) return { skip: 'no figure caption with plain text on this page' };
+    cap.scrollIntoView({ block: 'center' }); await sleep(200);
+    const tn = [...cap.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 12);
+    const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 10);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    const btn = document.getElementById('comment-button');
+    const btnShown = !btn.hidden;
+    btn.click(); await sleep(600);
+    const draft = gut.querySelector('.thread.draft');
+    const sec = cap.closest('section.doc-item');
+    const { defaultHeader } = await import('/web/anchors.js');
+    const cards = draft ? [...draft.parentNode.querySelectorAll(':scope > .thread')] : [];
+    const at = cards.indexOf(draft);
+    const ordOf = c => { const a = __rc.anchorOf(c); return __rc.ord(a.pid); };
+    const before = cards.slice(0, at).filter(c => !c.hidden && __rc.anchorOf(c).pid);
+    const after = cards.slice(at + 1).filter(c => !c.hidden && __rc.anchorOf(c).pid);
+    const mine = __rc.ord(cap.dataset.pid);
+    const placed = before.every(c => ordOf(c) <= mine) && after.every(c => ordOf(c) >= mine);
+    const detail = { btnShown, draft: !!draft, pid: draft && draft.dataset.targetPid,
+                     want: cap.dataset.pid, address: draft && draft.dataset.address,
+                     head: draft && draft.querySelector('.thread-head').textContent, placed };
+    const wantHead = defaultHeader({ pid: cap.dataset.pid,
+                                     quote: tn.nodeValue.slice(0, 10) });
+    if (draft) draft.querySelector('.cancel').click();          // NEVER Save
+    await sleep(100);
+    return { ok: btnShown && !!draft && detail.pid === cap.dataset.pid &&
+                 detail.address === sec.dataset.address && detail.head === wantHead && placed &&
+                 !gut.querySelector('.thread.draft'),
+             detail };
+  })()`).catch(e => ({ ok: false, detail: String(e) }));
+  if (res && res.skip) console.log('SKIP  ' + name + '  ' + res.skip);
+  else report(name, res);
+}
+
 async function latexProject(cdp) {
   return evaluate(cdp, `(async () => {
     for (const s of await (await fetch('/api/reviewer/items')).json()) {
@@ -1725,29 +1779,6 @@ async function checkLatex(cdp, report) {
         }
       }
       return { ok: n >= 20 && bad.length === 0, detail: { blocks: n, bad: bad.slice(0, 5) } };
-    })()`],
-    ['(4b) a selection in a figure caption comments on that caption', `(async () => {
-      const { gut, sleep } = __rc; __rc.reset(); await sleep(200);
-      const cap = [...document.querySelectorAll('.figure span.caption-text[data-pid]')]
-        .find(c => [...c.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim().length > 12));
-      if (!cap) return { ok: false, detail: 'no figure caption with plain text' };
-      cap.scrollIntoView({ block: 'center' }); await sleep(200);
-      const tn = [...cap.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim().length > 12);
-      const r = document.createRange(); r.setStart(tn, 0); r.setEnd(tn, 10);
-      getSelection().removeAllRanges(); getSelection().addRange(r);
-      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      const btn = document.getElementById('comment-button');
-      const btnShown = !btn.hidden;
-      btn.click(); await sleep(600);
-      const draft = gut.querySelector('.thread.draft');
-      const sec = cap.closest('section.doc-item');
-      const detail = { btnShown, draft: !!draft, pid: draft && draft.dataset.targetPid,
-                       want: cap.dataset.pid, address: draft && draft.dataset.address };
-      if (draft) draft.querySelector('.cancel').click();          // NEVER Save
-      await sleep(100);
-      return { ok: btnShown && !!draft && detail.pid === cap.dataset.pid &&
-                   detail.address === sec.dataset.address && !gut.querySelector('.thread.draft'),
-               detail };
     })()`],
     ['(4c) a double-click on an equation opens a draft on that equation', `(async () => {
       const { gut, sleep } = __rc; __rc.reset(); await sleep(200);
@@ -1888,8 +1919,10 @@ async function checkLatex(cdp, report) {
     if (await latexProject(cdp)) {
       await checkLatex(cdp, report);
     } else {
-      console.log('SKIP  (4a)-(4e) the reviewer reads no LaTeX in this project');
+      console.log('SKIP  (4a), (4c)-(4e) the reviewer reads no LaTeX in this project');
     }
+    // P5: the reviewer refinements, in both formats.
+    await checkCaptionComment(cdp, report);
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');
     await ensureSettled(cdp);

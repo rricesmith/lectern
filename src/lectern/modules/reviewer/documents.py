@@ -23,7 +23,7 @@ import markdown
 from ...errors import ConfigError
 from ...plugins import REQUIRED, read_options, reader
 from ...threads.mdstore import split_lines
-from .figures import parse_figure_list
+from .figures import caption_html, parse_figure_list
 from .protect import protect, restore
 
 RE_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -153,6 +153,27 @@ def html_text(fragment: str) -> str:
     return tagger.blocks[0].text if tagger.blocks else ""
 
 
+def caption_blocks(doc_id: str, figures) -> list:
+    """A caption block per captioned figure-list entry (P5 spec §7), so a caption takes
+    comments like any block. Its pid names the label its slot shows -- `<id>-fig<N>` or
+    `<id>-tab<N>`, numbered per kind as the slots are -- and lies outside the paragraph
+    sequence, so no paragraph's pid moves. Sets each such figure's caption_pid and
+    caption_html (the block, drawn inside the slot)."""
+    counters = {"figure": 0, "table": 0}
+    out = []
+    for fig in figures:
+        counters[fig.kind] += 1
+        if not fig.caption.strip():
+            continue
+        pid = "%s-%s%d" % (doc_id, "tab" if fig.kind == "table" else "fig", counters[fig.kind])
+        inner = caption_html(fig.caption)
+        fig.caption_pid = pid
+        fig.caption_html = '<span class="caption-text" data-pid="%s">%s</span>' % (pid, inner)
+        out.append(Block(pid=pid, html=fig.caption_html, text=html_text(inner), tag="span",
+                         in_figure=fig.fid))
+    return out
+
+
 def _prepare(raw: str) -> str:
     raw = raw.replace("\r\n", "\n")
     raw = RE_FRONTMATTER.sub("", raw, count=1)
@@ -272,6 +293,8 @@ class MarkdownDocuments:
         tagger.feed(restore(rendered, store))
         tagger.close()
         blocks = [b for b in tagger.blocks if b.html.strip()]
-        doc = Document(entry.id, title, entry.source, blocks, parse_figure_list(figure_block))
+        figures = parse_figure_list(figure_block)
+        blocks += caption_blocks(entry.id, figures)
+        doc = Document(entry.id, title, entry.source, blocks, figures)
         self._cache[path] = (sig, doc)
         return doc

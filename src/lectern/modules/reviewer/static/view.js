@@ -1,6 +1,6 @@
 /* The reviewer view: every reviewer item on one page -- contents on the left, the document in
    the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
-import { NO_POSITION, pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
+import { NO_POSITION, pidOrdinal, resolveAnchor } from "../../web/anchors.js";
 import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
 import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, panelsSlotHtml, slotLabel,
          tableSlotHtml } from "../../web/figure.js";
@@ -304,7 +304,7 @@ const view = {
       const pid = block.dataset.pid;
       panel.openDraft({ address: sec.dataset.address,
                         anchor: { pid: pid, quote: "", prefix: "", suffix: "" },
-                        key: [pidOrdinal(pid), -1] });
+                        key: [this.ordinal(sec.dataset.address, pid), -1] });
     });
   },
 
@@ -414,8 +414,23 @@ const view = {
     return { status: res.status, res: res, range: range, target: block.el };
   },
 
+  /* A block's place on the page: its position among the item's [data-pid] elements, so a
+     caption block (drawn inside its figure, P5 spec §7) sorts where its figure is. For
+     `-p<n>` pids this is the order of their numbers; a pid not on the page keeps its number. */
+  ordinal(address, pid) {
+    const i = address ? this.blocks(address).findIndex((b) => b.pid === pid) : -1;
+    return i >= 0 ? i + 1 : pidOrdinal(pid);
+  },
+
+  /* threadSortKey() (web/anchors.js), keyed on the page position instead of the pid's number. */
   orderKey(thread, loc) {
-    return threadSortKey(loc ? loc.res : null, thread.anchor || {});
+    const res = loc ? loc.res : null;
+    const anchor = thread.anchor || {};
+    if (res && res.pid && res.status !== "orphan" && res.status !== "block") {
+      return [this.ordinal(thread.address, res.pid), res.start];
+    }
+    if (anchor.pid) return [this.ordinal(thread.address, anchor.pid), -1];
+    return NO_POSITION.slice();
   },
 
   selectionAnchor() {
@@ -423,8 +438,10 @@ const view = {
     if (!s) return null;
     const sec = s.block.closest("section.doc-item");
     if (!sec || !this.el || !this.el.contains(sec)) return null;
+    const address = sec.dataset.address;
+    const key = [this.ordinal(address, s.anchor.pid), s.key[1]];
     // Clone: the selection's range is live and the next click can change it.
-    return { target: { address: sec.dataset.address, anchor: s.anchor, key: s.key },
+    return { target: { address: address, anchor: s.anchor, key: key },
              range: s.range.cloneRange ? s.range.cloneRange() : s.range };
   },
 

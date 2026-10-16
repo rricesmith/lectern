@@ -109,7 +109,7 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
 .thread.orphan { border-style: dashed; }
 .thread.orphan .thread-head::after { content: " — orphaned"; color: var(--warn); font-weight: 400; }
 .thread.orphan[data-was-in] .thread-head::after {
-  content: " — orphaned, was in ¶" attr(data-was-in); color: var(--warn); font-weight: 400;
+  content: " — orphaned, was in " attr(data-was-in); color: var(--warn); font-weight: 400;
 }
 .thread.draft { border-style: dashed; border-color: var(--accent); }
 .thread.resolved, .thread.archived { opacity: .72; }

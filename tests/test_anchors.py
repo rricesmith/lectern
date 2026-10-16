@@ -98,3 +98,9 @@ def test_default_header():
     assert anchors.default_header({"pid": "03-p1", "quote": long}) == \
         "¶1 · “" + "x" * 59 + "…”"
     assert anchors.default_header({"pid": "odd", "quote": ""}) == "¶odd"
+    # Caption blocks of markdown figures (P5 spec §7) are named by the label the page shows.
+    assert anchors.default_header({"pid": "03-fig2", "quote": ""}) == "Figure 2"
+    assert anchors.default_header({"pid": "03-tab1", "quote": "onset  dates"}) == \
+        "Table 1 · “onset dates”"
+    assert anchors.block_label("03-p12") == "¶12"
+    assert anchors.block_label("weird") == "¶weird"

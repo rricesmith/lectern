@@ -79,7 +79,7 @@ def test_load_strips_scaffolding_and_keeps_content(docs):
     r = reader(docs)
     doc = r.load(r.entries()[1])
     assert doc.title == "Results"
-    joined = " ".join(b.text for b in doc.blocks)
+    joined = " ".join(b.text for b in doc.blocks if b.in_figure is None)
     for leaked in ("status: draft", "Key claims", "Private scaffolding", "Notes to self",
                    "Map of the camera sites"):
         assert leaked not in joined
@@ -90,10 +90,43 @@ def test_load_strips_scaffolding_and_keeps_content(docs):
 
 def test_pids_are_unique_ordered_and_prefixed(docs):
     r = reader(docs)
-    blocks = r.load(r.entries()[1]).blocks
+    blocks = [b for b in r.load(r.entries()[1]).blocks if b.in_figure is None]
     assert [b.pid for b in blocks] == [f"03-p{i}" for i in range(1, len(blocks) + 1)]
     assert all(f'data-pid="{b.pid}"' in b.html for b in blocks)
     assert not blocks[1].text.startswith(("\n", " "))
+
+
+CAPTIONED = """# Captions
+
+A paragraph.
+
+## Figures
+
+- **Figure a** — First, with $x_1$ math.
+- **Table t** — A table of onset dates.
+- **Figure b** (`x.png`)
+- **Figure c** — Third.
+"""
+
+
+def test_captions_are_blocks_outside_the_paragraph_sequence(docs):
+    """P5 spec §7: a captioned figure-list entry gets a caption block named by the label the
+    page shows (numbered per kind, as the slots are), after the paragraphs, so no paragraph's
+    pid moves; an entry without a caption gets none."""
+    (docs / "docs" / "03-results.md").write_text(CAPTIONED, encoding="utf-8")
+    r = reader(docs)
+    doc = r.load(r.entries()[1])
+    assert [(b.pid, b.in_figure) for b in doc.blocks] == [
+        ("03-p1", None), ("03-fig1", "a"), ("03-tab1", "t"), ("03-fig3", "c")]
+    first = doc.blocks[1]
+    assert first.tag == "span"
+    assert first.html.startswith('<span class="caption-text" data-pid="03-fig1">')
+    assert '<span class="math" data-display="0">x_1</span>' in first.html
+    assert first.text == "First, with  math."
+    assert doc.blocks[2].text == "A table of onset dates."
+    by_fid = {f.fid: f for f in doc.figures}
+    assert by_fid["a"].caption_pid == "03-fig1" and by_fid["a"].caption_html == first.html
+    assert by_fid["b"].caption_pid is None and by_fid["b"].caption_html is None
 
 
 def test_math_cites_and_text_match_the_browser(docs):

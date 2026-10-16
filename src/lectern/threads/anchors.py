@@ -235,13 +235,26 @@ def truncate(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
+CAPTION_PID = re.compile(r"-(fig|tab)(\d+)$")
+
+
+def block_label(pid) -> str:
+    """How a header names a block: '03-p12' -> '¶12'; a markdown caption block (P5 spec §7)
+    by the label its figure shows, '03-fig2' -> 'Figure 2', '03-tab1' -> 'Table 1'; any other
+    shape '¶<pid>'. Mirrored by blockLabel() in web/anchors.js."""
+    m = CAPTION_PID.search(pid or "")
+    if m:
+        return ("Table " if m.group(1) == "tab" else "Figure ") + m.group(2)
+    return "¶" + paragraph_number(pid)
+
+
 def default_header(anchor) -> str:
     """The thread header written when a comment gives none; mirrored by defaultHeader() in
     web/anchors.js. Whitespace in the quote is collapsed so the header is one line."""
     if not anchor or not anchor.get("pid"):
         return "General comment"
-    number = paragraph_number(anchor["pid"])
+    label = block_label(anchor["pid"])
     quote = " ".join((anchor.get("quote") or "").split())
     if quote:
-        return f"¶{number} · “{truncate(quote, 60)}”"
-    return f"¶{number}"
+        return f"{label} · “{truncate(quote, 60)}”"
+    return label

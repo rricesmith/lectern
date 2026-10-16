@@ -7,7 +7,7 @@
    browser's scroll-element-into-view call (which scrolls every ancestor, the window
    included), and nothing scrolls on its own while reading. Cards whose highlight is visible get an in-view marker. */
 import { toast } from "./api.js";
-import { NO_POSITION, compareSortKeys, defaultHeader, paragraphNumber } from "./anchors.js";
+import { NO_POSITION, blockLabel, compareSortKeys, defaultHeader } from "./anchors.js";
 
 /* The scrollTop that centres targetRect in a scroll container; both rects viewport-relative
    {top, height}. A target taller than the container is top-aligned. Clamped at 0; the browser
@@ -287,7 +287,7 @@ export class ThreadPanel {
     const anchor = thread.anchor || {};
     let loc = null;
     if (anchor.quote) {
-      if (anchor.pid) card.dataset.wasIn = paragraphNumber(anchor.pid);
+      if (anchor.pid) card.dataset.wasIn = blockLabel(anchor.pid);
       loc = this.view.locate ? this.view.locate(anchor, thread.address) : null;
       if (loc && loc.status === "orphan") card.classList.add("orphan");
       if (loc && loc.range) this.paint(loc.range, card);
@@ -499,7 +499,8 @@ export class ThreadPanel {
       if (!saved || !saved.text || !addresses.has(saved.address)) continue;
       const loc = this.view.locate ? this.view.locate(saved.anchor || {}, saved.address) : null;
       const orderKey = this.view.orderKey
-        ? this.view.orderKey({ anchor: saved.anchor }, loc) : NO_POSITION.slice();
+        ? this.view.orderKey({ address: saved.address, anchor: saved.anchor }, loc)
+        : NO_POSITION.slice();
       this.openDraft({ address: saved.address, anchor: saved.anchor, key: orderKey });
       const draft = this.root.querySelector(".thread.draft");
       if (draft) draft.querySelector("textarea").value = saved.text;

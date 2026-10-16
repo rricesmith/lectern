@@ -199,10 +199,14 @@ def caption_html(text: str) -> str:
 def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
     """One figure-list entry as a slot. `lookup` is the figures module's lookup() when that
     module is enabled: a figure whose id it knows becomes a manifest slot (P3 spec §4)."""
+    # The reader's caption block when it made one (P5 spec §7), so the caption takes comments.
+    # A project's own reader may not set these fields: they are read with defaults.
+    block = getattr(fig, "caption_html", None)
     out = {
         "fid": fig.fid,
         "number": number,
-        "caption_html": caption_html(fig.caption),
+        "caption_html": block if block is not None else caption_html(fig.caption),
+        "caption_pid": getattr(fig, "caption_pid", None),
         "parsed": fig.parsed,
         "after_pid": after_pid,
         "kind_of": fig.kind,

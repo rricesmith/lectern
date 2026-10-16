@@ -36,6 +36,15 @@ def test_item_body_meta_and_figures(ctx):
     assert cam["fid"] == "camera-map" and cam["src"] == "/files/figures/maps/sites.png"
     assert cam["after_pid"] == "02-p1"
     assert '<span class="math" data-display="0">x_0</span>' in cam["caption_html"]
+    # P5 spec §7: each caption is a block, drawn inside its slot and listed with the blocks.
+    assert [f["caption_pid"] for f in two["figures"]] == ["02-fig1", "02-fig2", "02-fig3"]
+    assert cam["caption_html"].startswith('<span class="caption-text" data-pid="02-fig1">')
+    captions = {b["pid"]: b for b in two["blocks"] if b.get("in_figure")}
+    assert sorted(captions) == ["02-fig1", "02-fig2", "02-fig3"]
+    assert captions["02-fig1"]["in_figure"] == "camera-map"
+    assert captions["02-fig1"]["html"] == cam["caption_html"]
+    assert [b["pid"] for b in two["blocks"] if not b.get("in_figure")] == \
+        [f"02-p{i}" for i in range(1, 11)]
     assert [im["name"] for im in two["figures"][1]["images"]] == ["a-cover.png",
                                                                  "b-cover.png"]
     three = rv.item("03")
@@ -158,6 +167,18 @@ def test_cli_comment_with_pid_and_quote(capsys, example_project):
     assert thread["header"] == "¶2 · “earlier than the long-term mean”"
     assert thread["anchor"]["pid"] == "03-p2"
     assert thread["anchor"]["prefix"].endswith("a few days ")
+
+
+def test_cli_comment_on_a_caption(capsys, example_project):
+    code = main(["--root", str(example_project), "comment", "reviewer/02", "--as", "AB",
+                 "--pid", "02-fig1", "--quote", "camera sites", "--text", "Which year?",
+                 "--json"])
+    assert code == 0
+    out = json.loads(capsys.readouterr().out)
+    thread = [t for t in load_context(example_project).threads.list_threads(
+        targets=["reviewer/02"])["threads"] if t["thread_id"] == out["thread_id"]][0]
+    assert thread["header"] == "Figure 1 · “camera sites”"
+    assert thread["anchor"]["pid"] == "02-fig1"
 
 
 def test_reviewer_over_http(example_project):
