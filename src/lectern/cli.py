@@ -85,8 +85,9 @@ def cmd_reply(args) -> int:
     if args.text is None and args.verdict is None:
         raise BadRequest("give --text, --verdict, or both")
     if args.text and VERDICT_RE.match(args.text):
-        # Only an APPROVED/REJECTED opener is refused here -- the documented "RESOLVED <date>"
-        # closing note is an ordinary reply, not an approve/reject act, and is allowed through.
+        # An APPROVED/REJECTED opener is refused here for everyone: a reviewer gives a verdict
+        # with --verdict. A RESOLVED note is the service's to judge: a reviewer may write one,
+        # anyone else is refused (P5 spec §3.2).
         raise BadRequest(f"--text {args.text!r} starts with an approve/reject word; approving "
                          "or rejecting is the reviewer's act -- use --verdict only when "
                          "acting as the reviewer")

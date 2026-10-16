@@ -293,3 +293,29 @@ def test_invalid_writes():
     with pytest.raises(BadRequest):
         mdstore.append_entry(FIXTURE, 0, body="x", author="AB", speakers=SPEAKERS,
                              verdict="maybe")
+
+
+@pytest.mark.parametrize("speaker, last, resolved, verdict", [
+    ("AB", "APPROVED", True, "approved"),
+    ("AB", "REJECTED — wrong figure", True, "rejected"),
+    ("AB", "RESOLVED 2026-06-14", True, None),
+    ("AI", "APPROVED", False, None),
+    ("AI", "**REJECTED**", False, None),
+    ("AI", "RESOLVED 2026-06-14 — reworded the sentence", False, None),
+    ("AI", "Reworded the sentence.", False, None),
+])
+def test_only_closers_close_a_thread(speaker, last, resolved, verdict):
+    """P5 spec §3.1: with `closers` given, a closing word counts only from one of them; the same
+    word from anyone else is ordinary text and carries no verdict."""
+    text = f"## t\n\n**AB:** a question\n\n**{speaker}:** {last}\n"
+    thread = mdstore.parse(text, SPEAKERS, closers={"AB"}).threads[0]
+    assert thread.resolved is resolved
+    assert thread.entries[-1].verdict == verdict
+
+
+def test_closes_recognises_every_closing_word():
+    for text in ("APPROVE", "**APPROVED**", "REJECT", "REJECTED — x", "RESOLVED 2026-01-01",
+                 "  RESOLVED"):
+        assert mdstore.closes(text), text
+    for text in ("Resolved in the draft.", "approved", "I APPROVED it", ""):
+        assert not mdstore.closes(text), text

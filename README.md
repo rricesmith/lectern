@@ -9,6 +9,9 @@ page opens on the latest one, with who owes what. The human reads it, comments o
 acknowledges it and approves or rejects each proposed decision; `lectern status` tells an agent
 what it owes as a result.
 
+Only the human closes a thread (Approve or Reject on the page); an agent replies and the thread
+waits on the human again.
+
 Documents are markdown or LaTeX. For LaTeX, `lectern init --format latex` points the reviewer at
 the main file; lectern renders it for review (it never compiles), numbers headings, figures,
 tables and equations (from the last compile's `.aux` when it is up to date), resolves references

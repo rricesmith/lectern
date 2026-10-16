@@ -13,8 +13,10 @@ Header and entry scans are fence-aware: lines inside ``` or ~~~ fences never cou
 example of the format (common in a file's preamble) is not mistaken for real threads.
 
 A thread is resolved when its last entry begins -- at the very start -- with a verdict
-(APPROVE, APPROVED, REJECT, REJECTED, optionally bold) or a closing note (RESOLVED ...). A verdict
-word in the middle of an entry does not count: "I would not have APPROVED that" is not a verdict.
+(APPROVE, APPROVED, REJECT, REJECTED, optionally bold) or a closing note (RESOLVED ...), written by
+one of the `closers` the caller names (the reviewers, P5 spec §3.1); the same words from anyone
+else are ordinary text. A verdict word in the middle of an entry does not count: "I would not have
+APPROVED that" is not a verdict.
 
 Thread.raw is a verbatim slice of the file and serialize() concatenates the slices, so an
 untouched file round-trips byte for byte, CRLF included. Lines are split on "\\n" only.
@@ -110,6 +112,11 @@ def _finish(current):
     return speaker, ENTRY_TRAILING_RULE_RE.sub("", text).strip(), start
 
 
+def closes(text: str) -> bool:
+    """True if `text` begins with a closing word: a verdict or a RESOLVED note."""
+    return bool(VERDICT_RE.match(text or "") or RESOLVED_NOTE_RE.match(text or ""))
+
+
 def verdict_of(text: str):
     m = VERDICT_RE.match(text)
     if not m:
@@ -138,7 +145,9 @@ def _header_content(index: int, line: str) -> str:
     return content
 
 
-def parse(text: str, speakers, archived: bool = False) -> ThreadFile:
+def parse(text: str, speakers, archived: bool = False, closers=None) -> ThreadFile:
+    """The threads of `text`. `closers` names the speakers whose closing entries close a thread
+    (and carry a verdict); None counts anyone's, which only a round-trip check may rely on."""
     ere = entry_re(speakers)
     lines = split_lines(text)
     newline = newline_of(text)
@@ -151,10 +160,11 @@ def parse(text: str, speakers, archived: bool = False) -> ThreadFile:
     for a, b in zip(bounds, bounds[1:]):
         raw = "".join(lines[a:b])
         header = HEADER_RE.match(_header_content(a, lines[a])).group(1).strip()
-        entries = [Entry(s, t, verdict_of(t))
+        entries = [Entry(s, t, verdict_of(t) if closers is None or s in closers else None)
                    for s, t, _ in _iter_entries(split_lines(raw), ere)]
-        last = entries[-1].text if entries else ""
-        resolved = bool(entries) and bool(VERDICT_RE.match(last) or RESOLVED_NOTE_RE.match(last))
+        last = entries[-1] if entries else None
+        resolved = last is not None and closes(last.text) and (
+            closers is None or last.speaker in closers)
         threads.append(Thread(header=header, raw=raw, anchor=_anchor(raw), entries=entries,
                               resolved=resolved, archived=archived))
     return ThreadFile(preamble=preamble, threads=threads, newline=newline)

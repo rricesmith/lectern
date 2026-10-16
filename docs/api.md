@@ -33,6 +33,11 @@ that cannot say: the reviewer resolves the anchor against the current blocks (th
 is found in, else the block its pid names, else the whole item). Markdown documents give their
 file with null lines; a LaTeX block gives its lines.
 
+`state` is `resolved` when the last entry closes the thread: it begins with a verdict
+(`APPROVED`, `REJECTED`, …) or a `RESOLVED` note, written by a person whose role is `reviewer`.
+The same words from anyone else are ordinary text: the thread stays open and that entry has no
+`verdict`. Archived threads are always `resolved`.
+
 ## Writes
 
 Writes need `Content-Type: application/json`; an `Origin` header, when sent, must be the
@@ -45,6 +50,10 @@ the file does not exist yet); a mismatch is a 409. `author` defaults to the revi
 | `POST /api/threads/entries` | `{thread_id, sha, text?, verdict?: "approved"\|"rejected", author?}` | `{thread_id, sha, file}` |
 
 An anchor is `{pid, quote, prefix, suffix}`; `quote: ""` anchors the whole block.
+
+Only a reviewer closes a thread. A `verdict` from anyone else is a 400 ("only a reviewer approves
+or rejects a thread"), and so is text from anyone else that begins with a closing word
+(`APPROVE`, `APPROVED`, `REJECT`, `REJECTED`, `RESOLVED`): "only a reviewer closes a thread".
 
 ## Who owes what
 
@@ -174,7 +183,7 @@ holding `lectern.toml`; for `init`, the current directory).
 | `lectern serve [--port N] [--open]` | run the server (default port 8765) |
 | `lectern check` | validate config, readers, paths and links; exit 1 on problems. Also reports a thread file that a module's `live` pattern matches but whose item no longer exists (its threads are not shown; skipped for `{stem}` patterns), and each problem the document reader reports itself (LaTeX: a stale `.aux`, unresolved references, cite keys in no `.bib`, text inside a figure environment, tables shown as source, unknown commands and environments, …) |
 | `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object; the text output adds `at <path>[:<lines>]` under each thread with a source |
-| `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply or give a verdict |
+| `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply, or (a reviewer) give a verdict; text beginning `APPROVED`/`REJECTED` is refused (use `--verdict`), and from anyone but a reviewer so is a `RESOLVED` note |
 | `lectern comment ADDRESS --as P --text T [--pid PID [--quote Q]] [--header H] [--sha SHA] [--json]` | start a thread |
 | `lectern status [--json]` | who owes what (`--json`: the `/api/status` object) |
 | `lectern checkpoint template` | print a draft JSON skeleton |

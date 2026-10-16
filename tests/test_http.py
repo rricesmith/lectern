@@ -203,6 +203,9 @@ def test_create_reply_and_list_over_http(served):
                                 {"thread_id": "notes/alpha#0", "text": "agent reply",
                                  "sha": created["sha"], "author": "AI"})
     assert status == 200
+    assert post_json(port, "/api/threads/entries",
+                     {"thread_id": "notes/alpha#0", "verdict": "approved",
+                      "sha": replied["sha"], "author": "AI"})[0] == 400
     status, verdict = post_json(port, "/api/threads/entries",
                                 {"thread_id": "notes/alpha#0", "verdict": "approved",
                                  "sha": replied["sha"]})

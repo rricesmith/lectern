@@ -107,6 +107,32 @@ def test_reply_verdict_and_waiting_on(ctx):
         ctx.threads.list_threads(waiting_on="ZZ")
 
 
+def test_an_agent_cannot_close_a_thread(ctx, notes_project):
+    """P5 spec §3: only a reviewer closes a thread. A closing note an agent wrote by hand
+    leaves the thread open and waiting on the reviewer; the service refuses to write one."""
+    first = ctx.threads.create("notes/alpha", text="Question?", author="AB", sha="")
+    path = notes_project / "reviews" / "notes" / "alpha.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\n**AI:** RESOLVED 2026-01-01 — done\n",
+                    encoding="utf-8")
+    t = ctx.threads.list_threads(targets=["notes/alpha"])["threads"][0]
+    assert t["state"] == "open" and t["waiting_on"] == ["AB"]
+    assert "verdict" not in t["entries"][-1]
+    assert ctx.threads.open_count(ctx.module("notes"), "alpha") == 1
+    sha = ctx.threads.target("notes/alpha")["sha"]
+    with pytest.raises(BadRequest, match="only a reviewer approves or rejects"):
+        ctx.threads.reply("notes/alpha#0", author="AI", sha=sha, verdict="approved")
+    for text in ("APPROVED", "**REJECTED** no", "RESOLVED 2026-01-02"):
+        with pytest.raises(BadRequest, match="only a reviewer closes a thread"):
+            ctx.threads.reply("notes/alpha#0", author="AI", sha=sha, text=text)
+        with pytest.raises(BadRequest, match="only a reviewer closes a thread"):
+            ctx.threads.create("notes/beta", text=text, author="AI", sha="")
+    ctx.threads.reply("notes/alpha#0", author="AI", sha=sha, text="Resolved in the draft.")
+    sha = ctx.threads.target("notes/alpha")["sha"]
+    ctx.threads.reply("notes/alpha#0", author="AB", sha=sha, text="RESOLVED 2026-01-03")
+    assert ctx.threads.list_threads(targets=["notes/alpha"])["threads"][0]["state"] == "resolved"
+    assert first["thread_id"] == "notes/alpha#0"
+
+
 def test_targets_and_open_count(ctx):
     ctx.threads.create("notes/alpha", text="Q1", author="AB", sha="")
     data = ctx.threads.list_threads()

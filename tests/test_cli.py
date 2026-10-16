@@ -52,21 +52,26 @@ def test_comment_threads_reply_cycle(capsys, notes_project):
     assert "no threads" in out
 
 
-def test_reply_text_refuses_approve_or_reject_but_allows_a_resolved_note(capsys, notes_project):
+def test_reply_text_refuses_closing_words_from_an_agent(capsys, notes_project):
     root = str(notes_project)
     run(capsys, "--root", root, "comment", "notes/alpha", "--as", "AB", "--text", "q")
     for bad in ("APPROVED", "REJECTED — wrong"):
         code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
                            "--text", bad)
         assert code == 1 and "--verdict" in err and "reviewer" in err, (bad, err)
-    # RESOLVED <date> is the documented closing note (not an approve/reject act) and is
-    # allowed through as a plain reply.
-    code, _, _ = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
-                     "--text", "RESOLVED 2026-01-01")
-    assert code == 0
+    # A RESOLVED note closes a thread too, and only a reviewer closes one (P5 spec §3.2).
+    code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
+                       "--text", "RESOLVED 2026-01-01")
+    assert code == 1 and "only a reviewer closes a thread" in err
+    code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
+                       "--verdict", "approved")
+    assert code == 1 and "only a reviewer approves or rejects" in err
     # A lowercase/sentence-case echo is an ordinary reply, not a verdict, and is not refused.
     code, _, _ = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
                      "--text", "Resolved in the new draft, please check.")
+    assert code == 0
+    code, _, _ = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AB",
+                     "--text", "RESOLVED 2026-01-02")
     assert code == 0
 
 

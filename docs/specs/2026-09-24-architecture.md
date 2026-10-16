@@ -204,7 +204,9 @@ The markdown thread format, human-editable in any editor:
 - A thread is **resolved** when its last entry begins `APPROVED` or `REJECTED` (optionally
   `REJECTED — reason`). A store may declare additional resolution conventions (e.g. a closing note
   pattern) through reader options; the built-in store supports the ones found in real use (bare
-  `APPROVED`/`APPROVED` + text, `RESOLVED <date>` notes by any speaker).
+  `APPROVED`/`APPROVED` + text, `RESOLVED <date>` notes). *Amended in P5 (spec
+  `2026-10-16-p5-reviewer-refinements-design.md` §3):* a closing entry counts only when a reviewer
+  wrote it; the same words from anyone else are ordinary text, and the service refuses them.
 - Parsing is **fence-aware** (a fenced code example in a preamble never parses as a thread) and
   **lossless**: parse→serialize is byte-identical for an untouched file.
 - Files may carry a free-form preamble before the first thread; the tool preserves it verbatim.

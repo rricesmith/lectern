@@ -77,6 +77,18 @@ class ThreadService:
     def speakers(self) -> list:
         return list(self.ctx.people)
 
+    @property
+    def closers(self) -> set:
+        """The people whose closing entries close a thread: the reviewers (P5 spec §3.1)."""
+        return {p.key for p in self.ctx.people.values() if p.role == "reviewer"}
+
+    def _check_closing(self, author, text) -> None:
+        """Only a reviewer closes a thread (P5 spec §3.2): refuse closing words from anyone
+        else, which would read as a verdict in the file without being one."""
+        if author not in self.closers and mdstore.closes(text):
+            raise BadRequest("text: only a reviewer closes a thread; say what changed instead "
+                             "(do not begin with APPROVED, REJECTED or RESOLVED)")
+
     def _rel(self, path: Path) -> str:
         return relative_to_root(path, self.ctx.root)
 
@@ -124,7 +136,8 @@ class ThreadService:
             rel = self._rel(path)
             if not archived:
                 target = {"address": address, "file": rel, "sha": sha}
-            parsed = mdstore.parse(text, self.speakers, archived=archived)
+            parsed = mdstore.parse(text, self.speakers, archived=archived,
+                                   closers=self.closers)
             threads.extend(self._thread_json(t, address, i, rel, sha)
                            for i, t in enumerate(parsed.threads))
         return threads, target
@@ -200,7 +213,7 @@ class ThreadService:
         if path is None:
             return 0
         text, _sha = safewrite.read_file(path)
-        return sum(1 for t in mdstore.parse(text, self.speakers).threads
+        return sum(1 for t in mdstore.parse(text, self.speakers, closers=self.closers).threads
                    if t.entries and not t.resolved)
 
     def create(self, target: str, *, text, author, sha, anchor=None, header=None) -> dict:
@@ -208,6 +221,7 @@ class ThreadService:
         self._check_author(author)
         if not isinstance(text, str) or not text.strip():
             raise BadRequest("text: required")
+        self._check_closing(author, text)
         if not isinstance(sha, str):
             raise BadRequest('sha: required (use "" when the thread file does not exist yet)')
         anchor = clean_anchor(anchor)
@@ -247,6 +261,9 @@ class ThreadService:
             if not isinstance(verdict, str) or verdict.lower() not in ("approved", "rejected"):
                 raise BadRequest("verdict: must be 'approved' or 'rejected'")
             verdict = verdict.lower()
+            if author not in self.closers:
+                raise BadRequest("verdict: only a reviewer approves or rejects a thread")
+        self._check_closing(author, text)
         if not verdict and not text.strip():
             raise BadRequest("text: required unless a verdict is given")
         if not isinstance(sha, str):
