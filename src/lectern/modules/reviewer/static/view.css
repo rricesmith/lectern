@@ -1,11 +1,22 @@
-/* The reviewer view: contents | document, each scrolling on its own inside the shell's view. */
+/* The reviewer view: contents | handle | document, each scrolling on its own inside the
+   shell's view. The handle resizes the contents (P5 spec §5, web/splitter.js sets --toc-w);
+   collapsed, the contents are a strip holding the button that reopens them. */
 .reviewer {
+  --toc-w: 220px;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  column-gap: 32px;
+  grid-template-columns: var(--toc-w) 32px minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
+.reviewer.toc-collapsed { grid-template-columns: 30px 32px minmax(0, 1fr); }
+.reviewer.toc-collapsed .toc > :not(.toc-toggle) { display: none; }
+.toc-toggle {
+  display: block; margin: 0 0 8px auto; padding: 1px 7px; cursor: pointer;
+  font: 13px/1.4 var(--sans); color: var(--ink-dim);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 5px;
+}
+.toc-toggle:hover { color: var(--ink); }
+.reviewer.toc-collapsed .toc-toggle { margin: 0 auto; }
 .reviewer .toc, .reviewer .doc {
   min-height: 0;
   overflow-y: auto;
@@ -102,8 +113,9 @@
 .gallery-item img { max-width: 100%; height: auto; display: block; opacity: .82; border: 1px solid var(--line); border-radius: 4px; }
 .gallery-item .filename { font: 11px/1.4 var(--mono); color: var(--ink-dim); text-align: center; word-break: break-all; }
 
-@media (max-width: 1100px) {
-  .reviewer { grid-template-columns: minmax(0, 1fr); height: auto; }
+@media (max-width: 760px) {
+  .reviewer, .reviewer.toc-collapsed { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .reviewer > .splitter { display: none; }
   .reviewer .toc, .reviewer .doc { overflow: visible; padding: 0; }
 }
 

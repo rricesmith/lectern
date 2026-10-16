@@ -4,6 +4,7 @@ import { NO_POSITION, pidOrdinal, resolveAnchor } from "../../web/anchors.js";
 import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
 import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, panelsSlotHtml, slotLabel,
          tableSlotHtml } from "../../web/figure.js";
+import { installTocSplitter } from "../../web/splitter.js";
 import { flash, scrollToCenter } from "../../web/threads.js";
 
 function h(tag, cls, text) {
@@ -118,6 +119,9 @@ const view = {
     const wrap = h("div", "reviewer");
     const toc = h("nav", "toc");
     toc.dataset.scrollKey = "toc";
+    const toggle = h("button", "toc-toggle", "«");
+    toggle.type = "button";
+    toc.appendChild(toggle);
     const list = h("ol");
     const doc = h("div", "doc");
     doc.dataset.scrollKey = "doc";
@@ -137,8 +141,11 @@ const view = {
     collapse.id = "collapse-all";
     actions.append(expand, collapse);
     toc.appendChild(actions);
-    wrap.append(toc, doc);
+    const handle = h("div", "splitter");
+    wrap.append(toc, handle, doc);
     el.appendChild(wrap);
+    // In the page, so its width is known; before anything paints (P5 spec §5).
+    installTocSplitter(wrap, toc, handle, ctx.storageKey);
 
     // Math first: KaTeX rewrites the DOM, and anchoring must see the final text.
     ctx.renderMath(doc);

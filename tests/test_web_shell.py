@@ -38,7 +38,7 @@ def test_theme_layout_contract():
     assert "position: fixed" in rule(css, "#comment-button")
     assert "@media (prefers-color-scheme: dark)" in css
     assert ':root[data-theme="dark"]' in css
-    assert "@media (max-width: 1100px)" in css
+    assert "@media (max-width: 760px)" in css
     assert ".thread.in-view::before" in css and "@keyframes flash-ring" in css
     assert "lectern" not in css.lower()
 

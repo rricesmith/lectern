@@ -4,6 +4,7 @@
    shown beside it. */
 import { api, toast } from "./api.js";
 import { renderMath } from "./math.js";
+import { installPanelSplitter } from "./splitter.js";
 import { ThreadPanel } from "./threads.js";
 
 const viewEl = document.getElementById("view");
@@ -124,6 +125,9 @@ async function boot() {
   }
   document.title = state.project.title;
   document.querySelector(".brand").textContent = state.project.title;
+  // The panel's saved width, before the first route renders (P5 spec §5).
+  installPanelSplitter(document.getElementById("panel-splitter"),
+                       document.getElementById("app"), storageKey);
   const nav = document.querySelector(".modnav");
   [{ name: "home", title: "Home" }].concat(state.project.modules).forEach((m) => {
     const a = document.createElement("a");

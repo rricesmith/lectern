@@ -1,6 +1,7 @@
 /* Shared theme: tokens (light and dark), the shell layout, the thread panel and shared
    widgets. A module's view adds its own stylesheet (/modules/<name>/view.css). */
 :root {
+  color-scheme: light;   /* scrollbars and form controls follow the theme */
   --bg:#f5f6f8; --panel:#ffffff; --panel-2:#fbfcfd;
   --ink:#161a20; --ink-soft:#525a66; --ink-dim:#78818f;
   --line:#dde1e7; --line-soft:#eaedf1;
@@ -17,6 +18,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg:#0d1015; --panel:#161b22; --panel-2:#1b212a;
     --ink:#e7eaf0; --ink-soft:#9aa4b2; --ink-dim:#7b8796;
     --line:#262d38; --line-soft:#1f2530;
@@ -29,6 +31,7 @@
   }
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg:#0d1015; --panel:#161b22; --panel-2:#1b212a;
   --ink:#e7eaf0; --ink-soft:#9aa4b2; --ink-dim:#7b8796;
   --line:#262d38; --line-soft:#1f2530;
@@ -50,19 +53,35 @@ a { color: var(--accent); }
 code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
   padding: 1px 4px; border-radius: 4px; }
 
-/* ---- shell: a top bar over [view | thread panel]. The page never scrolls; every pane
-   does, on its own (gutter v2). ---- */
+/* ---- shell: a top bar over [view | handle | thread panel]. The page never scrolls; every
+   pane does, on its own (gutter v2). The handle in the 32 px gap resizes the panel (P5 spec
+   §5, web/splitter.js), which sets --panel-w. ---- */
 .app {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--panel-w);
+  grid-template-columns: minmax(0, 1fr) 32px var(--panel-w);
   grid-template-rows: auto minmax(0, 1fr);
-  column-gap: 32px;
   height: 100vh;
   overflow: hidden;
-  max-width: 1500px;
+  max-width: 2000px;
   margin: 0 auto;
   padding: 0 24px;
 }
+#panel-splitter { grid-column: 2; grid-row: 2; }
+.app:has(> .thread-panel[hidden]) > #panel-splitter { visibility: hidden; }
+
+/* A column handle: a thin bar that shows on hover, on keyboard focus and while dragging. */
+.splitter {
+  position: relative; justify-self: center; width: 12px; min-height: 0;
+  cursor: col-resize; touch-action: none; outline: none;
+}
+.splitter::before {
+  content: ""; position: absolute; top: 12px; bottom: 12px; left: 5px; width: 2px;
+  border-radius: 1px; background: transparent; transition: background .12s;
+}
+.splitter:hover::before, .splitter:focus-visible::before, .splitter.dragging::before {
+  background: var(--accent);
+}
+body.resizing { cursor: col-resize; user-select: none; }
 .topbar {
   grid-column: 1 / -1;
   display: flex; align-items: baseline; gap: 20px;
@@ -73,8 +92,9 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
 .modnav a { color: var(--ink-soft); text-decoration: none; font-size: 13.5px;
   border-bottom: 2px solid transparent; }
 .modnav a.here { color: var(--ink); border-bottom-color: var(--accent); }
-.view { min-width: 0; min-height: 0; overflow: hidden; }
+.view { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; overflow: hidden; }
 .thread-panel {
+  grid-column: 3; grid-row: 2;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -217,8 +237,9 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
 .owes-list a:hover { color: var(--accent); }
 
 /* Narrow: one flowing column; the page scrolls again and the panes do not. */
-@media (max-width: 1100px) {
+@media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; padding: 0 24px 24px; }
-  .view, .thread-panel { overflow: visible; padding: 0; }
+  .view, .thread-panel { grid-column: 1; grid-row: auto; overflow: visible; padding: 0; }
+  #panel-splitter { display: none; }
   .home { height: auto; overflow: visible; padding: 0; }
 }

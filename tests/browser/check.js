@@ -51,12 +51,16 @@
      (4c) a double-click on an equation opens a draft on that equation
      (4e) subfigures show as lettered panels; note counts show in the contents and on the
           home page
+     (5a) dragging the panel handle (real mouse) and a key resize the panel; the width survives
+          a reload; a double-click restores the default
+     (5b) the contents collapse and reopen, by their button and by dragging their handle
+     (5c) between 760 and 1100 px: two columns, the contents collapsed by default
      (7a) a selection in a figure caption comments on that caption, in its figure's place
           (both formats; skipped where the page has no caption)
      (8a) every kind of reference on the page (LaTeX: heading, item, figure, equation, table;
           markdown patterns: item, figure) scrolls to its target and flashes it; one into a
           collapsed item expands it (both formats; skipped where the page has no reference)
-     (g) under 1100 px: one column, a card click scrolls the window
+     (g) under 760 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
      node check.js <url> <screenshot-dir> <primary-item> <secondary-item> <project-dir>       */
@@ -595,7 +599,7 @@ const CHECKS = [
 ];
 
 /* (g) runs after the viewport is narrowed. */
-const NARROW_CHECK = ['(g) under 1100 px: one column, a card click scrolls the window', `(async () => {
+const NARROW_CHECK = ['(g) under 760 px: one column, a card click scrolls the window', `(async () => {
   const { gut, sleep, hlsOf } = __rc; __rc.reset(); await sleep(300);
   const cols = getComputedStyle(document.getElementById('app')).gridTemplateColumns.split(' ').length;
   const gutOverflow = getComputedStyle(gut).overflowY;
@@ -1821,6 +1825,109 @@ async function checkReferences(cdp, report) {
   else report(name, res);
 }
 
+/* (5a)-(5c) Resizable columns (P5 spec §5). Layout preferences live in localStorage, so each
+   check starts and ends with none stored. */
+const CLEAR_LAYOUT = `(() => {
+  for (const k of Object.keys(localStorage)) if (k.includes(':layout:')) localStorage.removeItem(k);
+  return true;
+})()`;
+
+async function dragReal(cdp, x0, y, x1) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y, button: 'none' });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 6; i++) {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + (x1 - x0) * i / 6, y, button: 'left', buttons: 1 });
+  }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+async function reloadReviewer(cdp) {
+  await go(cdp, '#/reviewer');
+  await ensureSettled(cdp);
+}
+
+async function checkColumns(cdp, report) {
+  const widths = `(() => {
+    const r = el => el ? Math.round(el.getBoundingClientRect().width) : null;
+    const wrap = document.querySelector('.reviewer');
+    const h = document.getElementById('panel-splitter').getBoundingClientRect();
+    return { panel: r(document.getElementById('thread-panel')), toc: r(document.querySelector('.reviewer .toc')),
+             doc: r(document.querySelector('.reviewer .doc')), collapsed: wrap.classList.contains('toc-collapsed'),
+             hx: h.left + h.width / 2, hy: h.top + h.height / 2 };
+  })()`;
+  // (5a) the panel handle: a real drag, a key, a reload, a double-click.
+  let name = '(5a) dragging the panel handle resizes the panel, and the width survives a reload';
+  try {
+    await evaluate(cdp, CLEAR_LAYOUT);
+    await reloadReviewer(cdp);
+    const before = await evaluate(cdp, widths);
+    await dragReal(cdp, before.hx, before.hy, before.hx - 120);
+    await sleep(200);
+    const dragged = await evaluate(cdp, widths);
+    await evaluate(cdp, `(() => {
+      const h = document.getElementById('panel-splitter'); h.focus();
+      h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      return true;
+    })()`);
+    const keyed = await evaluate(cdp, widths);
+    await ensureSettled(cdp);
+    const reloaded = await evaluate(cdp, widths);
+    await evaluate(cdp, `(() => { document.getElementById('panel-splitter')
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()`);
+    const reset = await evaluate(cdp, widths);
+    const detail = { before: before.panel, dragged: dragged.panel, keyed: keyed.panel,
+                     reloaded: reloaded.panel, reset: reset.panel };
+    report(name, { ok: before.panel === 340 && dragged.panel === 460 && keyed.panel === 476 &&
+                       reloaded.panel === 476 && reset.panel === 340, detail });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+  // (5b) the contents: the button, a reload, a drag past the minimum, a drag back out.
+  name = '(5b) the contents collapse and reopen, by the button and by dragging';
+  try {
+    await evaluate(cdp, CLEAR_LAYOUT);
+    await reloadReviewer(cdp);
+    const open = await evaluate(cdp, widths);
+    await evaluate(cdp, `(document.querySelector('.toc-toggle').click(), true)`);
+    const clicked = await evaluate(cdp, widths);
+    await ensureSettled(cdp);
+    const kept = await evaluate(cdp, widths);
+    await evaluate(cdp, `(document.querySelector('.toc-toggle').click(), true)`);
+    const reopened = await evaluate(cdp, widths);
+    const th = await evaluate(cdp, `(() => { const r = document.querySelector('.reviewer > .splitter').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await dragReal(cdp, th.x, th.y, th.x - 200);
+    await sleep(150);
+    const dragShut = await evaluate(cdp, widths);
+    const th2 = await evaluate(cdp, `(() => { const r = document.querySelector('.reviewer > .splitter').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await dragReal(cdp, th2.x, th2.y, th2.x + 150);
+    await sleep(150);
+    const dragOpen = await evaluate(cdp, widths);
+    const detail = { open: [open.toc, open.collapsed], clicked: [clicked.toc, clicked.collapsed],
+                     kept: [kept.toc, kept.collapsed], reopened: [reopened.toc, reopened.collapsed],
+                     dragShut: [dragShut.toc, dragShut.collapsed], dragOpen: [dragOpen.toc, dragOpen.collapsed] };
+    report(name, { ok: open.toc === 220 && !open.collapsed && clicked.collapsed && clicked.toc === 30 &&
+                       kept.collapsed && !reopened.collapsed && reopened.toc === 220 &&
+                       dragShut.collapsed && !dragOpen.collapsed && dragOpen.toc === 250, detail });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+  await evaluate(cdp, CLEAR_LAYOUT);
+}
+
+/* (5c) Between 760 and 1100 px: still two columns (view | panel), and with no choice stored the
+   contents start collapsed. Runs at a 1000 px window. */
+const MID_CHECK = ['(5c) between 760 and 1100 px: two columns, the contents collapsed', `(async () => {
+  const { sleep } = __rc; await sleep(200);
+  const app = getComputedStyle(document.getElementById('app')).gridTemplateColumns.split(' ').length;
+  const wrap = document.querySelector('.reviewer');
+  const doc = Math.round(document.querySelector('.reviewer .doc').getBoundingClientRect().width);
+  const detail = { appTracks: app, collapsed: wrap.classList.contains('toc-collapsed'), doc,
+                   splitter: getComputedStyle(document.getElementById('panel-splitter')).display };
+  return { ok: app === 3 && detail.collapsed && doc >= 360 && detail.splitter !== 'none', detail };
+})()`, '5c-mid.png'];
+
 async function latexProject(cdp) {
   return evaluate(cdp, `(async () => {
     for (const s of await (await fetch('/api/reviewer/items')).json()) {
@@ -1978,6 +2085,7 @@ async function checkLatex(cdp, report) {
     // P5: the reviewer refinements, in both formats.
     await checkCaptionComment(cdp, report);
     await checkReferences(cdp, report);
+    await checkColumns(cdp, report);
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');
     await ensureSettled(cdp);
@@ -1988,6 +2096,11 @@ async function checkLatex(cdp, report) {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
 
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    await evaluate(cdp, CLEAR_LAYOUT);
+    await ensureSettled(cdp);
+    await run(MID_CHECK);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 1, mobile: false });
     await sleep(400);
     await run(NARROW_CHECK);
 

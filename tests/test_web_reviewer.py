@@ -252,7 +252,7 @@ def test_view_contract_and_styles():
     css = (REVIEWER_STATIC / "view.css").read_text(encoding="utf-8")
     panes = re.search(r"\.reviewer \.toc, \.reviewer \.doc \{([^}]*)\}", css)
     assert panes and "overflow-y: auto" in panes.group(1)
-    assert "@media (max-width: 1100px)" in css
+    assert "@media (max-width: 760px)" in css
 
 
 def test_figure_targets_interleave_and_dedupe(tmp_path):

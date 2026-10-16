@@ -54,7 +54,7 @@ def test_view_contract():
     css = (STATIC / "view.css").read_text(encoding="utf-8")
     page = re.search(r"\.cp-page \{([^}]*)\}", css)
     assert page and "overflow-y: auto" in page.group(1)
-    assert "@media (max-width: 1100px)" in css
+    assert "@media (max-width: 760px)" in css
 
 
 def test_view_assets_are_served(example_project):
