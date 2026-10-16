@@ -32,14 +32,15 @@ the CLI, the HTTP API and the files, guided by an `AGENTS.md`-style project guid
    same contract, turned on or off in config. Add-ons are just modules that default to off.
 5. **Comment-only on documents.** The tool never edits a project's prose or figures. It writes thread
    files and checkpoint acknowledgements/decisions only. Content changes go through a thread and the
-   agent makes them — one writer per file.
+   agent makes them — one writer per file. (P7 revisits this: editing in the reviewer, seeded in
+   `2026-10-16-p7-editing-seed.md`.)
 6. **Shippable before general.** Single user, single machine, local server. Multi-user is designed
    *around* (safe writes, thin HTTP layer, author on every write), not built.
 
 ### Non-goals (v1)
 
 Multiple concurrent users; authentication; remote hosting; an in-page agent harness; editing prose in
-the browser; compiling LaTeX; a JS build step; any network access at runtime (no CDN).
+the browser (P7 revisits this); compiling LaTeX; a JS build step; any network access at runtime (no CDN).
 
 ## 2. Stack
 
@@ -85,8 +86,8 @@ lectern/
       reviewer/                  P1
       checkpoints/               P2
       figures/                   P3
-      artifacts/                 P5
-      questions/                 P6 add-on (off by default)
+      artifacts/                 P8
+      questions/                 P9 add-on (off by default)
     web/
       index.html                 the shell page
       shell.js                   router, nav, module loading, home
@@ -303,8 +304,8 @@ readers the same way; a plugin may also register a whole module class. Readers t
 | `reviewer` | P1 | on | Document: `{id, title, meta{status?, touched?, owner?, links[]}, blocks[{pid, tag, html, text}], figures[slot]}` | `markdown-documents` (block split + stable pids, math/cite protection, figure-list extraction); `latex-documents` (P4: LaTeX sources, spec `2026-10-05-p4-latex-documents-design.md`); `document-meta` is plugin-supplied when a project has one |
 | `checkpoints` | P2 | on | Checkpoint: `{id, date, title, commits[], summary, done[], decisions[{text, state}], owes[{who, what}], touched[address], next[]}` + `acknowledged` | `markdown-checkpoints` (one file per checkpoint, front matter + fixed sections) |
 | `figures` | P3 | on | Figure: `{id, caption, files{svg?, png?, pdf?}, used_in[address], status}` | `figure-manifest` + an image library scan over configured roots |
-| `artifacts` | P5 | on | Artifact: `{id, kind, date, title, subject, summary, links[address], file}` | `sidecar-json` (one `.json` beside each `.html`) |
-| `questions` | P6 | **off** | Question: `{id, title, status, body_html, links[address]}` | `markdown-register` (`### ID: title` entries with a `**Status:**` bullet) |
+| `artifacts` | P8 | on | Artifact: `{id, kind, date, title, subject, summary, links[address], file}` | `sidecar-json` (one `.json` beside each `.html`) |
+| `questions` | P9 | **off** | Question: `{id, title, status, body_html, links[address]}` | `markdown-register` (`### ID: title` entries with a `**Status:**` bullet) |
 
 - **reviewer**: the whole document on one page (items = sections), collapsible sections, figure slots
   (resolved image, candidate gallery, or captioned placeholder), KaTeX math, comments on selected text
@@ -318,10 +319,10 @@ readers the same way; a plugin may also register a whole module class. Readers t
   (candidate/final/key). Convention recorded in the agent guide: **save every plot as SVG alongside
   PNG**, so a human can edit a figure without asking an agent to regenerate it. The manifest is agent-
   maintained; the human changes it by commenting.
-- **artifacts** (P5): searchable, filterable list; each artifact opens inside the tool in a sandboxed
+- **artifacts** (P8): searchable, filterable list; each artifact opens inside the tool in a sandboxed
   frame (`sandbox="allow-scripts"`, no same-origin, so it cannot call the API); threads attach to it.
   `lectern artifact add` files a new one with its sidecar.
-- **questions** (P6, add-on): the numbered question register with status filters, threads per
+- **questions** (P9, add-on): the numbered question register with status filters, threads per
   question, and links from documents that mention a question.
 
 **Later add-ons** (not scheduled): **style guide** — a page stating how the project's figures and
@@ -369,7 +370,7 @@ lectern threads [--target A] [--waiting-on P] [--state S] [--json]
 lectern reply <thread_id> --as P (--text T | --verdict approved|rejected [--text reason])
 lectern comment <address> --as P --text T [--quote Q --pid PID]
 lectern checkpoint new|show|list     (P2)
-lectern artifact add <file.html> --title … --subject …   (P5)
+lectern artifact add <file.html> --title … --subject …   (P8)
 ```
 
 Every command calls the service layer directly (no server needed) and uses the same safe-write rules.
@@ -383,7 +384,7 @@ Every command calls the service layer directly (no server needed) and uses the s
 - **`LECTERN.md` (installed into a project by `lectern init`)** — for any agent working *in* a project:
   where each kind of file lives (generated from the project's config), the thread format, the
   commands, and a list of **actions**, each with a trigger and steps: *session start*, *reply to
-  waiting threads*, *checkpoint* (P2), *add a figure* (P3; SVG + PNG), *publish an artifact* (P5).
+  waiting threads*, *checkpoint* (P2), *add a figure* (P3; SVG + PNG), *publish an artifact* (P8).
   The project's own `AGENTS.md` / `CLAUDE.md` points to it. Packaging these actions as
   harness-specific auto-invoked skills is deferred.
 - **The name** lives in `lectern/__init__.py: NAME`, the package directory, and `pyproject.toml`
@@ -412,8 +413,11 @@ Every command calls the service layer directly (no server needed) and uses the s
 | **P2** | **checkpoints** module + home page; `lectern checkpoint` commands; agent *checkpoint* action | an agent can write a checkpoint the human reviews and acknowledges on the home page |
 | **P3** | **figures** module; SVG+PNG convention; reviewer figure slots served from it | every image under the roots is browsable with its uses and status |
 | **P4** | **LaTeX documents**: `latex-documents` reader, source locations on blocks and threads, `lectern init --format latex` (spec `2026-10-05-p4-latex-documents-design.md`) | a LaTeX project reviews exactly as a markdown one, with one config line changed |
-| **P5** | **artifacts** module; `lectern artifact add` | artifacts browsable, openable in-page, commentable |
-| **P6** | **questions** add-on (off by default) | register browsable with threads; document links |
+| **P5** | **reviewer refinements**: a revision-round test tool and sandbox; only a reviewer closes a thread; `lectern guide`; resizable columns; a figure viewer; comments on markdown captions; markdown reference patterns (spec `2026-10-16-p5-reviewer-refinements-design.md`) | every item of the spec's §1 holds, in the browser check on both example projects |
+| **P6** | **anchors that survive revisions**: snapshots, content-first resolution, a change view on thread cards, source lines for markdown blocks (seed `2026-10-16-p6-revision-anchors-seed.md`) | after a revision round, every thread points at its own paragraph and shows what changed |
+| **P7** | **editing in the reviewer**: tracked edits to a block's source, reviewed by the agent (seed `2026-10-16-p7-editing-seed.md`; amends principle 5) | the reviewer edits wording on the page and the agent's review accepts or flags each edit |
+| **P8** | **artifacts** module; `lectern artifact add` | artifacts browsable, openable in-page, commentable |
+| **P9** | **questions** add-on (off by default) | register browsable with threads; document links |
 | later | style guide, connection graph, live refresh, skill packaging, multi-user, agent harness | — |
 
 Each phase gets its own implementation plan in `docs/plans/`.
