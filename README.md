@@ -29,6 +29,8 @@ manifest, never the images themselves.
     python -m lectern init        # writes lectern.toml and LECTERN.md (never overwrites);
                                   # --format latex for a LaTeX project
     python -m lectern check       # validates the config, readers and paths
+    python -m lectern guide --write   # after a config change or a lectern update: refresh
+                                      # LECTERN.md (check reports a stale one)
     python -m lectern serve --open
 
 Everything lectern knows is in plain files under your project. It binds 127.0.0.1 only.

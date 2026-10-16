@@ -27,8 +27,11 @@ Every comment is a thread in a markdown file (see "Where things live"):
 
     **{{agent}}:** the reply
 
-- A thread is resolved when its last entry begins `APPROVED` or `REJECTED` (optionally
-  followed by a reason), or with a `RESOLVED <date>` note.
+- Only the reviewer closes a thread: with Approve or Reject on the page, or with a
+  `RESOLVED <date>` note of their own. After you make a change, reply saying what changed; the
+  thread then waits on the reviewer. Never begin a reply with `APPROVED`, `REJECTED` or
+  `RESOLVED`: {{name}} refuses it.
+- Write only as yourself (`--as {{agent}}`), never as the reviewer.
 - A `[pending …]` entry is a placeholder: whoever wrote it owes the next entry, and their
   reply replaces it.
 - A thread waits on the reviewer after an agent entry, and on the agents after a reviewer

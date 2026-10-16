@@ -1,7 +1,8 @@
 """`lectern check`: validate what the server relies on, without starting it."""
 from __future__ import annotations
 
-from . import safewrite
+from . import NAME, safewrite
+from .config import AGENT_GUIDE_FILENAME
 from .errors import LecternError
 from .files import relative_to_root, resolve_file_url
 from .threads import mdstore
@@ -34,6 +35,25 @@ def orphan_thread_files(ctx, module, store, item_ids) -> list:
                             f"belongs to no {module.name} item; its threads are not shown "
                             "(rename it, or restore the item's id)")
     return problems
+
+
+def guide_problem(ctx):
+    """The problem with the project's agent guide, or None (P5 spec §4.3): a guide that
+    differs from what `guide` would print now (a new config, a new lectern, or a hand edit) still
+    tells agents the old rules. Line ends do not count (git may check it out with CRLF)."""
+    from .guide import render_agent_guide
+    path = ctx.root / AGENT_GUIDE_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        current = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        fresh = render_agent_guide(ctx)
+    except (OSError, UnicodeDecodeError, LecternError) as exc:
+        return f"{AGENT_GUIDE_FILENAME}: could not compare it with the generated guide: {exc}"
+    if current.removeprefix("\N{BYTE ORDER MARK}") == fresh:
+        return None
+    return (f"{AGENT_GUIDE_FILENAME} is out of date for this config and {NAME} version; "
+            f"run '{NAME} guide --write'")
 
 
 def check_project(ctx) -> list:
@@ -77,4 +97,7 @@ def check_project(ctx) -> list:
                 if href.startswith("/files/") and resolve_file_url(ctx, href) is None:
                     problems.append(f"{label}: link {link.get('label', href)!r} points at a "
                                     f"missing file ({href})")
+    guide = guide_problem(ctx)
+    if guide is not None:
+        problems.append(guide)
     return problems

@@ -384,6 +384,20 @@ def cmd_init(args) -> int:
     return 0
 
 
+def cmd_guide(args) -> int:
+    from .config import AGENT_GUIDE_FILENAME
+    from .guide import render_agent_guide
+    ctx = _ctx(args)
+    text = render_agent_guide(ctx)
+    if not args.write:
+        sys.stdout.write(text)
+        return 0
+    path = ctx.root / AGENT_GUIDE_FILENAME
+    path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {AGENT_GUIDE_FILENAME} (generated from {NAME}.toml)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=NAME, description="A local web workspace for AI-assisted research projects.")
@@ -399,6 +413,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--main", help="LaTeX: the main file, relative to the project (default: the "
                                   "only *.tex file here with \\documentclass)")
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("guide", help="print the agent guide this config generates")
+    p.add_argument("--write", action="store_true",
+                   help="replace the project's agent guide with it (the only command that "
+                        "overwrites the guide)")
+    p.set_defaults(func=cmd_guide)
 
     p = sub.add_parser("serve", help="run the local server on 127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
