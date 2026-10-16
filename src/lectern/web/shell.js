@@ -3,6 +3,7 @@
    /modules/<name>/view.js, the home view from /web/home.js, and the shared thread panel is
    shown beside it. */
 import { api, toast } from "./api.js";
+import { installLightbox } from "./lightbox.js";
 import { renderMath } from "./math.js";
 import { installPanelSplitter } from "./splitter.js";
 import { ThreadPanel } from "./threads.js";
@@ -137,6 +138,7 @@ async function boot() {
     nav.appendChild(a);
   });
   window.addEventListener("pagehide", savePanes);
+  installLightbox(document);           // the figure viewer, for every view (P5 spec §6)
   // A malformed hash (e.g. a bad %-escape decodeURIComponent chokes on) must not crash the
   // router uncaught -- parseRoute runs synchronously, before show()'s own .catch(fail) can see
   // it, so it needs its own try/catch here.

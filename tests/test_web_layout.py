@@ -48,3 +48,33 @@ def test_layout_contract():
     reviewer = (PKG / "modules" / "reviewer" / "static" / "view.css").read_text(encoding="utf-8")
     assert re.search(r"grid-template-columns: var\(--toc-w\) 32px minmax\(0, 1fr\);", reviewer)
 
+
+GEOMETRY = """
+import { MAX_SCALE, clampView, fitScale, zoomAt } from "./web/lightbox.js";
+const box = { w: 1000, h: 800 }, size = { w: 1000, h: 800 };
+const at = (v, p) => ({ x: (p.x - box.w / 2 - v.x) / v.scale, y: (p.y - box.h / 2 - v.y) / v.scale });
+const v0 = { scale: 1, x: 0, y: 0 };
+const p = { x: 750, y: 300 };
+const v1 = zoomAt(v0, 2, p, size, box);
+process.stdout.write(JSON.stringify({
+  MAX_SCALE,
+  fitUp: fitScale({ w: 200, h: 100 }, box), fitDown: fitScale({ w: 4000, h: 1000 }, box),
+  v1, before: at(v0, p), after: at(v1, p),
+  max: zoomAt(v0, 100, p, size, box).scale,
+  back: zoomAt(v1, 0.1, p, size, box),
+  panned: clampView({ scale: 2, x: 9999, y: -9999 }, size, box),
+  small: clampView({ scale: 1.5, x: 40, y: 40 }, { w: 400, h: 300 }, box),
+}));
+"""
+
+
+def test_viewer_geometry(tmp_path):
+    out = run_node(tmp_path, GEOMETRY)
+    assert out["MAX_SCALE"] == 8
+    assert out["fitUp"] == 5 and out["fitDown"] == 0.25      # up or down, to fill the box
+    assert out["v1"]["scale"] == 2
+    assert out["before"] == out["after"]                      # the point under the pointer stays
+    assert out["max"] == 8
+    assert out["back"] == {"scale": 1, "x": 0, "y": 0}        # zoomed out: centred again
+    assert out["panned"] == {"scale": 2, "x": 500, "y": -400}  # never past the image's edge
+    assert out["small"] == {"scale": 1.5, "x": 0, "y": 0}     # smaller than the box: centred

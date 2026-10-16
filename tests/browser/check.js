@@ -55,6 +55,10 @@
           a reload; a double-click restores the default
      (5b) the contents collapse and reopen, by their button and by dragging their handle
      (5c) between 760 and 1100 px: two columns, the contents collapsed by default
+     (6a) a plain click on a figure image opens the viewer; it zooms at the pointer, pans,
+          fits again, steps through a figure's images, holds nothing commentable, closes on a
+          click and on Esc; a ctrl-click keeps the link; no pane scrolls; and it opens on a
+          figure's own page (when the figures module is on)
      (7a) a selection in a figure caption comments on that caption, in its figure's place
           (both formats; skipped where the page has no caption)
      (8a) every kind of reference on the page (LaTeX: heading, item, figure, equation, table;
@@ -1825,6 +1829,114 @@ async function checkReferences(cdp, report) {
   else report(name, res);
 }
 
+/* (6a) The figure viewer (P5 spec §6), on the reviewer page and on a figure's own page. */
+async function checkViewer(cdp, report, withFigurePage) {
+  const name = '(6a) the figure viewer opens, zooms, pans, steps and closes; no pane scrolls';
+  await go(cdp, '#/reviewer');
+  await ensureSettled(cdp);
+  const res = await evaluate(cdp, `(async () => {
+    const { doc, gut, sleep } = __rc; __rc.reset(); await sleep(200);
+    const groupOf = i => i.closest('figure.figure');
+    const imgs = [...document.querySelectorAll('.doc .figure img')]
+      .filter(i => i.complete && i.naturalWidth > 0);
+    if (!imgs.length) return { skip: 'no figure image on this page' };
+    const one = imgs[0];
+    const multi = imgs.find(i => groupOf(i).querySelectorAll('.figure img, .fig-tile img').length > 1);
+    groupOf(one).scrollIntoView({ block: 'center' }); await sleep(250);
+    const scroll = () => [Math.round(doc.scrollTop), Math.round(gut.scrollTop)];
+    const before = scroll();
+    one.click(); await sleep(250);
+    const dlg = document.querySelector('dialog.lightbox');
+    if (!dlg || !dlg.open) return { ok: false, detail: 'no viewer after a plain click' };
+    const shown = dlg.querySelector('.lb-img');
+    await __cp.until(() => shown.complete && shown.naturalWidth > 0, 3000);
+    await sleep(50);
+    const stage = dlg.querySelector('.lb-stage');
+    const r = stage.getBoundingClientRect();
+    const sameSrc = shown.src === (one.currentSrc || one.src);
+    stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, clientX: r.left + r.width * 0.7,
+      clientY: r.top + r.height * 0.4, bubbles: true, cancelable: true }));
+    const zoomed = +dlg.dataset.scale;
+    const t0 = shown.style.transform;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const ptr = (type, x, y, target) => (target || window).dispatchEvent(new PointerEvent(type,
+      { clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true, pointerId: 1 }));
+    ptr('pointerdown', cx, cy, stage); ptr('pointermove', cx - 60, cy - 40); ptr('pointerup', cx - 60, cy - 40);
+    const panned = shown.style.transform !== t0 && !!document.querySelector('dialog.lightbox');
+    dlg.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
+    const fitAgain = +dlg.dataset.scale;
+    await sleep(350);                                     // past the double-click grace
+    ptr('pointerdown', cx, cy, stage); ptr('pointerup', cx, cy);
+    await sleep(100);
+    const closedByClick = !document.querySelector('dialog.lightbox');
+    let step = null;
+    if (multi) {
+      multi.click(); await sleep(250);
+      const d2 = document.querySelector('dialog.lightbox');
+      const c0 = d2.querySelector('.lb-count').textContent;
+      d2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await sleep(100);
+      const c1 = d2.querySelector('.lb-count').textContent;
+      const commentable = d2.querySelectorAll('[data-pid], .hl, a').length;
+      d2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(100);
+      step = { c0, c1, commentable, closed: !document.querySelector('dialog.lightbox') };
+    }
+    let modifiedKeepsLink = null;
+    const linked = document.querySelector('.doc a.fig-open img');
+    if (linked) {
+      const stop = e => e.preventDefault();       // no real new tab in the headless browser
+      window.addEventListener('click', stop);
+      linked.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, button: 0 }));
+      window.removeEventListener('click', stop);
+      await sleep(100);
+      modifiedKeepsLink = !document.querySelector('dialog.lightbox');
+    }
+    const after = scroll();
+    const stepOk = !step || (/^1 \\/ \\d+$/.test(step.c0) && /^2 \\/ \\d+$/.test(step.c1) &&
+                             step.commentable === 0 && step.closed);
+    const detail = { sameSrc, zoomed, panned, fitAgain, closedByClick, step, modifiedKeepsLink,
+                     before, after };
+    return { ok: sameSrc && zoomed > 1 && panned && fitAgain === 1 && closedByClick && stepOk &&
+                 modifiedKeepsLink !== false && JSON.stringify(before) === JSON.stringify(after),
+             detail };
+  })()`).catch(e => ({ ok: false, detail: String(e) }));
+  if (res && res.skip) { console.log('SKIP  ' + name + '  ' + res.skip); return; }
+  report(name, res);
+  await evaluate(cdp, `(async () => {
+    const img = [...document.querySelectorAll('.doc .figure img')].find(i => i.naturalWidth > 0);
+    img.click(); await new Promise(r => setTimeout(r, 600)); return true;
+  })()`);
+  await shot(cdp, '6a-viewer.png');
+  await evaluate(cdp, `(() => { const d = document.querySelector('dialog.lightbox');
+    if (d) d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
+  if (!withFigurePage) return;
+  const page = '(6a) the figure viewer opens on a figure\'s own page, captioned by its title';
+  try {
+    const id = await evaluate(cdp, `fetch('/api/figures/items').then(r => r.json()).then(list =>
+      (list.find(f => f.thumb && f.thumb.current && f.thumb.current.src) || {}).id || null)`);
+    if (!id) { console.log('SKIP  ' + page + '  no figure with an image'); return; }
+    await go(cdp, '#/figures/' + encodeURIComponent(id));
+    const got = await evaluate(cdp, `(async () => {
+      const img = await __cp.until(() => [...document.querySelectorAll('.fig-item .fig-tile img')]
+        .find(i => i.complete && i.naturalWidth > 0), 3000);
+      if (!img) return { ok: false, detail: 'no loaded image on the figure page' };
+      img.click(); await new Promise(r => setTimeout(r, 250));
+      const dlg = document.querySelector('dialog.lightbox');
+      const label = dlg && dlg.querySelector('.lb-label');
+      const title = document.querySelector('.fig-item-title').textContent;
+      const detail = { open: !!dlg, label: label && label.textContent, title };
+      if (dlg) dlg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      detail.closed = !document.querySelector('dialog.lightbox');
+      return { ok: detail.open && detail.label === title && detail.closed, detail };
+    })()`);
+    report(page, got);
+  } catch (e) {
+    report(page, { ok: false, detail: String(e) });
+  }
+}
+
 /* (5a)-(5c) Resizable columns (P5 spec §5). Layout preferences live in localStorage, so each
    check starts and ends with none stored. */
 const CLEAR_LAYOUT = `(() => {
@@ -2085,6 +2197,7 @@ async function checkLatex(cdp, report) {
     // P5: the reviewer refinements, in both formats.
     await checkCaptionComment(cdp, report);
     await checkReferences(cdp, report);
+    await checkViewer(cdp, report, modules.includes('figures'));
     await checkColumns(cdp, report);
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');
