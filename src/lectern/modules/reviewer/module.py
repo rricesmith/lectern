@@ -10,6 +10,7 @@ from ...threads.anchors import resolve as resolve_anchor
 from ...plugins import module
 from ..base import Module
 from .figures import slot, slug, source_slot
+from .references import resolve_references
 
 MODULE_KEYS = ("reader", "meta", "threads", "figure_roots")
 
@@ -148,6 +149,17 @@ class ReviewerModule(Module):
                     entry["open_threads"] = self.ctx.threads.open_count(figures_module,
                                                                         fig.fid)
                 figures.append(entry)
+            finders = []
+
+            def resolve(html):
+                if 'data-ref="' not in html:
+                    return html
+                finders[:] = finders or self._reference_finders()
+                return resolve_references(html, *finders)
+            for b in blocks:
+                b["html"] = resolve(b["html"])
+            for f in figures:
+                f["caption_html"] = resolve(f["caption_html"])
         # A stub is titled as items() titles it: by its reader (from the file name, P4 §3.1).
         title = (meta or {}).get("title") or (
             loaded.title if loaded is not None else doc.title if doc is not None else item_id)
@@ -157,6 +169,47 @@ class ReviewerModule(Module):
             "source": self._rel(doc.source) if doc else None,
             "meta": self._meta_json(meta), "blocks": blocks, "figures": figures,
         }
+
+    def _reference_finders(self) -> tuple:
+        """(find_item, find_figure) for a document's reference placeholders (P5 spec §8.2).
+        An item matches by id, or, when both are numbers, by value ("3" finds "03"); a figure
+        by its id (or its label's slug), in the first document that lists it."""
+        ids = self.item_ids()
+        numbered = {}
+        for item_id in ids:
+            if item_id.isascii() and item_id.isdigit():
+                numbered.setdefault(int(item_id), []).append(item_id)
+        shown = {}
+        for item_id, doc, _meta in self._catalog():
+            loaded = self.reader.load(doc) if doc else None
+            for fig in (getattr(loaded, "figures", None) or []):
+                shown.setdefault(fig.fid, item_id)
+
+        def find_item(value):
+            if value in ids:
+                return value
+            same = numbered.get(int(value), []) if value.isascii() and value.isdigit() else []
+            return same[0] if len(same) == 1 else None
+
+        def find_figure(value):
+            fid = value if value in shown else slug(value)
+            return (shown[fid], fid) if fid in shown else None
+        return find_item, find_figure
+
+    def _reference_problems(self) -> list:
+        """Reference matches with no target (P5 spec §8.2): `<item>: "§12" matches no item`."""
+        problems, finders = [], None
+        for item_id, doc, _meta in self._catalog():
+            loaded = self.reader.load(doc) if doc else None
+            for b in (getattr(loaded, "blocks", None) or []):
+                if 'data-ref="' not in b.html:
+                    continue
+                finders = finders or self._reference_finders()
+                missing = []
+                resolve_references(b.html, *finders, unresolved=missing)
+                problems.extend(f'{item_id}: "{text}" matches no {kind}'
+                                for kind, _value, text in missing)
+        return problems
 
     @staticmethod
     def _block_json(b) -> dict:
@@ -293,6 +346,7 @@ class ReviewerModule(Module):
     def check(self) -> list:
         problems = list(self.reader.check())
         problems.extend(self._figure_problems())
+        problems.extend(self._reference_problems())
         if self.meta_reader is not None:
             problems.extend(self.meta_reader.check())
             for meta in self.meta_reader.entries():

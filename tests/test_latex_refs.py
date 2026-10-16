@@ -152,3 +152,39 @@ def test_a_label_after_an_equation_or_a_list_names_the_heading(tmp_path):
         "Later.\\label{after-list}\n"
         "\\ref{eq:y} \\ref{after-eq} \\ref{it:c} \\autoref{after-list}"))
     assert texts(rdr)[-1] == "Later. 2 1.1 3 Section 1.1"
+
+
+def test_every_reference_in_the_example_points_at_something_on_the_page():
+    """P5 spec §8.1: each link the LaTeX example renders names an item that exists and, when it
+    names a block or a figure, one that item shows; every kind of target occurs."""
+    import re
+    from pathlib import Path
+
+    from lectern.context import load_context
+
+    project = Path(__file__).resolve().parent / "fixtures" / "example-latex-project"
+    module = load_context(project).module("reviewer")
+    items = {f"reviewer/{i}": module.item(i) for i in module.item_ids()}
+    kinds, links = set(), 0
+    for item in items.values():
+        htmls = [b["html"] for b in item["blocks"]] + [f.get("caption_html") or ""
+                                                       for f in item["figures"]]
+        for attrs in re.findall(r'<a class="ref"([^>]*)>', " ".join(htmls)):
+            links += 1
+            href = re.search(r'href="#/([^"]*)"', attrs).group(1)
+            assert href in items, href
+            target = items[href]
+            pid = re.search(r'data-target-pid="([^"]*)"', attrs)
+            fid = re.search(r'data-target-fid="([^"]*)"', attrs)
+            if fid:
+                assert fid.group(1) in {f["fid"] for f in target["figures"]}, attrs
+                kinds.add("figure")
+            elif pid:
+                block = next(b for b in target["blocks"] if b["pid"] == pid.group(1))
+                kinds.add("heading" if re.fullmatch(r"h[1-6]", block["tag"])
+                          else "equation" if 'class="equation"' in block["html"]
+                          else "table" if "tex-table" in block["html"] else "block")
+            else:
+                kinds.add("item")
+    assert links >= 8
+    assert {"heading", "item", "figure", "equation", "table"} <= kinds, kinds

@@ -46,14 +46,16 @@
           unclaimed images                                   (3a-3e: only when the project
      (3e) a figure's own page: columns, fields, its thread group   enables the figures module)
      (3f) the home page has the figures card
-     (4a) every block's text on the page is the server's text      (4a, 4c-4e: only when the
+     (4a) every block's text on the page is the server's text      (4a, 4c, 4e: only when the
                                                                       reviewer reads LaTeX)
      (4c) a double-click on an equation opens a draft on that equation
-     (4d) clicking a reference scrolls to its target and flashes it
      (4e) subfigures show as lettered panels; note counts show in the contents and on the
           home page
      (7a) a selection in a figure caption comments on that caption, in its figure's place
           (both formats; skipped where the page has no caption)
+     (8a) every kind of reference on the page (LaTeX: heading, item, figure, equation, table;
+          markdown patterns: item, figure) scrolls to its target and flashes it; one into a
+          collapsed item expands it (both formats; skipped where the page has no reference)
      (g) under 1100 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -1753,6 +1755,72 @@ async function checkCaptionComment(cdp, report) {
   else report(name, res);
 }
 
+/* (8a) Both formats (P5 spec §8): one reference of each kind on the page -- LaTeX: a heading,
+   an item, a figure, an equation, a table; markdown patterns: an item, a figure -- scrolls the
+   document to its target, flashes it and puts its href in the URL; a reference into another
+   item that is collapsed expands it first. Every link's target must exist. */
+async function checkReferences(cdp, report) {
+  const name = '(8a) every kind of reference scrolls to its target and flashes it';
+  await go(cdp, '#/reviewer');
+  await ensureSettled(cdp);
+  const res = await evaluate(cdp, `(async () => {
+    const { doc, sleep, visibleIn } = __rc; __rc.reset(); await sleep(200);
+    const links = [...document.querySelectorAll('.doc a.ref[href^="#/reviewer/"]')];
+    if (!links.length) return { skip: 'no reference links on this page' };
+    const secOf = a => __rc.sec(decodeURIComponent(a.getAttribute('href').split('/')[2]));
+    const targetOf = a => {
+      const sec = secOf(a);
+      if (!sec) return null;
+      if (a.dataset.targetPid) return sec.querySelector('[data-pid="' + CSS.escape(a.dataset.targetPid) + '"]');
+      if (a.dataset.targetFid) return sec.querySelector('figure[data-fid="' + CSS.escape(a.dataset.targetFid) + '"]');
+      return sec.querySelector('.item-head');
+    };
+    const kindOf = (a, t) => !t ? 'missing' : a.dataset.targetFid ? 'figure'
+      : !a.dataset.targetPid ? 'item' : /^H[1-6]$/.test(t.tagName) ? 'heading'
+      : t.classList.contains('equation') ? 'equation'
+      : (t.classList.contains('tex-table') || t.tagName === 'TABLE') ? 'table' : 'block';
+    const missing = links.filter(a => !targetOf(a)).map(a => a.getAttribute('href') + ' ' + a.textContent);
+    const follow = async (a) => {
+      const target = targetOf(a);
+      const r = target.getBoundingClientRect(), p = doc.getBoundingClientRect();
+      doc.scrollTop = (r.top - p.top + doc.scrollTop) > doc.scrollHeight / 2 ? 0 : doc.scrollHeight;
+      await sleep(250);
+      a.click(); await sleep(150);
+      const flashed = target.classList.contains('flash');
+      await __rc.settle(doc);
+      return { flashed, visible: visibleIn(doc, target), hash: location.hash === a.getAttribute('href') };
+    };
+    const byKind = {};
+    for (const a of links) { const k = kindOf(a, targetOf(a)); if (!byKind[k]) byKind[k] = a; }
+    const results = {};
+    for (const [kind, a] of Object.entries(byKind)) {
+      if (kind === 'missing') continue;
+      __rc.reset(); await sleep(150);
+      results[kind] = await follow(a);
+    }
+    // Into a collapsed item: collapse the target's item (not the link's own), then follow.
+    let collapsed = null;
+    const cross = links.find(a => targetOf(a) && secOf(a) !== a.closest('section.doc-item'));
+    if (cross) {
+      __rc.reset(); await sleep(150);
+      const sec = secOf(cross);
+      sec.querySelector('.item-head').click(); await sleep(150);
+      const wasCollapsed = sec.classList.contains('collapsed');
+      const got = await follow(cross);
+      collapsed = Object.assign({ wasCollapsed, expanded: !sec.classList.contains('collapsed') }, got);
+      __rc.reset();
+    }
+    const good = r => r.flashed && r.visible && r.hash;
+    const kinds = Object.keys(results);
+    const detail = { kinds, results, collapsed, missing: missing.slice(0, 5) };
+    return { ok: missing.length === 0 && kinds.length >= 2 && Object.values(results).every(good) &&
+                 (!cross || (collapsed.wasCollapsed && collapsed.expanded && good(collapsed))),
+             detail };
+  })()`).catch(e => ({ ok: false, detail: String(e) }));
+  if (res && res.skip) console.log('SKIP  ' + name + '  ' + res.skip);
+  else report(name, res);
+}
+
 async function latexProject(cdp) {
   return evaluate(cdp, `(async () => {
     for (const s of await (await fetch('/api/reviewer/items')).json()) {
@@ -1791,20 +1859,6 @@ async function checkLatex(cdp, report) {
       if (draft) draft.querySelector('.cancel').click();          // NEVER Save
       await sleep(100);
       return { ok: !!draft && detail.pid === eq.dataset.pid, detail };
-    })()`],
-    ['(4d) clicking a reference scrolls to its target and flashes it', `(async () => {
-      const { doc, sleep, visibleIn } = __rc; __rc.reset(); await sleep(200);
-      const a = document.querySelector('a.ref[data-target-pid]');
-      if (!a) return { ok: false, detail: 'no resolved reference to a block' };
-      const target = document.querySelector('[data-pid="' + CSS.escape(a.dataset.targetPid) + '"]');
-      a.scrollIntoView({ block: 'center' }); await sleep(200);
-      doc.scrollTop = doc.scrollHeight; await sleep(300);
-      a.click(); await sleep(150);
-      const flashed = target.classList.contains('flash');
-      await __rc.settle(doc);
-      const detail = { flashed, visible: visibleIn(doc, target), hash: location.hash,
-                       href: a.getAttribute('href') };
-      return { ok: flashed && detail.visible && detail.hash === detail.href, detail };
     })()`],
     ['(4e) subfigures show as lettered panels; note counts show in the contents', `(async () => {
       const panels = document.querySelector('figure.panels');
@@ -1919,10 +1973,11 @@ async function checkLatex(cdp, report) {
     if (await latexProject(cdp)) {
       await checkLatex(cdp, report);
     } else {
-      console.log('SKIP  (4a), (4c)-(4e) the reviewer reads no LaTeX in this project');
+      console.log('SKIP  (4a), (4c), (4e) the reviewer reads no LaTeX in this project');
     }
     // P5: the reviewer refinements, in both formats.
     await checkCaptionComment(cdp, report);
+    await checkReferences(cdp, report);
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');
     await ensureSettled(cdp);

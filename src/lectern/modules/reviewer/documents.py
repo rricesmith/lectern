@@ -25,6 +25,7 @@ from ...plugins import REQUIRED, read_options, reader
 from ...threads.mdstore import split_lines
 from .figures import caption_html, parse_figure_list
 from .protect import protect, restore
+from .references import compile_patterns, link_references
 
 RE_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 RE_FIGREF = re.compile(r"\(Figure:\s*([A-Za-z0-9_.-]+)\s*\)")
@@ -153,12 +154,12 @@ def html_text(fragment: str) -> str:
     return tagger.blocks[0].text if tagger.blocks else ""
 
 
-def caption_blocks(doc_id: str, figures) -> list:
+def caption_blocks(doc_id: str, figures, references=()) -> list:
     """A caption block per captioned figure-list entry (P5 spec §7), so a caption takes
     comments like any block. Its pid names the label its slot shows -- `<id>-fig<N>` or
     `<id>-tab<N>`, numbered per kind as the slots are -- and lies outside the paragraph
     sequence, so no paragraph's pid moves. Sets each such figure's caption_pid and
-    caption_html (the block, drawn inside the slot)."""
+    caption_html (the block, drawn inside the slot). `references` are linked in it too."""
     counters = {"figure": 0, "table": 0}
     out = []
     for fig in figures:
@@ -166,7 +167,7 @@ def caption_blocks(doc_id: str, figures) -> list:
         if not fig.caption.strip():
             continue
         pid = "%s-%s%d" % (doc_id, "tab" if fig.kind == "table" else "fig", counters[fig.kind])
-        inner = caption_html(fig.caption)
+        inner = link_references(caption_html(fig.caption), references)
         fig.caption_pid = pid
         fig.caption_html = '<span class="caption-text" data-pid="%s">%s</span>' % (pid, inner)
         out.append(Block(pid=pid, html=fig.caption_html, text=html_text(inner), tag="span",
@@ -218,6 +219,7 @@ class MarkdownDocuments:
         "id_pattern": (str, r"^(?P<id>.+?)\.md$"),
         "figure_list_heading": (str, "Figures"),
         "drop_headings": (list, []),
+        "references": (list, []),       # P5 spec §8.2: [{pattern}] cross-references to link
     }
 
     def __init__(self, ctx, options: dict, where: str):
@@ -231,6 +233,7 @@ class MarkdownDocuments:
         self.exclude = opts["exclude"]
         self.figure_heading = opts["figure_list_heading"]
         self.drop_headings = opts["drop_headings"]
+        self.references = compile_patterns(opts["references"], f"{where}.references")
         try:
             self.id_re = re.compile(opts["id_pattern"])
         except re.error as exc:
@@ -290,11 +293,11 @@ class MarkdownDocuments:
         protected, store = protect(body)
         rendered = markdown.Markdown(extensions=["tables", "sane_lists"]).convert(protected)
         tagger = _Tagger(entry.id)
-        tagger.feed(restore(rendered, store))
+        tagger.feed(link_references(restore(rendered, store), self.references))
         tagger.close()
         blocks = [b for b in tagger.blocks if b.html.strip()]
         figures = parse_figure_list(figure_block)
-        blocks += caption_blocks(entry.id, figures)
+        blocks += caption_blocks(entry.id, figures, self.references)
         doc = Document(entry.id, title, entry.source, blocks, figures)
         self._cache[path] = (sig, doc)
         return doc

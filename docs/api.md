@@ -143,6 +143,35 @@ manifest id is normal.
 |---|---|
 | `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; stops after listing 5000 unclaimed images, with `truncated: true` past the cap) |
 
+## Markdown documents
+
+With `reader = "markdown-documents"` (the default), the reviewer's item has these P5 additions
+(spec `docs/specs/2026-10-16-p5-reviewer-refinements-design.md`):
+
+- **Caption blocks.** A figure-list entry with a caption gets a block `<id>-fig<N>` or
+  `<id>-tab<N>` (N: the number its slot shows, counted per kind), with `in_figure: <fid>` and
+  `tag: "span"`. It follows the paragraph blocks in `blocks`, so no paragraph's pid moves, and is
+  drawn inside its slot: the slot carries `caption_pid`, and its `caption_html` is that block.
+  The default thread header for such a pid is `Figure N` / `Table N`.
+- **Reference patterns.** The reader option `references` lists plain-text cross-references to
+  turn into links:
+
+  ```toml
+  [[modules.reviewer.references]]
+  pattern = '§\s?(?P<item>\d+)'                       # "§03", "§ 3"
+
+  [[modules.reviewer.references]]
+  pattern = '(?:Figure|Table) (?P<figure>[a-z][a-z0-9-]*)'
+  ```
+
+  Each `pattern` is a regular expression with exactly one of the named groups `item` (an item
+  id, or, when both are numbers, its value: "3" finds "03") or `figure` (a figure id, in the
+  document that lists it). A match in running text, a heading or a caption, never in code,
+  math, a citation or a link, becomes `<a class="ref" href="#/reviewer/<item>">` (with
+  `data-target-fid` for a figure), as LaTeX references are; patterns apply in order, and an
+  earlier one wins where matches overlap. A match with no target stays plain text and
+  `lectern check` lists it (`03: "§12" matches no item`). Links change no block's `text`.
+
 ## LaTeX documents
 
 With `reader = "latex-documents"` (spec `docs/specs/2026-10-05-p4-latex-documents-design.md`), the

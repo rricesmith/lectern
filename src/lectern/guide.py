@@ -15,7 +15,16 @@ def _template(name: str) -> str:
 
 
 FORMATS = ("markdown", "latex")
-MARKDOWN_SOURCE = 'reader = "markdown-documents"\ndocuments = "docs/*.md"\nexclude = []'
+MARKDOWN_SOURCE = "\n".join([
+    'reader = "markdown-documents"',
+    'documents = "docs/*.md"',
+    'exclude = []',
+    "# Plain-text cross-references that become links: each pattern a regular expression with a",
+    "# named group `item` (an item id, or its number) or `figure` (a figure id). Uncomment to use.",
+    "# [[modules.reviewer.references]]",
+    "# pattern = '§\\s?(?P<item>\\d+)'",
+    "# [[modules.reviewer.references]]",
+    "# pattern = 'Sections? (?P<item>\\d+)'"])
 
 
 def latex_source(main: str | None) -> str:

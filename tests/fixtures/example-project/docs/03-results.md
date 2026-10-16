@@ -6,7 +6,7 @@ The median onset date falls in the second week of December, a few days earlier t
 
 The spread between lakes is the largest effect in the record. In a typical winter the first lake freezes about two weeks before the last one, and the order of the lakes is similar from one winter to the next.
 
-Depth explains most of that order. The two shallowest lakes freeze first in every winter where both have a date, and the deepest lake freezes last in four winters out of six.
+Depth explains most of that order (Table onset-dates). The two shallowest lakes freeze first in every winter where both have a date, and the deepest lake freezes last in four winters out of six.
 
 | lake | median onset (days since 1 October) |
 |------|------|

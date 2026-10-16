@@ -13,7 +13,7 @@ Freeze-up matters because it sets the length of the ice season, and the season l
 
 Earlier work used observers on foot, who visited each lake once a week. That method cannot resolve onset to better than a few days, and it misses short freezes that melt again before the next visit \cite{observer_2011}. The camera record removes both limits.
 
-The rest of this document describes the network and the image classification, reports the onset dates, and discusses what the record can and cannot say about trends \cite{TODO-trend-methods}.
+The rest of this document describes the network and the image classification, reports the onset dates, and discusses what the record can and cannot say about trends \cite{TODO-trend-methods}. Section 2 covers the cameras and §03 the dates; Figure camera-map shows where the stations are.
 
 ## Notes to self
 
