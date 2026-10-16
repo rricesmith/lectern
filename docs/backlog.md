@@ -3,6 +3,25 @@
 Known follow-ups from the P1 reviews, not yet scheduled. Newest phase first. Each item names where the
 problem is and the proposed fix. Promote an item into a phase plan when it is picked up.
 
+## From P5 reviewer refinements (2026-10-16)
+
+- **Threads still point at the wrong paragraph after edits**: the subject of P6 (seed
+  `docs/specs/2026-10-16-p6-revision-anchors-seed.md`). `tests/browser/revision_round.py` writes
+  the expectations (`round.json`) its first browser check should assert.
+- **A LaTeX caption thread's header reads `¶N`**: LaTeX captions are in the paragraph sequence
+  (P4), so `block_label` cannot name them `Figure 2.1` as it names markdown captions. Give the
+  reader a way to label a block (e.g. a `label` field on the block) and use it in the header.
+- **One pattern match, one link**: "Sections 6 and 8" links only "Sections 6" unless the project
+  adds a pattern for the second number. A pattern with a repeated group (or a list form) would
+  link both.
+- **The revision round finds a markdown block by a plain 30-character run**: a paragraph whose
+  text is mostly inline markup or math is never chosen. Use markdown source lines once P6 adds
+  them.
+- **The sandbox's markdown project is the small invented example** (three documents). A longer
+  invented markdown document would exercise drift better in P6.
+- **The checkpoint record view still orders threads by pid number**, not page position. No caption
+  blocks occur there today; switch it to page order with the reviewer's `ordinal` if they ever do.
+
 ## From P4 LaTeX documents (2026-10-05)
 
 ### Deferred by the spec (§15)

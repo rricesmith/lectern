@@ -53,7 +53,7 @@ small enough to implement and verify in one sitting each.
 
 ## Task 1: The revision round (§2.1)
 
-- [ ] Write `tests/test_revision_round.py` first, on copies of both example projects (`tmp_path`):
+- [x] Write `tests/test_revision_round.py` first, on copies of both example projects (`tmp_path`):
   - refuses a directory without `.lectern-sandbox` (exit code 2 from `main`, nothing written);
   - `run_round(dir, seed=1, threads=6)` creates 6 threads (count them with
     `ctx.threads.list_threads`), every one with a reply from the agent;
@@ -61,7 +61,7 @@ small enough to implement and verify in one sitting each.
     `after`, `changed`), `inserted` and `deleted`;
   - a source file changed; for a `changed` thread, `after` is `before` with one word replaced;
   - two fresh copies, same seed: identical `round.json`.
-- [ ] Write `tests/browser/revision_round.py`:
+- [x] Write `tests/browser/revision_round.py`:
   - `run_round(project, seed, threads)` and `main(argv)` (`DIR [--seed N] [--threads N]`).
   - Reads blocks with `load_context(project).module("reviewer").item(id)`; writes only through
     `lectern.cli.main([...])` (`comment`, `reply`), the agent's and reviewer's own commands.
@@ -83,7 +83,7 @@ small enough to implement and verify in one sitting each.
 
 ## Task 2: The sandbox (§2.2; outside the repository)
 
-- [ ] Build the sandbox §2.2 requires, outside the repository: one LaTeX and one markdown
+- [x] Build the sandbox §2.2 requires, outside the repository: one LaTeX and one markdown
   project, each a disposable copy holding `.lectern-sandbox`, titled "SANDBOX — …", with
   commands to serve, refresh, reset and run a revision round. Its location, sources and
   commands are machine-specific: they go in `CLAUDE.local.md`, never in the repository.
@@ -91,7 +91,7 @@ small enough to implement and verify in one sitting each.
 
 ## Task 3: Who closes a thread (§3)
 
-- [ ] Tests first:
+- [x] Tests first:
   - `test_mdstore.py`: with `closers={"AB"}`, an `AI` entry beginning `APPROVED`, `REJECTED` or
     `RESOLVED` leaves the thread open and the entry without a verdict; the same from `AB` resolves;
     without `closers`, today's parametrized cases are unchanged.
@@ -101,25 +101,25 @@ small enough to implement and verify in one sitting each.
   - `test_cli.py`: replace `test_reply_text_refuses_approve_or_reject_but_allows_a_resolved_note`:
     `AI`'s `RESOLVED 2026-01-01` is refused ("only a reviewer closes"); a sentence-case echo passes.
   - `test_http.py`: `POST /api/threads/entries` with `verdict` and `author: "AI"` is a 400.
-- [ ] `mdstore.parse(text, speakers, archived=False, closers=None)`; `mdstore.closes(text)` (verdict
+- [x] `mdstore.parse(text, speakers, archived=False, closers=None)`; `mdstore.closes(text)` (verdict
   or `RESOLVED` note at the start). `ThreadService` passes the reviewers' keys in `_read_item` and
   `open_count`, and refuses as §3.2 in `create` and `reply`. Update the comment in `cmd_reply`.
-- [ ] Architecture §6.1: a closing entry counts only from a reviewer.
+- [x] Architecture §6.1: a closing entry counts only from a reviewer.
 - **Verify:** the suite passes.
 
 ## Task 4: The agent guide (§4)
 
-- [ ] Tests first: `lectern guide` prints exactly `render_agent_guide`; `guide --write` writes
+- [x] Tests first: `lectern guide` prints exactly `render_agent_guide`; `guide --write` writes
   `LECTERN.md` (and overwrites); `check` reports a stale guide (changed text, and a guide from an
   older template) and is clean right after `guide --write`; CRLF line ends are not "stale".
-- [ ] `templates/agent-guide.md`: the three bullets of §4.2 replace the resolution bullet.
-- [ ] `cli.py`: `cmd_guide`, parser entry. `check.py`: `guide_problem(ctx)` in `check_project`.
-- [ ] `docs/api.md`: the CLI table, the `reply` row, and a note under Writes on the 400s of §3.2.
+- [x] `templates/agent-guide.md`: the three bullets of §4.2 replace the resolution bullet.
+- [x] `cli.py`: `cmd_guide`, parser entry. `check.py`: `guide_problem(ctx)` in `check_project`.
+- [x] `docs/api.md`: the CLI table, the `reply` row, and a note under Writes on the 400s of §3.2.
 - **Verify:** the suite passes.
 
 ## Task 5: Comments on markdown captions (§7)
 
-- [ ] Tests first:
+- [x] Tests first:
   - `test_reviewer_documents.py`: an entry with a caption gets a block `<id>-fig<N>` / `<id>-tab<N>`
     (N counted per kind, as the slot's number), tag `span`, `in_figure` = its fid, html
     `<span class="caption-text" data-pid=…>`, text = `html_text` of the caption; no `-p<n>` pid
@@ -127,22 +127,22 @@ small enough to implement and verify in one sitting each.
   - `test_reviewer_module.py`: the item JSON lists the caption blocks; each slot has `caption_pid`
     and its `caption_html` holds the block; `lectern comment --pid 03-fig1 --quote …` works.
   - `test_anchor_parity.py`: headers for `03-fig2` / `03-tab1`, with and without a quote.
-- [ ] `documents.py`: build the caption blocks in `load()` (after the paragraph blocks), set
+- [x] `documents.py`: build the caption blocks in `load()` (after the paragraph blocks), set
   `fig.caption_pid` and `fig.caption_html`. `figures.slot()` uses `fig.caption_html` when set and
   passes `caption_pid`.
-- [ ] `anchors.py` / `anchors.js`: `block_label(pid)` / `blockLabel(pid)` (`¶12`, `Figure 2`,
+- [x] `anchors.py` / `anchors.js`: `block_label(pid)` / `blockLabel(pid)` (`¶12`, `Figure 2`,
   `Table 1`; any other shape `¶<pid>` as today); `default_header` uses it. `threads.js` sets
   `wasIn` to the label and `theme.css` drops the literal `¶`.
-- [ ] Reviewer `view.js`: order keys by page position: a pid's index among the item's `[data-pid]`
+- [x] Reviewer `view.js`: order keys by page position: a pid's index among the item's `[data-pid]`
   elements (falling back to `pidOrdinal` when the pid is not on the page) in `orderKey`, the
   selection key and the double-click key.
-- [ ] Browser check: (h) uses page position; (4b) becomes `(7a) a selection in a figure caption
+- [x] Browser check: (h) uses page position; (4b) becomes `(7a) a selection in a figure caption
   comments on that caption`, run on both examples.
 - **Verify:** suite; both browser checks.
 
 ## Task 6: References (§8)
 
-- [ ] Tests first (`test_reviewer_references.py`):
+- [x] Tests first (`test_reviewer_references.py`):
   - config errors: not a table, an unknown key, a bad regex, no group, both groups;
   - `link_references`: whole match wrapped in a placeholder; nothing inside `code`, `pre`, `a`,
     `span.math`, `span.cite`; pattern order wins on overlap; `html_text` unchanged;
@@ -151,59 +151,59 @@ small enough to implement and verify in one sitting each.
   - `check`: `03: "§12" matches no item`.
   - `test_latex_refs.py`: every `a.ref` in the LaTeX example points at a block or figure that
     exists in its target item, and the kinds heading, figure, table and equation all occur.
-- [ ] `references.py`: `compile_patterns(value, where)`, `link_references(html, patterns)` (an
+- [x] `references.py`: `compile_patterns(value, where)`, `link_references(html, patterns)` (an
   `HTMLParser` pass emitting `<a class="ref" data-ref="item:3">…</a>` placeholders), and
   `resolve_references(html, find_item, find_figure)` (placeholders to links or plain text).
-- [ ] `documents.py`: the `references` option; link block HTML before tagging and caption HTML.
+- [x] `documents.py`: the `references` option; link block HTML before tagging and caption HTML.
   `module.py`: resolve in `item()`; list unresolved matches in `check()`.
-- [ ] `guide.py`'s markdown starter config: the commented example. Example project: the option
+- [x] `guide.py`'s markdown starter config: the commented example. Example project: the option
   and a few cross-references inside existing sentences (no new paragraphs).
-- [ ] Browser check: `(8a) every kind of reference scrolls to its target`, one link per kind on
+- [x] Browser check: `(8a) every kind of reference scrolls to its target`, one link per kind on
   the page (LaTeX: heading, figure, table, equation; markdown: item, figure), each clicked with its
   target item collapsed first; it must expand, show the target and flash it.
-- [ ] `docs/api.md`: the markdown reader's `references` option.
+- [x] `docs/api.md`: the markdown reader's `references` option.
 - **Verify:** suite; both browser checks.
 
 ## Task 7: Resizable columns (§5)
 
-- [ ] Tests first: Node-harness tests of `splitter.js`'s pure bounds (`panelBounds(appWidth)`,
+- [x] Tests first: Node-harness tests of `splitter.js`'s pure bounds (`panelBounds(appWidth)`,
   `tocBounds(viewWidth)`, `clampWidth`); `test_web_shell.py` contract: the handle in
   `index.html`, `@media (max-width: 760px)` in `theme.css`.
-- [ ] `splitter.js`: `makeSplitter(handle, {get, set, bounds, side, onCollapse})` with pointer
+- [x] `splitter.js`: `makeSplitter(handle, {get, set, bounds, side, onCollapse})` with pointer
   drag, ←/→ (Shift ×4), Enter, double-click reset, `aria-valuenow/min/max`; `applyStoredLayout`.
-- [ ] `index.html`: `<div id="panel-splitter" class="splitter" role="separator" …>` between view
+- [x] `index.html`: `<div id="panel-splitter" class="splitter" role="separator" …>` between view
   and panel. `theme.css`: `.app` columns `minmax(0, 1fr) 32px var(--panel-w)`, no column gap,
   max-width 2000px, explicit grid placement, handle styles, hidden with the panel, one column below
   760px. `shell.js`: apply the stored panel width before the first route; wire the handle.
-- [ ] Reviewer: columns `var(--toc-w) 32px minmax(0, 1fr)`, a handle between contents and
+- [x] Reviewer: columns `var(--toc-w) 32px minmax(0, 1fr)`, a handle between contents and
   document, a collapse button in the contents, `.toc-collapsed`; collapsed by default between
   760px and 1100px with no stored choice. Media queries 1100px → 760px in the reviewer, checkpoints
   and figures stylesheets.
-- [ ] Browser check: `(5a) dragging a handle resizes and survives a reload`, `(5b) the contents
+- [x] Browser check: `(5a) dragging a handle resizes and survives a reload`, `(5b) the contents
   collapse and reopen`, `(5c) between 760 and 1100 px: two columns, contents collapsed`; (g) moves
   to 700 px.
 - **Verify:** suite; both browser checks; screenshots at 1600, 1000 and 700 px.
 
 ## Task 8: The figure viewer (§6)
 
-- [ ] Tests first: Node-harness tests of `lightbox.js`'s pure geometry (`fitScale`, `zoomAt` keeps
+- [x] Tests first: Node-harness tests of `lightbox.js`'s pure geometry (`fitScale`, `zoomAt` keeps
   the point under the pointer, `clampView` keeps the image over the box, scale bounds 1–8).
-- [ ] `lightbox.js`: `installLightbox(doc)`: a plain click on `.figure img, .fig-tile img` (not a
+- [x] `lightbox.js`: `installLightbox(doc)`: a plain click on `.figure img, .fig-tile img` (not a
   modified or middle click) opens a `<dialog class="lightbox">` with `showModal()`; image fitted and
   transformed (`translate` + `scale`); wheel and pinch zoom at the pointer; buttons and `+ − 0`;
   drag pans; a click without a drag closes (ignored for 300 ms after opening, so a double-click
   does not close it); Esc closes; ←/→ step within the figure (`figure.figure`, else `.fig-cols`)
   with `i / n`; caption cloned from the figure's own `figcaption` and stripped of `data-pid`,
   `data-thread-id` and `.hl`; focus returns to the opener with `preventScroll`.
-- [ ] `theme.css`: the viewer's styles (both themes). `shell.js`: install once.
-- [ ] Browser check: `(6a) the figure viewer opens, zooms, steps and closes, and no pane scrolls`
+- [x] `theme.css`: the viewer's styles (both themes). `shell.js`: install once.
+- [x] Browser check: `(6a) the figure viewer opens, zooms, steps and closes, and no pane scrolls`
   (on a reviewer figure and on a figure page).
 - **Verify:** suite; both browser checks.
 
 ## Task 9: Documentation and wrap-up
 
-- [ ] `AGENTS.md`: layout (`splitter.js`, `lightbox.js`, `revision_round.py`), "Where things
+- [x] `AGENTS.md`: layout (`splitter.js`, `lightbox.js`, `revision_round.py`), "Where things
   stand" (P5 shipped), the browser-check list in `check.js`'s header.
-- [ ] `docs/backlog.md`: a "From P5" section with anything deferred while implementing.
-- [ ] Final verification: suite; both browser checks; `lectern check` on both sandbox projects; the
+- [x] `docs/backlog.md`: a "From P5" section with anything deferred while implementing.
+- [x] Final verification: suite; both browser checks; `lectern check` on both sandbox projects; the
   adopting project's parity run per `CLAUDE.local.md` (read-only copy).

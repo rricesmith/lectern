@@ -10,8 +10,12 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
 The design is `docs/specs/2026-09-24-architecture.md`; its §13 lists the phases. P1 (core +
 `reviewer`), P2 (`checkpoints` + home page), P3 (`figures`) and P4 (LaTeX documents, spec
 `docs/specs/2026-10-05-p4-latex-documents-design.md`, plan
-`docs/plans/2026-10-05-p4-latex-documents.md`) have shipped. P5 (`artifacts`) and P6 (the
-`questions` add-on, off by default) are next. Update this paragraph when a phase lands.
+`docs/plans/2026-10-05-p4-latex-documents.md`) and P5 (reviewer refinements, spec
+`docs/specs/2026-10-16-p5-reviewer-refinements-design.md`, plan
+`docs/plans/2026-10-16-p5-reviewer-refinements.md`) have shipped. Next are P6 (anchors that
+survive revisions) and P7 (editing in the reviewer), both seeded in `docs/specs/`; then P8
+(`artifacts`) and P9 (the `questions` add-on, off by default). Update this paragraph when a
+phase lands.
 
 Work moves spec → plan → code: a phase gets a design spec in `docs/specs/` and an implementation
 plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled live in
@@ -27,7 +31,8 @@ plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled li
     `cli.py`, `http/` (server + routes).
   - `threads/` — thread format, anchors, markdown store, service.
   - `modules/` — one package per module, each with a `static/` holding its `view.js`:
-    `reviewer/` (documents, math/cite protection, figure slots), `reviewer/latex/` (the
+    `reviewer/` (documents, math/cite protection, figure slots, `references.py`: markdown
+    reference patterns), `reviewer/latex/` (the
     `latex-documents` reader: `lexer.py`, `macros.py`, `mathenv.py` (display math for KaTeX),
     `convert.py` (the engine), `handlers.py` (what each command and environment does),
     `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
@@ -35,12 +40,14 @@ plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled li
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
   - `web/` — shell, home page, API client, thread panel, shared text layer `text.js`, anchors
-    mirror, figure slot and card renderer `figure.js`, KaTeX glue `math.js`, theme, vendored
-    KaTeX.
+    mirror, figure slot and card renderer `figure.js`, column handles `splitter.js`, the figure
+    viewer `lightbox.js`, KaTeX glue `math.js`, theme, vendored KaTeX.
 - `tests/` — pytest, hermetic. `tests/fixtures/example-project/` is the generic example project;
   `tests/fixtures/example-latex-project/` is the LaTeX example project (the same invented study, as
   a report-class LaTeX project).
-- `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`).
+- `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`),
+  and `revision_round.py`: one scripted review round (reviewer comments, agent edits and replies)
+  on a sandbox copy holding a `.lectern-sandbox` marker; it refuses any other directory.
 - `docs/specs/` — design specs; `docs/plans/` — implementation plans; `docs/api.md` — API + CLI;
   `docs/backlog.md` — unscheduled follow-ups.
 
