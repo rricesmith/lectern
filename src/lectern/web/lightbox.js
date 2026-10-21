@@ -1,4 +1,4 @@
-/* The figure viewer (P5 spec §6): a plain click on a figure image opens it in a full-window
+/* The figure viewer: a plain click on a figure image opens it in a full-window
    dialog. The wheel or a pinch zooms around the pointer (fit up to 8x), + - 0 and the buttons
    zoom around the centre or back to fit, dragging pans a zoomed image, and a click without a
    drag -- on the image or around it -- closes it again, as do Esc and the x button. A figure

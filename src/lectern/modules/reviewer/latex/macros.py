@@ -1,4 +1,4 @@
-"""User macros (P4 spec §4.3): definitions read from `\\newcommand` and its relatives, and the
+"""User macros: definitions read from `\\newcommand` and its relatives, and the
 substitution of arguments into a macro's body. The converter does the reading and the pushing;
 this module holds the data and the pure parts."""
 from __future__ import annotations
@@ -29,7 +29,7 @@ class EnvMacro:
 
 def substitute(body: list, args: list, at: Token, origin: int) -> list:
     """`body` with each #n replaced by args[n-1] and ## by #, every token re-stamped with the
-    invocation's file and line, one level deeper (spec §6: an expansion counts at the line of its
+    invocation's file and line, one level deeper (an expansion counts at the line of its
     invocation)."""
     depth = at.depth + 1
     out = []

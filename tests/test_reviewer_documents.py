@@ -110,7 +110,7 @@ A paragraph.
 
 
 def test_captions_are_blocks_outside_the_paragraph_sequence(docs):
-    """P5 spec §7: a captioned figure-list entry gets a caption block named by the label the
+    """A captioned figure-list entry gets a caption block named by the label the
     page shows (numbered per kind, as the slots are), after the paragraphs, so no paragraph's
     pid moves; an entry without a caption gets none."""
     (docs / "docs" / "03-results.md").write_text(CAPTIONED, encoding="utf-8")
@@ -184,7 +184,7 @@ def test_crlf_document_reads_like_lf(docs):
 
 
 def test_load_caches_the_document_and_reloads_on_change(docs):
-    # F2: repeated calls for the same entry must not re-parse the file; a change to its content
+    # Repeated calls for the same entry must not re-parse the file; a change to its content
     # (and therefore its size and mtime) must be picked up.
     r = reader(docs)
     entry = r.entries()[1]

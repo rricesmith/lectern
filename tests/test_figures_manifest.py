@@ -8,25 +8,25 @@ FULL = """\
 
 Preamble text is ignored.
 
-## Section 05
+## Section 03
 
-### coinc-delta-chi: Δχ vs SNR, coincidences
+### onset-shift: Δt vs latitude, all stations
 - **Status:** candidate
 - **Key:** yes
-- **Reference:** `thesis:delta.png` (fig:coinc_delta_chi, ch5 L295-300)
+- **Reference:** `archive:shift.png` (fig:onset_shift, ch3 L120-125)
 - **Candidates:**
-  - `code:out/chi_vs_chi_weighted.png` — weighted, veto
+  - `code:out/shift_vs_latitude_weighted.png` — weighted, cloud mask
   - `code:out/` — the whole folder
 - **Final:** —
-- **Made by:** scripts/08.py --deadtime-veto
-- **To make:** the data overlay needs the export
+- **Made by:** scripts/08.py --cloud-mask
+- **To make:** the station overlay needs the export
 - **Notes:** first line
   continues here
 
-### rates: Rates vs energy
+### cover: Cover vs day of year
 - **status:** FINAL
-- **reference:** `thesis:a.png`, `thesis:b.png` two panels
-- **final:** `code:rates/final.png`
+- **reference:** `archive:a.png`, `archive:b.png` two panels
+- **final:** `code:cover/final.png`
 """
 
 
@@ -38,21 +38,22 @@ def test_full_entry():
     entries, problems = parse(FULL)
     assert problems == []
     one, two = entries
-    assert (one.id, one.title, one.line) == ("coinc-delta-chi", "Δχ vs SNR, coincidences", 7)
+    assert (one.id, one.title, one.line) == ("onset-shift", "Δt vs latitude, all stations", 7)
     assert one.status == "candidate" and one.key is True
-    assert one.reference == [FigurePath("thesis", "delta.png",
-                                        "(fig:coinc_delta_chi, ch5 L295-300)")]
-    assert one.candidates == [FigurePath("code", "out/chi_vs_chi_weighted.png", "weighted, veto"),
+    assert one.reference == [FigurePath("archive", "shift.png",
+                                        "(fig:onset_shift, ch3 L120-125)")]
+    assert one.candidates == [FigurePath("code", "out/shift_vs_latitude_weighted.png",
+                                         "weighted, cloud mask"),
                               FigurePath("code", "out/", "the whole folder")]
     assert one.final == []
-    assert one.made_by == "scripts/08.py --deadtime-veto"
-    assert one.to_make == "the data overlay needs the export"
+    assert one.made_by == "scripts/08.py --cloud-mask"
+    assert one.to_make == "the station overlay needs the export"
     assert one.notes == "first line continues here"
     assert one.problems == []
     assert two.status == "final" and two.key is False
-    assert [p.token for p in two.reference] == ["thesis:a.png", "thesis:b.png"]
+    assert [p.token for p in two.reference] == ["archive:a.png", "archive:b.png"]
     assert {p.note for p in two.reference} == {"two panels"}
-    assert two.final == [FigurePath("code", "rates/final.png", "")]
+    assert two.final == [FigurePath("code", "cover/final.png", "")]
 
 
 def test_headings_end_entries_and_comments_are_skipped():
@@ -113,15 +114,15 @@ def test_reader(tmp_path):
     (tmp_path / "figs.md").write_text(FULL + "### broken: B\n", encoding="utf-8")
     rdr = FigureManifest(Ctx(), {"manifest": "figs.md"}, "modules.figures")
     assert rdr.path == tmp_path / "figs.md" and rdr.manifest == "figs.md"
-    assert [e.id for e in rdr.entries()] == ["coinc-delta-chi", "rates", "broken"]
-    assert rdr.get("rates").status == "final"
+    assert [e.id for e in rdr.entries()] == ["onset-shift", "cover", "broken"]
+    assert rdr.get("cover").status == "final"
     with pytest.raises(NotFound):
         rdr.get("nope")
     assert rdr.check() == ["figs.md:24: broken: Status: missing (one of to-make, candidate, final)"]
 
 
 def test_reader_caches_the_parse_and_reloads_on_change(tmp_path):
-    # F2: repeated entries()/get() calls must not re-parse the manifest; an edit must be seen.
+    # Repeated entries()/get() calls must not re-parse the manifest; an edit must be seen.
     class Ctx:
         root = tmp_path
     (tmp_path / "figs.md").write_text(FULL, encoding="utf-8")
@@ -134,7 +135,7 @@ def test_reader_caches_the_parse_and_reloads_on_change(tmp_path):
                                       "- **To make:** x\n", encoding="utf-8")
     third = rdr.entries()
     assert third is not first
-    assert [e.id for e in third] == ["coinc-delta-chi", "rates", "more"]
+    assert [e.id for e in third] == ["onset-shift", "cover", "more"]
 
 
 def test_reader_missing_file_and_options(tmp_path):

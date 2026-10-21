@@ -1,5 +1,5 @@
 /* The reviewer view: contents | handle | document, each scrolling on its own inside the
-   shell's view. The handle resizes the contents (P5 spec §5, web/splitter.js sets --toc-w);
+   shell's view. The handle resizes the contents (web/splitter.js sets --toc-w);
    collapsed, the contents are a strip holding the button that reopens them. */
 .reviewer {
   --toc-w: 220px;
@@ -119,7 +119,7 @@
   .reviewer .toc, .reviewer .doc { overflow: visible; padding: 0; }
 }
 
-/* ---- LaTeX documents (P4) ---- */
+/* ---- LaTeX documents ---- */
 .toc .count.notes { color: var(--warn); margin-right: 6px; }
 .toc .count.notes::before { content: "\270E\00A0"; }   /* a pencil: notes, not threads */
 /* direct children only: figure slots draw their own h4 column titles inside .prose */

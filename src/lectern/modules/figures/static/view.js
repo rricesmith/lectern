@@ -1,4 +1,4 @@
-/* The figures views (lectern P3): the list (#/figures) and one figure (#/figures/<id>). Both
+/* The figures views: the list (#/figures) and one figure (#/figures/<id>). Both
    draw with the shared builders in web/figure.js; the thread panel shows a figure's threads on
    its own page. */
 import { NO_POSITION } from "../../web/anchors.js";
@@ -26,7 +26,7 @@ function ensureStylesheet(href) {
   });
 }
 
-/* Split summaries into placed and unplaced after the status and key filters (spec §6.1). */
+/* Split summaries into placed and unplaced after the status and key filters. */
 export function applyFilter(items, filter) {
   const keep = items.filter((s) => (filter.status === "all" || s.status === filter.status) &&
                                    (!filter.keyOnly || s.key));
@@ -72,8 +72,8 @@ const view = {
   async renderList(page) {
     page.dataset.view = "list";
     // The lists render off /api/figures/items alone; /api/figures/unclaimed walks the scan
-    // directories on request (spec §6.3) and can be slow on a large tree, so it is fetched
-    // afterwards and fills in the unclaimed <details> when it lands (F9), instead of holding up
+    // directories on request and can be slow on a large tree, so it is fetched
+    // afterwards and fills in the unclaimed <details> when it lands, instead of holding up
     // everything else on the page.
     const items = await this.ctx.api.get("/api/figures/items");
     page.appendChild(h("h1", "fig-page-title", "Figures"));

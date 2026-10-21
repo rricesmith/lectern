@@ -1,4 +1,4 @@
-"""A seeded fuzz regression test of the LaTeX reader (P4 final review): the LaTeX example,
+"""A seeded fuzz regression test of the LaTeX reader: the LaTeX example,
 mutated -- cut short, spans deleted, lines swapped, braces, environments, math, macros, inputs,
 `\\verb` and NULs inserted -- and read in file, section and chapter mode in a child process
 (latexkit.in_child). Whatever the input, the reader keeps the promises the reviewer relies on.

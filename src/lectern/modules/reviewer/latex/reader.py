@@ -1,4 +1,4 @@
-"""The built-in `latex-documents` reader (P4 spec §2, §3): a LaTeX project -> reviewer documents.
+"""The built-in `latex-documents` reader: a LaTeX project -> reviewer documents.
 
 One whole-project parse (items depend on each other through numbering and references) runs in
 three phases: convert the preamble and body into nodes (`convert.Converter`), split the nodes
@@ -434,7 +434,7 @@ def _blocks(item, conv):
 # -- phase 3: numbers, references, citations ----------------------------------------------------
 
 def _aux(rdr, files, conv, project) -> dict:
-    """The labels of a fresh .aux (spec §4.6), and a problem for each one lectern numbers
+    """The labels of a fresh .aux, and a problem for each one lectern numbers
     differently; {} when there is none, it is turned off, or it is older than the sources."""
     if rdr.aux == "":
         return {}
@@ -468,7 +468,7 @@ def _aux(rdr, files, conv, project) -> dict:
 
 
 def _bib(rdr, files, conv, project):
-    """{key: description} from the .bib files (spec §4.7), or None when there are none to
+    """{key: description} from the .bib files, or None when there are none to
     read (then no key is checked)."""
     if rdr.bibliography is not None:
         paths = [rdr.root / name for name in rdr.bibliography]

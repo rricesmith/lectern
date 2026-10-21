@@ -12,7 +12,7 @@ BLOCK = (
     "- **Table tab:onset_dates** — Onset dates by lake.\n"
     "- **[FIG: Station photo]** — Photo of a shore station. Source: field notes.\n"
     "- [Fig: ice-sweep.pdf — Candidate ice-cover plots, $\\alpha$ varied] `sweep/`\n"
-    "- [FIG: SNR-chi plane] — Scatter of the two scores (score_plane.png, score_plane_alt.png).\n"
+    "- [FIG: Ice-snow plane] — Scatter of the two scores (score_plane.png, score_plane_alt.png).\n"
     "  It continues on a second line.\n"
     "- **Free-text label.** A caption with a `plots/free.png` reference.\n"
     "<!-- NOTES\n"
@@ -24,7 +24,7 @@ BLOCK = (
 def test_all_five_syntaxes_parse():
     figs = parse_figure_list(BLOCK)
     assert [f.fid for f in figs] == ["camera-map", "tab-onset-dates", "station-photo",
-                                     "ice-sweep", "snr-chi-plane", "free-text-label"]
+                                     "ice-sweep", "ice-snow-plane", "free-text-label"]
     assert all(f.parsed for f in figs)
     by = {f.fid: f for f in figs}
     assert by["camera-map"].paths == ["maps/sites.png", "maps/alt.png"]
@@ -32,9 +32,9 @@ def test_all_five_syntaxes_parse():
     assert by["station-photo"].caption == "Photo of a shore station. Source: field notes."
     assert by["ice-sweep"].caption == "Candidate ice-cover plots, $\\alpha$ varied"
     assert by["ice-sweep"].paths == ["sweep/"]
-    assert by["snr-chi-plane"].paths == ["score_plane.png", "score_plane_alt.png"]
-    assert by["snr-chi-plane"].caption.startswith("Scatter of the two scores")
-    assert by["snr-chi-plane"].caption.endswith("It continues on a second line.")
+    assert by["ice-snow-plane"].paths == ["score_plane.png", "score_plane_alt.png"]
+    assert by["ice-snow-plane"].caption.startswith("Scatter of the two scores")
+    assert by["ice-snow-plane"].caption.endswith("It continues on a second line.")
     assert by["free-text-label"].paths == ["plots/free.png"]
     assert all(f.caption.strip() for f in figs)
 
@@ -158,7 +158,7 @@ def test_manifest_table_and_missing_slots(roots):
     loose = slot(parse_figure_list("- **[FIG: Station photo]** — x.\n")[0], 1, roots,
                  lookup=lambda fid: None)
     assert loose["kind"] == "placeholder"            # not named: falls back as before
-    # A table entry with its own path (F3) resolves like a figure would: "file"/"gallery",
+    # A table entry with its own path resolves like a figure would: "file"/"gallery",
     # never dropped to the "table" box unless nothing resolves. It is still never looked up in
     # the manifest, even when lookup() is given (a table id never collides with a figure id).
     table = slot(parse_figure_list("- **Table t1** (`maps/sites.png`) — x.\n")[0], 1, roots,
@@ -172,8 +172,8 @@ def test_manifest_table_and_missing_slots(roots):
 
 
 def test_named_figure_with_its_own_path_still_resolves_as_a_manifest_slot(roots):
-    """F8: a **Figure <id>** entry whose id IS in the manifest is a manifest slot whatever
-    paths it names itself (spec §4.1 "whatever paths the entry itself names") -- the doc's own
+    """A **Figure <id>** entry whose id IS in the manifest is a manifest slot whatever
+    paths it names itself -- the doc's own
     `own/path.png` is not even consulted."""
     fig = parse_figure_list("- **Figure done** (`own/path.png`) — the done one.\n")[0]
     assert fig.paths == ["own/path.png"] and fig.named is False   # names its own path

@@ -121,7 +121,7 @@ def test_home_is_a_reserved_module_name(notes_project):
 
 def test_status_never_locates_thread_sources(example_latex_project):
     """status() counts the threads waiting on each person; where a thread is in the source is
-    not needed there, so the reader is never asked (P4 spec §6). A listing still locates."""
+    not needed there, so the reader is never asked. A listing still locates."""
     ctx = load_context(example_latex_project)
     reviewer = ctx.module("reviewer")
     locators, calls = reviewer.source_locators, []

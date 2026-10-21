@@ -42,7 +42,7 @@ class Block:
     text: str
     tag: str
     figure_refs: list = field(default_factory=list)
-    source: dict | None = None    # {path, line_start, line_end} (LaTeX, P4 spec §6)
+    source: dict | None = None    # {path, line_start, line_end} (LaTeX)
     in_figure: str | None = None  # the fid of the figure this block is the caption of
 
 
@@ -52,7 +52,7 @@ class DocEntry:
     source: Path
     title: str
     stub: bool = False            # listed, but its file does not exist (LaTeX file mode)
-    notes: int = 0                # note markers in it (P4 spec §4.8)
+    notes: int = 0                # note markers in it
 
 
 @dataclass
@@ -155,7 +155,7 @@ def html_text(fragment: str) -> str:
 
 
 def caption_blocks(doc_id: str, figures, references=()) -> list:
-    """A caption block per captioned figure-list entry (P5 spec §7), so a caption takes
+    """A caption block per captioned figure-list entry, so a caption takes
     comments like any block. Its pid names the label its slot shows -- `<id>-fig<N>` or
     `<id>-tab<N>`, numbered per kind as the slots are -- and lies outside the paragraph
     sequence, so no paragraph's pid moves. Sets each such figure's caption_pid and
@@ -219,7 +219,7 @@ class MarkdownDocuments:
         "id_pattern": (str, r"^(?P<id>.+?)\.md$"),
         "figure_list_heading": (str, "Figures"),
         "drop_headings": (list, []),
-        "references": (list, []),       # P5 spec §8.2: [{pattern}] cross-references to link
+        "references": (list, []),       # [{pattern}]: plain-text cross-references to link
     }
 
     def __init__(self, ctx, options: dict, where: str):
@@ -238,7 +238,7 @@ class MarkdownDocuments:
             self.id_re = re.compile(opts["id_pattern"])
         except re.error as exc:
             raise ConfigError(f"{where}.id_pattern: {exc}") from None
-        self._cache = {}  # Path -> (stat signature, Document); F2: avoid re-parsing per call
+        self._cache = {}  # Path -> (stat signature, Document): no re-parsing per call
         if "id" not in self.id_re.groupindex:
             raise ConfigError(f"{where}.id_pattern: must have a named group (?P<id>...)")
 
@@ -277,7 +277,7 @@ class MarkdownDocuments:
         return self._scan()[1]
 
     def load(self, entry: DocEntry) -> Document:
-        # F2 (review I1): a request can ask for the same document many times over (once per
+        # A request can ask for the same document many times over (once per
         # figure item, once per check() cross-reference, ...); reparsing every time was the
         # measured hot path. Cache by source path, keyed on (mtime, size) so an edited file still
         # reloads. Callers must not mutate the returned Document -- none do today (verified).

@@ -1,4 +1,4 @@
-"""The figures module (P3): the figure manifest resolved against the file roots, where each
+"""The figures module: the figure manifest resolved against the file roots, where each
 figure is used in the reviewer's documents, and the images no figure claims."""
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class FiguresModule(Module):
         return out
 
     def figure(self, entry) -> dict:
-        """An entry resolved (spec §3.3, the full item minus address and used_in). This is also
+        """An entry resolved (the full item minus address and used_in). This is also
         what a reviewer manifest slot embeds."""
         reference = self._resolve_all(entry.reference)
         candidates = self._resolve_all(entry.candidates)
@@ -126,7 +126,7 @@ class FiguresModule(Module):
     def _ordered(self, entries, uses) -> list:
         """Placed figures in paper order -- by the document of their first use, then by that
         use's `order` (increasing in document order; for a use without one, its `number`) --
-        then the unplaced ones in manifest order (P4 spec §5.2)."""
+        then the unplaced ones in manifest order."""
         reviewer = self.ctx.modules.get("reviewer")
         doc_order = ({f"reviewer/{i}": n for n, i in enumerate(reviewer.item_ids())}
                      if reviewer is not None else {})
@@ -185,7 +185,7 @@ class FiguresModule(Module):
         return claimed
 
     def unclaimed(self) -> dict:
-        """Images under the `scan` directories that no manifest path names (spec §6.3). A
+        """Images under the `scan` directories that no manifest path names. A
         directory junction/symlink nested under a scan directory is never walked past its
         boundary: `os.walk`'s `followlinks=False` is not a reliable guard for a Windows
         junction, so containment and loop protection are enforced explicitly below, by
@@ -263,7 +263,7 @@ class FiguresModule(Module):
         for entry in self._entries():
             known.add(entry.id)
             # A path with no root: prefix is already reported by the reader above, with its
-            # manifest line (F5); resolving it here would only repeat the same message without
+            # manifest line; resolving it here would only repeat the same message without
             # one. Only resolve paths the reader considers well-formed.
             rooted = [fp for fp in entry.reference + entry.candidates + entry.final
                      if fp.root is not None]

@@ -1,5 +1,4 @@
-"""LaTeX source -> tokens, following TeX's own rules for spaces, line ends and comments (P4 spec
-§4.1).
+"""LaTeX source -> tokens, following TeX's own rules for spaces, line ends and comments.
 
 The lexer knows only the commands whose argument must never be tokenized: `\\verb`, the
 verbatim-like environments and the URL argument of `\\url` / `\\href` (which may hold `%` and

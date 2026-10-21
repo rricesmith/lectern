@@ -4,3 +4,6 @@ __pycache__/
 build/
 dist/
 *.tmp
+CLAUDE.local.md
+internal/
+LICENSE

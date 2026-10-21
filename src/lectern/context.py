@@ -47,10 +47,10 @@ def load_context(start=None, *, roots_override=None) -> Context:
     ctx = Context(config=config, registry=registry, roots=roots)
     ctx.threads = ThreadService(ctx)
     for name, module_config in config.modules.items():
-        # An explicit `enabled = false` needs no registered class at all (the architecture
-        # spec's own §4 example, [modules.questions] enabled = false, names a module no plugin
-        # registers in P1); anything else -- true, or unspecified (falling back to the class's
-        # own default_enabled) -- still requires the class to exist.
+        # An explicit `enabled = false` needs no registered class at all (a config may disable
+        # a module that no plugin registers, e.g. [modules.questions] enabled = false); anything
+        # else -- true, or unspecified (falling back to the class's own default_enabled) --
+        # still requires the class to exist.
         if module_config.enabled is False:
             continue
         klass = registry.module(name)

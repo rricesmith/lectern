@@ -278,7 +278,7 @@ console.log(JSON.stringify(v.figureTargets(items)));
 
 
 def test_figure_html_captions_a_table_slot_as_table_n(tmp_path):
-    # A table entry that resolves its own path (F3) comes back as a "file"/"gallery" slot with
+    # A table entry that resolves its own path comes back as a "file"/"gallery" slot with
     # kind_of "table"; the caption must read "Table N", not "Figure N". A figure slot (kind_of
     # "figure") is unaffected.
     driver = r"""

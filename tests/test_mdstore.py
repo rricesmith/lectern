@@ -114,7 +114,7 @@ def test_resolution_of_the_fixture():
     ("RESOLVED 2026-06-14", True, None),
     ("Correct interpretation, APPROVED", False, None),
     ("I agree with your take. APPROVE", False, None),
-    # Verdicts are case-sensitive (decision 10): a lowercase or sentence-case echo of the
+    # Verdicts are case-sensitive: a lowercase or sentence-case echo of the
     # word is an ordinary reply, not a verdict, and must leave the thread open.
     ("approved — reads well", False, None),
     ("Resolved in the new draft, please check.", False, None),
@@ -150,7 +150,7 @@ def test_only_newline_ends_a_line():
 
 
 def test_append_thread():
-    out = mdstore.append_thread(FIXTURE, header='¶7 · "peak"', body="Only at high SNR?",
+    out = mdstore.append_thread(FIXTURE, header='¶7 · "peak"', body="Only in cloudy years?",
                                 anchor={"pid": "03-p7", "quote": "peak", "prefix": "",
                                         "suffix": ""},
                                 author="AB", speakers=SPEAKERS)
@@ -161,7 +161,7 @@ def test_append_thread():
     added = tf.threads[-1]
     assert added.header == '¶7 · "peak"'
     assert added.anchor["pid"] == "03-p7"
-    assert [(e.speaker, e.text) for e in added.entries] == [("AB", "Only at high SNR?")]
+    assert [(e.speaker, e.text) for e in added.entries] == [("AB", "Only in cloudy years?")]
     assert tf.serialize() == out
     assert out.startswith(FIXTURE)
     assert "\n\n---\n\n## ¶7" in out
@@ -305,7 +305,7 @@ def test_invalid_writes():
     ("AI", "Reworded the sentence.", False, None),
 ])
 def test_only_closers_close_a_thread(speaker, last, resolved, verdict):
-    """P5 spec §3.1: with `closers` given, a closing word counts only from one of them; the same
+    """With `closers` given, a closing word counts only from one of them; the same
     word from anyone else is ordinary text and carries no verdict."""
     text = f"## t\n\n**AB:** a question\n\n**{speaker}:** {last}\n"
     thread = mdstore.parse(text, SPEAKERS, closers={"AB"}).threads[0]

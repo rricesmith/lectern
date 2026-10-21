@@ -1,4 +1,4 @@
-"""`lectern check` reports thread files that belong to no current item (P4 spec §9)."""
+"""`lectern check` reports thread files that belong to no current item."""
 from lectern.check import check_project
 from lectern.context import load_context
 

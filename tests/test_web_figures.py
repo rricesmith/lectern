@@ -24,7 +24,7 @@ SVG = dict(IM, name="b.png", path="b.png", src="/files/ref/b.png",
 BAD = dict(IM, name="gone.png", path="gone.png", src=None, error="not found: ref:gone.png")
 NOROOT = dict(IM, root=None, name="c.png", path="c.png", src=None, note="", note_html="",
               error="`c.png` has no root: prefix")
-LABELS = {"reference": "Thesis", "current": "This work"}
+LABELS = {"reference": "Original", "current": "This work"}
 
 
 def fig(**kw):
@@ -48,7 +48,7 @@ def test_image_tiles(tmp_path):
     assert 'src="/files/ref/b.svg"' in out["imageTile#svg"]
     assert 'href="/files/ref/b.png"' in out["imageTile#svg"]  # the raster stays linked
     assert "fig-error" in out["imageTile#bad"] and "ref:gone.png" in out["imageTile#bad"]
-    # A rootless path (im.root is null) must not stringify to the literal word "null" (F4).
+    # A rootless path (im.root is null) must not stringify to the literal word "null".
     assert "<code>c.png</code>" in out["imageTile#noroot"]
     assert "null" not in out["imageTile#noroot"]
     assert out["esc"] == "&lt;a href=&quot;x&quot;&gt;&#39;&amp;"
@@ -61,7 +61,7 @@ def test_columns_by_mode(tmp_path):
     out = run(tmp_path, {"columnsHtml": [fig()], "columnsHtml#tomake": [to_make],
                          "columnsHtml#final": [final]})
     cand = out["columnsHtml"]
-    assert "Thesis" in cand and "This work" in cand and "fig-grid multi" in cand
+    assert "Original" in cand and "This work" in cand and "fig-grid multi" in cand
     t = out["columnsHtml#tomake"]
     assert "fig-tomake" in t and "Not made yet" in t and "needs <b>data</b>" in t
     assert "fig-error" in t and "fig-empty" in t
@@ -76,7 +76,7 @@ def test_slots_and_card(tmp_path):
                "wanted": "gone"}
     summary = {"id": "done", "title": "Done <x>", "status": "final", "key": True,
                "address": "figures/done", "problems": 1,
-               "used_in": [{"address": "reviewer/05", "title": "05 Coincidences", "number": 2},
+               "used_in": [{"address": "reviewer/05", "title": "05 Onset dates", "number": 2},
                            {"address": "reviewer/x", "title": "x", "number": "3.<i>1"}],
                "thumb": {"reference": IM, "current": None},
                "badges": [{"kind": "open-threads", "count": 3}]}
@@ -99,7 +99,7 @@ def test_slots_and_card(tmp_path):
     assert card.startswith('<li class="fig-card" data-id="done">')
     assert 'href="#/reviewer/05"' in card and "Done &lt;x&gt;" in card
     # A LaTeX number is a string, from the .aux when there is one: text, never markup.
-    assert "05 Coincidences · Fig. 2</a>" in card and "x · Fig. 3.&lt;i&gt;1</a>" in card
+    assert "05 Onset dates · Fig. 2</a>" in card and "x · Fig. 3.&lt;i&gt;1</a>" in card
     assert "1 problem" in card and "3" in card and "fig-thumb-empty" in card
 
 

@@ -1,7 +1,7 @@
-"""What each LaTeX command and environment does (P4 spec §4, §5): handler functions
+"""What each LaTeX command and environment does: handler functions
 `handler(conv, tok)` for commands and `handler(conv, tok, name)` for environments, collected in
 COMMANDS and ENVIRONMENTS. The reader passes both tables to the converter; a project plugin can
-subclass the reader with extended copies (spec §4.9). Each section below adds its own entries."""
+subclass the reader with extended copies. Each section below adds its own entries."""
 from __future__ import annotations
 
 import unicodedata
@@ -134,7 +134,7 @@ def heading(conv, tok):
     node = Heading(level, num, title, (tok.src, tok.line), (end.src, end.line))
     if num is not None:
         num.node = node
-    # A \label in the title names the heading as one right after it does (spec §3.2); one in
+    # A \label in the title names the heading as one right after it does; one in
     # a footnote there names the footnote.
     node.label = next((key for key in list(conv.labels)[first:]
                        if conv.labels[key][0] is target), None)
@@ -489,7 +489,7 @@ def input_command(conv, tok):
 def begin(conv, tok):
     name = conv.env_name()
     open_ = len(conv.env_stack)
-    conv.push_frame(arg=True)            # an environment is a group (spec §4.2)
+    conv.push_frame(arg=True)            # an environment is a group
     frame = conv.frames[-1]
     _begin(conv, tok, name)
     if len(conv.env_stack) > open_:
@@ -504,7 +504,7 @@ def _begin(conv, tok, name):
         origin = tok.origin or conv.next_origin
         if not tok.origin:
             conv.next_origin += 1
-        # The same limits as a macro (spec §4.3); past one, \begin{name} shows as source and
+        # The same limits as a macro; past one, \begin{name} shows as source and
         # its \end ends nothing more.
         out = conv.expansion(tok, f"\\begin{{{name}}}", env.begin, env, origin)
         if out is None:
@@ -739,7 +739,7 @@ ENVIRONMENTS = {
 }
 
 
-# -- figures and tables (spec §5) ---------------------------------------------------------------
+# -- figures and tables -----------------------------------------------------------------------
 
 def figure_env(conv, tok, name):
     if name == "wrapfigure":
@@ -758,7 +758,7 @@ def figure_env(conv, tok, name):
 
 
 def _run_figure(conv, slot, body, tok):
-    saved = conv.label_target            # the figure's number names nothing after it (§4.5)
+    saved = conv.label_target            # the figure's number names nothing after it
     conv.floats.append(FigCtx(slot))
     sink = NullSink(conv, "figure", tok)
     conv.push_sink(sink)
@@ -835,7 +835,7 @@ def includegraphics(conv, tok):
 
 def caption(conv, tok):
     star = conv.read_star()              # \caption*: no number, still the caption
-    conv.read_optional()                 # the short form; the long one is shown (§5.1)
+    conv.read_optional()                 # the short form; the long one is shown
     arg = conv.read_arg()
     if conv.preamble:
         return
@@ -845,7 +845,7 @@ def caption(conv, tok):
             _subcaption(conv, ctx, arg, tok, lettered=not star)
             return
         slot = ctx.slot
-        if slot.caption is not None:     # one caption block per figure (§5.2), never silent
+        if slot.caption is not None:     # one caption block per figure, never silent
             conv.problem(tok, "a second \\caption in one figure is not shown; split the figure "
                               "or use subfigures")
             if not star and not slot.continued:
@@ -877,7 +877,7 @@ def caption(conv, tok):
 
 
 def _open_group(conv, ctx):
-    """A subfigure begins. Until it ends, a \\label in it names it (spec §5.1: "3.2a"), its
+    """A subfigure begins. Until it ends, a \\label in it names it ("3.2a"), its
     letter known once its caption is read."""
     slot = ctx.slot
     group = SubGroup(saved=conv.label_target)
@@ -974,7 +974,7 @@ def table_env(conv, tok, name):
     conv.sink.par()
     node = Block("div", "", (tok.src, tok.line), (end_tok.src, end_tok.line),
                  ' class="tex-table"')
-    saved = conv.label_target            # the table's number names nothing after it (§4.5)
+    saved = conv.label_target            # the table's number names nothing after it
     conv.floats.append(TableCtx(node))
     try:                                 # a group: a declaration in it closes inside the block
         node.inner = conv.render_inline(body, tok, node, kind="table")
@@ -1014,7 +1014,7 @@ def tabular_env(conv, tok, name):
 
 
 def makecell(conv, tok):
-    """\\makecell[pos]{a \\\\ b}, \\shortstack[pos]{...}: the lines joined with br (§5.3)."""
+    """\\makecell[pos]{a \\\\ b}, \\shortstack[pos]{...}: the lines joined with br."""
     conv.read_optional()
     body = conv.read_arg()
     if conv.preamble:

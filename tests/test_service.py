@@ -108,7 +108,7 @@ def test_reply_verdict_and_waiting_on(ctx):
 
 
 def test_an_agent_cannot_close_a_thread(ctx, notes_project):
-    """P5 spec §3: only a reviewer closes a thread. A closing note an agent wrote by hand
+    """Only a reviewer closes a thread. A closing note an agent wrote by hand
     leaves the thread open and waiting on the reviewer; the service refuses to write one."""
     first = ctx.threads.create("notes/alpha", text="Question?", author="AB", sha="")
     path = notes_project / "reviews" / "notes" / "alpha.md"

@@ -29,8 +29,8 @@ def test_unknown_module_is_a_config_error(notes_project):
 
 
 def test_unknown_module_explicitly_disabled_loads_without_error(notes_project):
-    """The architecture spec's own §4 example ([modules.questions] enabled = false) names a
-    module no plugin registers in P1 -- an explicit `enabled = false` must not need the class
+    """A config may disable a module no plugin registers ([modules.questions] enabled =
+    false) -- an explicit `enabled = false` must not need the class
     to exist at all, unlike an enabled (or unspecified) module naming an unknown class."""
     cfg = notes_project / "lectern.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8") +

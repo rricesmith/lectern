@@ -1,4 +1,4 @@
-"""`lectern init --format latex` (P4 spec §2.3) and the LaTeX agent-guide variants (§10)."""
+"""`lectern init --format latex` and the LaTeX agent-guide variants."""
 import argparse
 import tomllib
 

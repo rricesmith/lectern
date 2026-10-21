@@ -1,4 +1,4 @@
-/* The shared thread panel (gutter v2, generalised to any module).
+/* The shared thread panel, used by every module.
 
    An independently scrolling list of thread cards, grouped by item, in document order. Click
    a highlight and the panel scrolls its card to the centre and flashes it; click a card and

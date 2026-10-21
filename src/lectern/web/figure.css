@@ -1,4 +1,4 @@
-/* Figure slots, tiles and cards (lectern P3). Shared by the reviewer and the figures views. */
+/* Figure slots, tiles and cards. Shared by the reviewer and the figures views. */
 .figure.manifest { container-type: inline-size; max-width: 72em; margin: 1.4em 0;
   border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .fig-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;

@@ -1,5 +1,5 @@
 """BibTeX files -> {key: "Surname et al. (Year). Title."} for citation tooltips and the missing-key
-check (P4 spec §4.7). Entries, @string macros and `#` concatenation are read; @comment and
+check. Entries, @string macros and `#` concatenation are read; @comment and
 @preamble are skipped; crossref is not followed."""
 from __future__ import annotations
 

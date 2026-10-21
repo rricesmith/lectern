@@ -77,7 +77,7 @@ def test_item_glob_characters_are_escaped(tmp_path):
 
 
 def test_create_not_matching_live_glob_is_a_config_error_when_no_stem_is_involved(tmp_path):
-    # The architecture spec's own §6.2 example, before it was fixed: "section-{item}-review.md"
+    # A live pattern like "section-{item}-review.md"
     # has no wildcard segment, so a file lectern created there could never be found again by
     # "section-{item}-*-review.md". Detectable at load time -- no project data needed, since
     # both patterns use only {item}.

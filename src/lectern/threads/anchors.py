@@ -239,7 +239,7 @@ CAPTION_PID = re.compile(r"-(fig|tab)(\d+)$")
 
 
 def block_label(pid) -> str:
-    """How a header names a block: '03-p12' -> '¶12'; a markdown caption block (P5 spec §7)
+    """How a header names a block: '03-p12' -> '¶12'; a markdown caption block
     by the label its figure shows, '03-fig2' -> 'Figure 2', '03-tab1' -> 'Table 1'; any other
     shape '¶<pid>'. Mirrored by blockLabel() in web/anchors.js."""
     m = CAPTION_PID.search(pid or "")

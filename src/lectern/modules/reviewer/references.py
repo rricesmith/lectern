@@ -1,4 +1,4 @@
-"""Reference patterns for markdown documents (P5 spec §8.2): plain-text cross-references
+"""Reference patterns for markdown documents: plain-text cross-references
 ("§3", "Section 3", "Table cuts") that become links behaving like LaTeX references.
 
 The reader marks each match with a placeholder, `<a class="ref" data-ref="item:3">§3</a>`,

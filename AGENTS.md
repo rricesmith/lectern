@@ -5,22 +5,6 @@ fixtures or docs. Paper- or project-specific behaviour belongs in the adopting p
 `lectern.toml` and plugin readers. The example project is invented content with invented people:
 reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
 
-## Where things stand
-
-The design is `docs/specs/2026-09-24-architecture.md`; its §13 lists the phases. P1 (core +
-`reviewer`), P2 (`checkpoints` + home page), P3 (`figures`) and P4 (LaTeX documents, spec
-`docs/specs/2026-10-05-p4-latex-documents-design.md`, plan
-`docs/plans/2026-10-05-p4-latex-documents.md`) and P5 (reviewer refinements, spec
-`docs/specs/2026-10-16-p5-reviewer-refinements-design.md`, plan
-`docs/plans/2026-10-16-p5-reviewer-refinements.md`) have shipped. Next are P6 (anchors that
-survive revisions) and P7 (editing in the reviewer), both seeded in `docs/specs/`; then P8
-(`artifacts`) and P9 (the `questions` add-on, off by default). Update this paragraph when a
-phase lands.
-
-Work moves spec → plan → code: a phase gets a design spec in `docs/specs/` and an implementation
-plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled live in
-`docs/backlog.md` (newest phase first); promote an item into a plan when it is picked up.
-
 ## Layout
 
 - `src/lectern/` — the package.
@@ -48,8 +32,7 @@ plan in `docs/plans/` before code changes. Known follow-ups not yet scheduled li
 - `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`),
   and `revision_round.py`: one scripted review round (reviewer comments, agent edits and replies)
   on a sandbox copy holding a `.lectern-sandbox` marker; it refuses any other directory.
-- `docs/specs/` — design specs; `docs/plans/` — implementation plans; `docs/api.md` — API + CLI;
-  `docs/backlog.md` — unscheduled follow-ups.
+- `docs/api.md` — the HTTP API and the CLI.
 
 ## Tests
 
@@ -96,6 +79,9 @@ Never point a development run at an adopting project's own files.
   any extension): git on Windows cannot index it.
 - When a route or command changes, update `docs/api.md`; when an agent action changes, update its
   section in `templates/`.
+- Comments, docstrings and commit messages explain the code on their own terms: they never cite a
+  design document, a development phase or a plan task. `tests/test_package.py` checks the source,
+  the tests and the docs.
 
 ## Development environment
 
@@ -116,8 +102,8 @@ or curly quotes.
 - Module: subclass `modules.base.Module`, decorate with `@module`, set `name`, `title`,
   `default_enabled`, `static_dir` (holding `view.js`), implement `items()` and `item(id)`.
   Optional: `owes()` (entries for `lectern status`), `home_card()` (a card for the home page),
-  `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines,
-  P4 spec §6; the thread `source` field is null for a module without it) and
+  `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines;
+  the thread `source` field is null for a module without it) and
   `source_locators(item_ids)` (the same for many items at once, returning
   `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is
   reserved. A card is drawn from its generic `rows` unless the module's `view.js` exports
@@ -139,7 +125,7 @@ Needs a manual edit:
   throughout the package) follows automatically, but any *absolute* `import lectern` /
   `from lectern import ...` from outside the package does not.
 - `pyproject.toml`: `[project] name`, and the console-script entry point.
-- Prose references in `README.md`, `AGENTS.md`, `docs/specs/`, `docs/plans/`, `docs/api.md`.
+- Prose references in `README.md`, `AGENTS.md`, `docs/api.md`.
 - Test fixtures that hardcode the current name as a literal path rather than deriving it from
   `NAME`: `tests/fixtures/example-project/lectern.toml` (the filename itself) and its
   `.lectern/plugins/` directory.

@@ -1,5 +1,5 @@
 """The built-in `figure-manifest` reader: one markdown file, one `### <id>: <title>` entry per
-figure (P3 spec §2).
+figure.
 
 An entry runs until the next `#`, `##` or `###` heading. Its fields are top-level bullets
 `- **Field:** value`; the path fields (Reference, Candidates, Final) take backticked `root:path`
@@ -199,7 +199,7 @@ class _Parser:
 
 
 def _rules(entry: FigureEntry, has_status: bool) -> None:
-    """The consistency rules of spec §2.2 that need no file roots."""
+    """The manifest's consistency rules that need no file roots."""
     if not has_status:
         entry.problems.append("Status: missing (one of to-make, candidate, final)")
     if entry.status == "final" and not entry.final:
@@ -229,7 +229,7 @@ class FigureManifest:
         opts = read_options(options, self.OPTIONS, where)
         self.manifest = opts["manifest"]
         self.path = Path(ctx.root) / self.manifest
-        self._cache = None  # (stat signature, (entries, problems)); F2: avoid re-parsing per call
+        self._cache = None  # (stat signature, (entries, problems)): no re-parsing per call
 
     def _parse(self) -> tuple:
         if not self.path.is_file():

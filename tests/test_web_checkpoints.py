@@ -24,7 +24,7 @@ def element(block):
 
 
 def test_block_text_equals_the_browsers_block_text(tmp_path, example_project):
-    """P1 decision 8, for checkpoints: every block's `text` is what blockText() reads from its
+    """For checkpoints too: every block's `text` is what blockText() reads from its
     `html` in the browser, so anchors made on either side agree."""
     ctx = load_context(example_project)
     cp = ctx.module("checkpoints")

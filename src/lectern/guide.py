@@ -28,7 +28,7 @@ MARKDOWN_SOURCE = "\n".join([
 
 
 def latex_source(main: str | None) -> str:
-    """The reviewer's source lines for a LaTeX project (P4 spec §2.3)."""
+    """The reviewer's source lines for a LaTeX project."""
     if main is None:
         line = ('main = "main.tex"                  # change to your main file (the one with '
                 '\\documentclass)')
@@ -54,7 +54,7 @@ def render_config(title: str, fmt: str = "markdown", main: str | None = None) ->
 
 
 def source_format(ctx) -> str:
-    """"latex" when the reviewer reads LaTeX, else "markdown" (P4 spec §7)."""
+    """"latex" when the reviewer reads LaTeX, else "markdown"."""
     reviewer = ctx.modules.get("reviewer")
     reader_ = getattr(reviewer, "reader", None)
     return getattr(reader_, "source_format", "markdown")
@@ -122,7 +122,7 @@ def _checkpoint_parts(ctx, agent: str) -> dict:
 
 
 def _documents_section(ctx) -> str:
-    """The guide's "Documents" section: LaTeX only (P4 spec §10)."""
+    """The guide's "Documents" section: LaTeX only."""
     if source_format(ctx) != "latex":
         return ""
     reader_ = ctx.modules["reviewer"].reader

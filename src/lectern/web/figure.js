@@ -1,6 +1,6 @@
-/* Figure slots and cards (lectern P3): pure HTML builders shared by the reviewer view and the
-   figures views, so both draw a figure the same way. Inputs are the server's shapes (P3 spec
-   §3.3, §4.2). Every string is escaped here except the *_html fields, which the server has
+/* Figure slots and cards: pure HTML builders shared by the reviewer view and the
+   figures views, so both draw a figure the same way. Inputs are the server's shapes. Every
+   string is escaped here except the *_html fields, which the server has
    already escaped (caption_html: HTML-escaped, math kept as spans). */
 
 export const FIGURE_CSS = "/web/figure.css";
@@ -40,7 +40,7 @@ function keyStar(fig) {
   return fig.key ? '<span class="fig-key" title="key plot">★ key</span>' : "";
 }
 
-/* The reference column beside the current column (spec §5). */
+/* The reference column beside the current column. */
 export function columnsHtml(fig) {
   const ref = fig.reference.length
     ? fig.reference.map(imageTile).join("")
@@ -67,7 +67,7 @@ function threadCount(n) {
 }
 
 /* "Figure N" for a slot, or "Figure" alone when the slot has no number (a LaTeX figure without
-   a caption, P4 spec §5.2). Numbers are integers (markdown) or strings ("3.2"). */
+   a caption). Numbers are integers (markdown) or strings ("3.2"). */
 export function slotLabel(noun, number) {
   return number === null || number === undefined ? noun : noun + " " + esc(number);
 }
@@ -119,8 +119,8 @@ function panelHtml(p) {
     "</figure>";
 }
 
-/* Several images of one figure (LaTeX subfigures, or any image that cannot be shown; P4 spec
-   §5.2), then the figure's own caption. */
+/* Several images of one figure (LaTeX subfigures, or any image that cannot be shown), then the
+   figure's own caption. */
 export function panelsSlotHtml(slot) {
   const label = slot.number === null || slot.number === undefined
     ? "" : "<b>" + slotLabel("Figure", slot.number) + "</b> ";
@@ -138,7 +138,7 @@ function thumb(im) {
     '" alt="' + esc(im.name) + '"></div>';
 }
 
-/* One row of the figures list (spec §6.1). `link` maps an address to an href. */
+/* One row of the figures list. `link` maps an address to an href. */
 export function figureCardHtml(s, link) {
   const uses = s.used_in.map((u) => '<a href="' + esc(link(u.address)) + '">' + esc(u.title) +
     " · Fig. " + esc(u.number) + "</a>").join(", ");
@@ -154,7 +154,7 @@ export function figureCardHtml(s, link) {
     (s.problems === 1 ? " problem" : " problems") + "</div>" : "") + "</div></li>";
 }
 
-/* The unclaimed-images list (spec §6.3), drawn inside a closed <details>. */
+/* The unclaimed-images list, drawn inside a closed <details>. */
 export function unclaimedHtml(data) {
   const n = data.groups.reduce((a, g) => a + g.images.length, 0);
   const groups = data.groups.map((g) => '<section class="fig-unclaimed-group"><h4>' +

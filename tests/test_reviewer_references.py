@@ -1,4 +1,4 @@
-"""Reference patterns for markdown documents (P5 spec §8.2)."""
+"""Reference patterns for markdown documents."""
 import re
 
 import pytest

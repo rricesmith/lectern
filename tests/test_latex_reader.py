@@ -70,7 +70,7 @@ def test_section_mode_front_matter_and_ids(tmp_path):
 @pytest.mark.parametrize("split, cls, heading", [
     ("section", "article", "section"), ("chapter", "report", "chapter")])
 def test_a_label_inside_the_heading_title_names_the_item(tmp_path, split, cls, heading):
-    """P4 spec §3.2, §18: a \\label inside the heading's title counts as one directly after
+    """A \\label inside the heading's title counts as one directly after
     it -- the id is the label's, and check gives no advice to add one."""
     rdr = reader(tmp_path, split=split, cls=cls, body=(
         f"\\{heading}{{Introduction\\label{{sec:intro}}}}\nText \\ref{{sec:intro}}.\n"

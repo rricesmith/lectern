@@ -39,7 +39,7 @@ RE_BRACKET_PLAIN = re.compile(
     r"^\s*-\s+\[(Fig|Table):\s*(.+?)\]\s*(.*)$", re.IGNORECASE)
 RE_BOLD_LABEL = re.compile(r"^\s*-\s+\*\*([^*]+?)\.\*\*\s*(.*)$")
 # A label/caption separator dash inside [...] always has whitespace on both sides; a hyphen
-# inside a filename or compound word (sweep-rates.pdf, SNR-chi) does not.
+# inside a filename or compound word (sweep-rates.pdf, ice-snow) does not.
 DASH_SEP = re.compile(r"\s+" + DASH + r"\s+")
 LEADING_DASH_RE = re.compile(r"^\s*" + DASH + r"\s*")
 RE_PATH = re.compile(r"`([^`]+)`")
@@ -58,7 +58,7 @@ class Figure:
     parsed: bool = True
     kind: str = "figure"      # "figure" | "table"
     named: bool = False       # written as **Figure <id>**: the id is meant to be looked up
-    # Set by a reader that places and numbers its own figures (LaTeX, P4 spec §5.2); a
+    # Set by a reader that places and numbers its own figures (LaTeX); a
     # figure with `panels` not None is drawn by source_slot(), never by slot().
     number: str | None = None
     order: int = 0
@@ -198,8 +198,8 @@ def caption_html(text: str) -> str:
 
 def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
     """One figure-list entry as a slot. `lookup` is the figures module's lookup() when that
-    module is enabled: a figure whose id it knows becomes a manifest slot (P3 spec §4)."""
-    # The reader's caption block when it made one (P5 spec §7), so the caption takes comments.
+    module is enabled: a figure whose id it knows becomes a manifest slot."""
+    # The reader's caption block when it made one, so the caption takes comments.
     # A project's own reader may not set these fields: they are read with defaults.
     block = getattr(fig, "caption_html", None)
     out = {
@@ -212,7 +212,7 @@ def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
         "kind_of": fig.kind,
     }
     # A table is never looked up in the manifest (a manifest entry is a figure); it still
-    # resolves its own path exactly like a figure would (P3 spec §4.2, F3), falling back to the
+    # resolves its own path exactly like a figure would, falling back to the
     # "table" box only when nothing resolves.
     if fig.kind != "table" and lookup is not None:
         found = lookup(fig.fid)
@@ -240,7 +240,7 @@ def slot(fig: Figure, number: int, roots, after_pid=None, lookup=None) -> dict:
 
 
 def source_slot(fig: Figure, roots, lookup=None) -> dict:
-    """A figure the reader placed and numbered itself (LaTeX, P4 spec §5.2): a manifest slot when
+    """A figure the reader placed and numbered itself (LaTeX): a manifest slot when
     the figures module knows its id, one `file` when it is a single viewable image, else
     `panels` (several images, or any that cannot be shown)."""
     from .latex.graphics import resolve_panel

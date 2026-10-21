@@ -1,4 +1,4 @@
-"""tabular -> an HTML table (P4 spec §5.3). Rows end at `\\\\`, cells at `&`, both only at the
+"""tabular -> an HTML table. Rows end at `\\\\`, cells at `&`, both only at the
 row's own group level; rules become border classes; `\\multicolumn` and `\\multirow` become
 colspan and rowspan. What cannot be placed renders as its source, and `check` says where."""
 from __future__ import annotations

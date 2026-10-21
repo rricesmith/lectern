@@ -1,4 +1,4 @@
-"""`lectern guide` and the stale-guide check (P5 spec §4)."""
+"""`lectern guide` and the stale-guide check."""
 from lectern.check import check_project, guide_problem
 from lectern.cli import main
 from lectern.config import AGENT_GUIDE_FILENAME

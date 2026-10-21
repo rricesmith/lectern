@@ -54,8 +54,8 @@ code { font-family: var(--mono); font-size: .9em; background: var(--code-bg);
   padding: 1px 4px; border-radius: 4px; }
 
 /* ---- shell: a top bar over [view | handle | thread panel]. The page never scrolls; every
-   pane does, on its own (gutter v2). The handle in the 32 px gap resizes the panel (P5 spec
-   §5, web/splitter.js), which sets --panel-w. ---- */
+   pane does, on its own. The handle in the 32 px gap resizes the panel (web/splitter.js),
+   which sets --panel-w. ---- */
 .app {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 32px var(--panel-w);
@@ -244,7 +244,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   .home { height: auto; overflow: visible; padding: 0; }
 }
 
-/* ---- the figure viewer (web/lightbox.js, P5 spec §6): dark in both themes ---- */
+/* ---- the figure viewer (web/lightbox.js): dark in both themes ---- */
 dialog.lightbox {
   position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none;
   margin: 0; padding: 0; border: 0; overflow: hidden;

@@ -126,7 +126,7 @@ async function boot() {
   }
   document.title = state.project.title;
   document.querySelector(".brand").textContent = state.project.title;
-  // The panel's saved width, before the first route renders (P5 spec §5).
+  // The panel's saved width, before the first route renders.
   installPanelSplitter(document.getElementById("panel-splitter"),
                        document.getElementById("app"), storageKey);
   const nav = document.querySelector(".modnav");
@@ -138,7 +138,7 @@ async function boot() {
     nav.appendChild(a);
   });
   window.addEventListener("pagehide", savePanes);
-  installLightbox(document);           // the figure viewer, for every view (P5 spec §6)
+  installLightbox(document);           // the figure viewer, for every view
   // A malformed hash (e.g. a bad %-escape decodeURIComponent chokes on) must not crash the
   // router uncaught -- parseRoute runs synchronously, before show()'s own .catch(fail) can see
   // it, so it needs its own try/catch here.

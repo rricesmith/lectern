@@ -160,7 +160,7 @@ class ReviewerModule(Module):
                 b["html"] = resolve(b["html"])
             for f in figures:
                 f["caption_html"] = resolve(f["caption_html"])
-        # A stub is titled as items() titles it: by its reader (from the file name, P4 §3.1).
+        # A stub is titled as items() titles it: by its reader (from the file name).
         title = (meta or {}).get("title") or (
             loaded.title if loaded is not None else doc.title if doc is not None else item_id)
         return {
@@ -171,7 +171,7 @@ class ReviewerModule(Module):
         }
 
     def _reference_finders(self) -> tuple:
-        """(find_item, find_figure) for a document's reference placeholders (P5 spec §8.2).
+        """(find_item, find_figure) for a document's reference placeholders.
         An item matches by id, or, when both are numbers, by value ("3" finds "03"); a figure
         by its id (or its label's slug), in the first document that lists it."""
         ids = self.item_ids()
@@ -197,7 +197,7 @@ class ReviewerModule(Module):
         return find_item, find_figure
 
     def _reference_problems(self) -> list:
-        """Reference matches with no target (P5 spec §8.2): `<item>: "§12" matches no item`."""
+        """Reference matches with no target: `<item>: "§12" matches no item`."""
         problems, finders = [], None
         for item_id, doc, _meta in self._catalog():
             loaded = self.reader.load(doc) if doc else None
@@ -213,8 +213,8 @@ class ReviewerModule(Module):
 
     @staticmethod
     def _block_json(b) -> dict:
-        """A block for the API. The P4 fields are optional on a reader's objects (spec §7), so
-        they are read with defaults here, as everywhere in this module."""
+        """A block for the API. The fields beyond pid, tag, html and text are optional on a
+        reader's objects, so they are read with defaults here, as everywhere in this module."""
         out = {"pid": b.pid, "tag": b.tag, "html": b.html, "text": b.text}
         for key in ("source", "in_figure"):
             value = getattr(b, key, None)
@@ -224,7 +224,7 @@ class ReviewerModule(Module):
 
     def figure_uses(self) -> dict:
         """{figure id: [{address, title, number, order, strict}]} for every figure a document
-        names, in document order (P3 spec §4.1, P4 spec §5.2). A markdown `**Figure <id>**`
+        names, in document order. A markdown `**Figure <id>**`
         entry is a strict use (the manifest must know the id); a captioned LaTeX figure is not
         (its label is a manifest id only when the author makes it one). `number` is the
         figure's number in that document. `order` increases in document order and only its
@@ -255,9 +255,9 @@ class ReviewerModule(Module):
                         dict(use, number=number, order=order, strict=True))
         return uses
 
-    # -- source locations (P4 spec §6) ------------------------------------------------------
+    # -- source locations -----------------------------------------------------------------
     def source_location(self, item_id: str, anchor) -> dict | None:
-        """Where a thread on reviewer/<item_id> points in the sources (P4 spec §6): the block
+        """Where a thread on reviewer/<item_id> points in the sources: the block
         its anchor resolves to now, else the block its pid names, else the whole item (its file
         and the item's first and last lines in it). Markdown blocks carry no lines yet, so a
         markdown item gives its file alone. `anchor` is a thread anchor as the thread service's
@@ -310,7 +310,7 @@ class ReviewerModule(Module):
 
     def _figure_problems(self) -> list:
         """Images of reader-placed (LaTeX) figures that cannot be shown, and figures whose
-        \\includegraphics differs from their manifest entry's Final (P4 spec §5.1, §5.2)."""
+        \\includegraphics differs from their manifest entry's Final."""
         from .latex.graphics import resolve_panel
         problems = []
         figures_module = self.ctx.modules.get("figures")

@@ -1,6 +1,6 @@
-"""The compiled `.aux` file: label -> (number, page) as the last LaTeX run wrote them (P4 spec
-§4.6). Both `\\newlabel{x}{{3.2}{45}}` and hyperref's five-field form are read; `\\@input{y.aux}`
-(one per \\include'd file) is followed relative to the main `.aux`'s directory."""
+"""The compiled `.aux` file: label -> (number, page) as the last LaTeX run wrote them. Both
+`\\newlabel{x}{{3.2}{45}}` and hyperref's five-field form are read; `\\@input{y.aux}` (one per
+\\include'd file) is followed relative to the main `.aux`'s directory."""
 from __future__ import annotations
 
 import re

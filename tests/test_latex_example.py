@@ -24,7 +24,7 @@ def test_items_badges_and_stubs(example_latex_project):
 
 
 def test_a_stub_without_a_meta_title_is_titled_from_its_file_name(example_latex_project):
-    """P4 spec §3.1: the list and the page agree on a stub's title."""
+    """The list and the page agree on a stub's title."""
     status = example_latex_project / "status.md"
     status.write_text("\n".join(line for line in status.read_text(encoding="utf-8").split("\n")
                                 if not line.startswith("| discussion")), encoding="utf-8")
@@ -65,7 +65,7 @@ def test_results_slots(example_latex_project):
 
 
 def test_the_appendix_covers_the_remaining_block_rows(example_latex_project):
-    """P4 spec §12.1 and §3.3: headings at three levels with labels, a run-in \\paragraph, a
+    """Headings at three levels with labels, a run-in \\paragraph, a
     quote, a center (its content an ordinary paragraph), an enumerate and a listing."""
     blocks = load_context(example_latex_project).module("reviewer").item("appendix")["blocks"]
     assert [b["tag"] for b in blocks] == [
@@ -114,7 +114,7 @@ def test_check_reports_a_figure_that_typesets_another_file_than_its_final(
 
 
 def test_one_image_reached_through_two_roots_is_not_a_mismatch(example_latex_project):
-    """The comparison is by resolved file (P4 spec §9, §17): the document reaches the image as
+    """The comparison is by resolved file: the document reaches the image as
     figures:current/onset-map.png, the manifest as current:onset-map.png."""
     config = example_latex_project / "lectern.toml"
     config.write_text(config.read_text(encoding="utf-8").replace(
@@ -252,7 +252,7 @@ def test_source_location_for_every_kind_of_anchor(example_latex_project):
 
 def test_whole_item_source_never_mixes_files(example_latex_project):
     """An item whose own file holds no blocks (they all come from its \\input files) is its
-    file with null lines, never one file's name with another file's lines (P4 spec §6)."""
+    file with null lines, never one file's name with another file's lines."""
     chapters = example_latex_project / "chapters"
     (chapters / "intro.tex").write_text(
         "\\chapter{Introduction}\n\\label{ch:intro}\n\n\\input{chapters/intro-a}\n"

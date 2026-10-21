@@ -36,7 +36,7 @@ def test_item_body_meta_and_figures(ctx):
     assert cam["fid"] == "camera-map" and cam["src"] == "/files/figures/maps/sites.png"
     assert cam["after_pid"] == "02-p1"
     assert '<span class="math" data-display="0">x_0</span>' in cam["caption_html"]
-    # P5 spec §7: each caption is a block, drawn inside its slot and listed with the blocks.
+    # Each caption is a block, drawn inside its slot and listed with the blocks.
     assert [f["caption_pid"] for f in two["figures"]] == ["02-fig1", "02-fig2", "02-fig3"]
     assert cam["caption_html"].startswith('<span class="caption-text" data-pid="02-fig1">')
     captions = {b["pid"]: b for b in two["blocks"] if b.get("in_figure")}
@@ -78,7 +78,7 @@ def test_threads_live_archive_and_stubs(ctx):
 
 
 def test_a_listing_resolves_each_item_once_however_many_threads(ctx):
-    """Thread sources (P4 spec §6) are resolved per item, not per thread: a listing asks the
+    """Thread sources are resolved per item, not per thread: a listing asks the
     reader for its documents a fixed number of times and loads each document at most once."""
     reader = ctx.module("reviewer").reader
     entries, load = reader.entries, reader.load
@@ -217,8 +217,8 @@ reader = "plain-notes"
 """
 
 OWN_READER_PLUGIN = '''\
-"""A project's own document reader, with its own objects carrying only the fields readers had
-before P4: no stub, notes, source, in_figure, panels, number or order."""
+"""A project's own document reader, with its own objects carrying only the basic fields: no
+stub, notes, source, in_figure, panels, number or order."""
 from pathlib import Path
 
 from lectern.plugins import reader
@@ -265,9 +265,9 @@ class PlainNotes:
 '''
 
 
-def test_a_project_document_reader_without_the_p4_fields(tmp_path):
-    """A project's own reader returning its own objects keeps working: every P4 field is read
-    with a default (P4 spec §7: the fields are optional)."""
+def test_a_project_document_reader_without_the_optional_fields(tmp_path):
+    """A project's own reader returning its own objects keeps working: every optional field is
+    read with a default."""
     (tmp_path / "plugins").mkdir()
     (tmp_path / "plugins" / "plain.py").write_text(OWN_READER_PLUGIN, encoding="utf-8")
     (tmp_path / "lectern.toml").write_text(OWN_READER_CONFIG, encoding="utf-8")

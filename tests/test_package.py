@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,13 @@ from lectern.cli import main
 REPO_ROOT = Path(lectern.__file__).resolve().parent.parent.parent
 _INVISIBLE = {"\ufeff": "U+FEFF (BOM)", "\u2028": "U+2028 (LINE SEPARATOR)",
              "\u2029": "U+2029 (PARAGRAPH SEPARATOR)"}
+# A pointer into development notes that are not part of the package: a phase ("P4"), a design
+# document's section ("spec", a section sign, a number), a plan task or a review finding
+# ("(F3)", "F2:"). \u00a7 is the section sign.
+_CITATION = re.compile(r"\bP\d{1,2}\b|\bspecs?\s+\u00a7|docs/(?:specs|plans)|backlog\.md|"
+                       r"\binternal/|\b[Tt]ask \d+\b|\bfinal review\b|"
+                       r"\((?:[^()\n]*,\s*)?[FI]\d+\)|\b[FI]\d+:|\bgutter v2\b")
+_TEXT_SUFFIXES = {".py", ".js", ".css", ".html", ".md", ".toml", ".tex", ".bib", ".txt"}
 
 
 def test_name_constant():
@@ -60,4 +68,24 @@ def test_no_raw_invisible_characters_in_source():
                 for ch, name in _INVISIBLE.items():
                     if ch in text:
                         offenders.append(f"{path.relative_to(REPO_ROOT)}: raw {name}")
+    assert offenders == []
+
+
+def test_no_citations_of_development_notes():
+    """Comments, docstrings, fixtures and the shipped docs explain themselves: they never point
+    at design documents, phases, plan tasks or review findings, which are not part of the
+    package. Feature text that looks similar ("§03" as a reference pattern, "decision 2" of a
+    checkpoint) does not match."""
+    paths = [*(REPO_ROOT / "src").rglob("*"), *(REPO_ROOT / "tests").rglob("*"),
+             *(REPO_ROOT / "docs").rglob("*"),
+             *(REPO_ROOT / name for name in ("README.md", "AGENTS.md", "pyproject.toml"))]
+    offenders = []
+    for path in paths:
+        if (not path.is_file() or path.suffix not in _TEXT_SUFFIXES
+                or {"katex", "__pycache__"} & set(path.parts)
+                or path.resolve() == Path(__file__).resolve()):    # it spells the patterns out
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            for m in _CITATION.finditer(line):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{n}: {m.group(0)!r}")
     assert offenders == []

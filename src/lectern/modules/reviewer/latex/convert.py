@@ -1,11 +1,11 @@
-"""The LaTeX conversion engine (P4 spec §3.3, §4): tokens -> nodes in one pass over the body,
+"""The LaTeX conversion engine: tokens -> nodes in one pass over the body,
 inputs inlined as they are met.
 
 The engine reads tokens (expanding user macros), keeps the output sinks (the top level makes
 paragraph blocks; a container -- a list, a table, a caption -- builds one block's HTML), the
 formatting frames that close and reopen across paragraph breaks, the counters and the labels.
 What each command and environment does is in `handlers.py`, looked up in the tables the reader
-passes in, so a project plugin can subclass the reader with extended tables (spec §4.9).
+passes in, so a project plugin can subclass the reader with extended tables.
 
 Anything only known after the whole pass -- a number the `.aux` may override, a reference, a
 citation -- is written as a placeholder `\\x00D<n>\\x00` and resolved by the reader
@@ -34,10 +34,10 @@ KIND_NAMES = {"chapter": "Chapter", "section": "Section", "subsection": "Section
               "figure": "Figure", "subfigure": "Figure", "table": "Table",
               "equation": "Equation", "item": "Item", "footnote": "Footnote"}
 MAX_INPUT_DEPTH = 20    # nested \input / \include files
-# Runs inside runs (arguments, cells, floats; spec §4.9): far below Python's recursion limit
+# Runs inside runs (arguments, cells, floats): far below Python's recursion limit
 # (up to about 14 frames a level), far above any real document.
 MAX_NESTING = 30
-# What an item-making include sets aside of the main body's context (spec §3.2: the main body
+# What an item-making include sets aside of the main body's context (the main body
 # between includes is not rendered, so nothing it leaves open reaches an item).
 CONTEXT = ("sinks", "frames", "env_stack", "floats", "pending_slots", "enum_depth")
 
@@ -150,7 +150,7 @@ class ContainerSink:
 
 class NullSink(ContainerSink):
     """Output that is thrown away: the preamble, the inside of a figure environment. Remembers
-    whether any text arrived (spec §5.1: other text in a figure is a check note)."""
+    whether any text arrived (other text in a figure is a check note)."""
 
     def inline(self, html, tok):
         if PLACEHOLDER.sub("", re.sub(r"<[^>]*>", "", html)).strip():
@@ -189,16 +189,16 @@ class EnvEntry:
     name: str
     end: object                   # callable(tok)
     tok: Token
-    frame: Frame | None = None    # the group the environment is (spec §4.2), set by \begin
+    frame: Frame | None = None    # the group the environment is, set by \begin
     origin: int = 0               # a user environment: the expansion its code belongs to
 
 
 @dataclass
 class InputCtx:
-    """One input file being read. Its end closes what the file opened and left open (spec
-    §3.3: a block never crosses an input boundary); what was open before it started stays
-    open. An item-making include runs in a clean top-level context, the main body's own
-    (`saved`) set aside until the file ends."""
+    """One input file being read. Its end closes what the file opened and left open (a block
+    never crosses an input boundary); what was open before it started stays open. An item-making
+    include runs in a clean top-level context, the main body's own (`saved`) set aside until the
+    file ends."""
     src: int
     top: bool
     mark: tuple                   # Converter.mark() once the file started
@@ -212,7 +212,7 @@ class SubGroup:
     panels: list = field(default_factory=list)
     letter: str | None = None
     caption_html: str | None = None
-    numbered: object = None       # what a \label in it names (spec §5.1: "3.2a")
+    numbered: object = None       # what a \label in it names ("3.2a")
     saved: object = None          # what a \label named before it began
 
 
@@ -463,7 +463,7 @@ class Converter:
     def expansion(self, tok, what: str, body, defn=None, origin=0):
         """The tokens of one expansion invoked by `tok`: the arguments `defn` declares (a
         Macro or an EnvMacro; None for none) read and substituted into `body`, one level
-        deeper. Macros and user environments share the limits of spec §4.3 -- nesting depth,
+        deeper. Macros and user environments share the same limits -- nesting depth,
         and tokens per top-level expansion (`origin`, else the one `tok` came from, else a new
         one): past either, `what` renders as source, check reports it, and this is None."""
         if tok.depth >= MAX_DEPTH:
@@ -640,7 +640,7 @@ class Converter:
 
     def close_since(self, mark, end_tok=None):
         """Close every environment and group opened since `mark` and still open, innermost
-        first, each reported where it was opened (spec §4.1); an environment ends at `end_tok`
+        first, each reported where it was opened; an environment ends at `end_tok`
         (where its file or run ends). What `mark` held stays open. Each pass closes something
         and the base frame is never popped, so this always ends."""
         envs, frames = mark
@@ -827,14 +827,14 @@ class Converter:
             self.unknown(tok)
 
     def note(self, tok):
-        """A note marker written as a command, e.g. \\todo[opts]{x} (spec §4.8): its argument
+        """A note marker written as a command, e.g. \\todo[opts]{x}: its argument
         highlighted, still text."""
         self.read_optional()
         self.with_frame(self.read_arg(), '<span class="tex-note">', "</span>",
                         '<span class="tex-note cont">')
 
     def unknown(self, tok):
-        """Show the command and the groups right after it as source (spec §4.9)."""
+        """Show the command and the groups right after it as source."""
         parts = []
         t = self.peek()
         if t is not None and t.kind == TEXT and t.value == "*":
@@ -1127,7 +1127,7 @@ class Converter:
 
     # -- references and citations, resolved after the pass --------------------------------
     def render_ref(self, kind, keys, tok, aux):
-        """A reference's HTML once every label is known (spec §4.5): its number (from the aux
+        """A reference's HTML once every label is known: its number (from the aux
         where it has one), a link to the target, or `??` and a check problem."""
         parts = []
         for key in keys:
@@ -1170,7 +1170,7 @@ class Converter:
         return f'<a class="ref" href="#/reviewer/{esc(item)}"{attr}>{text_html_}</a>'
 
     def render_cite(self, keys, pre, post, tok):
-        """A citation's HTML once the .bib files are read (spec §4.7)."""
+        """A citation's HTML once the .bib files are read."""
         classes = ["cite"]
         if any(k.startswith("TODO") for k in keys):
             classes.append("todo")

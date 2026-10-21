@@ -66,8 +66,8 @@ owed by every agent) and `{kind: "declared"}` (the latest record's Owes lines).
 
 ## Checkpoints
 
-One markdown record per checkpoint, `<dir>/<YYYY-MM-DD-letter>.md` (format:
-`docs/specs/2026-09-26-p2-checkpoints-design.md` §2). `GET /api/checkpoints/items` lists
+One markdown record per checkpoint, `<dir>/<YYYY-MM-DD-letter>.md` (`lectern checkpoint
+template` prints the format). `GET /api/checkpoints/items` lists
 `{address, module, id, title, date, status: new|acknowledged|history, history, badges}` newest
 first; `GET /api/checkpoints/items/<id>` (or `latest`) returns the full item:
 
@@ -103,8 +103,8 @@ relative to the project root that exist inside a configured file root.
 
 ## Figures
 
-The `figures` module reads a manifest of the project's figures (format:
-`docs/specs/2026-09-26-p3-figures-design.md` §2), cited from markdown documents as
+The `figures` module reads a manifest of the project's figures (format: the figures section of
+the project's `LECTERN.md`), cited from markdown documents as
 `**Figure <id>**` and from LaTeX ones by `\label{fig:<id>}` in the figure environment.
 `GET /api/figures/items` lists summary items; `GET /api/figures/items/<id>` returns the full item.
 
@@ -145,8 +145,7 @@ manifest id is normal.
 
 ## Markdown documents
 
-With `reader = "markdown-documents"` (the default), the reviewer's item has these P5 additions
-(spec `docs/specs/2026-10-16-p5-reviewer-refinements-design.md`):
+With `reader = "markdown-documents"` (the default), the reviewer's item has these additions:
 
 - **Caption blocks.** A figure-list entry with a caption gets a block `<id>-fig<N>` or
   `<id>-tab<N>` (N: the number its slot shows, counted per kind), with `in_figure: <fid>` and
@@ -174,8 +173,7 @@ With `reader = "markdown-documents"` (the default), the reviewer's item has thes
 
 ## LaTeX documents
 
-With `reader = "latex-documents"` (spec `docs/specs/2026-10-05-p4-latex-documents-design.md`), the
-reviewer's item has the same shape, with these additions:
+With `reader = "latex-documents"`, the reviewer's item has the same shape, with these additions:
 
 - **Blocks** carry `source: {path, line_start, line_end}` (project-relative path; 1-based,
   inclusive lines) and, for a figure caption, `in_figure: <fid>` (the view draws the caption inside

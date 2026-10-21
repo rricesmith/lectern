@@ -41,7 +41,7 @@ figure_list_heading = "Figures"
 [modules.figures]
 enabled = true
 manifest = "figures.md"
-reference_label = "Thesis"
+reference_label = "Original"
 current_label = "This work"
 scan = ["out:", "ref:"]
 """
@@ -131,13 +131,13 @@ def test_items_and_item(project):
     ctx = load_context(project)
     fig = ctx.module("figures")
     assert fig.item_ids() == ["done", "pick", "later"]
-    assert fig.labels == {"reference": "Thesis", "current": "This work"}
+    assert fig.labels == {"reference": "Original", "current": "This work"}
     done = fig.item("done")
     assert done["address"] == "figures/done" and done["status"] == "final" and done["key"]
     assert [im["path"] for im in done["reference"]] == ["a.png", "b.png"]
     assert done["final"]["error"] == "`out/final.png` has no root: prefix"
     assert done["current"]["mode"] == "to-make"          # the final did not resolve
-    assert done["labels"] == {"reference": "Thesis", "current": "This work"}
+    assert done["labels"] == {"reference": "Original", "current": "This work"}
     assert done["made_by"] == "`make.py`"                # caption_html: escaped, not rendered
     pick = fig.item("pick")
     assert pick["current"]["mode"] == "candidates"
@@ -186,9 +186,9 @@ def test_figure_threads_use_the_default_store(project):
 
 
 def test_open_figure_thread_is_owed_through_the_thread_service(project):
-    """The figures module's owes() is deliberately empty (spec §3.4): an open thread on
+    """The figures module's owes() is deliberately empty: an open thread on
     figures/<id> must still surface as an owed thread, both through list_threads(waiting_on=)
-    and through status()'s per-person "threads" owes, exactly like a reviewer thread (F7)."""
+    and through status()'s per-person "threads" owes, exactly like a reviewer thread."""
     from lectern.status import status
 
     ctx = load_context(project)
@@ -244,7 +244,7 @@ def test_uses_numbering_and_order(project):
 
 
 def test_placed_figures_without_an_order_sort_by_number(project, monkeypatch):
-    """P4 spec §5.2: placed figures sort by `order`, falling back to `number` for a use that
+    """Placed figures sort by `order`, falling back to `number` for a use that
     has none (a reviewer whose figure_uses predates `order`)."""
     ctx = load_context(project)
     use = {"address": "reviewer/01", "title": "01 Results"}
@@ -276,7 +276,7 @@ def test_config_errors(project, extra, message):
     if extra.startswith("scan"):
         text = CONFIG.replace('scan = ["out:", "ref:"]', extra)
     else:
-        text = CONFIG.replace('reference_label = "Thesis"', extra)
+        text = CONFIG.replace('reference_label = "Original"', extra)
     (project / "lectern.toml").write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError, match=message):
         load_context(project)
@@ -328,7 +328,7 @@ def test_check(project):
 
 
 def test_check_does_not_duplicate_the_rootless_problem(project):
-    # The reader already reports a rootless path (with its manifest line, F5); the module's own
+    # The reader already reports a rootless path (with its manifest line); the module's own
     # resolve loop must not add a second, line-less copy of the same message.
     (project / "docs" / "02-methods.md").write_text(DOC2, encoding="utf-8")
     problems = load_context(project).module("figures").check()
@@ -337,7 +337,7 @@ def test_check_does_not_duplicate_the_rootless_problem(project):
 
 
 def test_check_and_items_with_reviewer_disabled(project):
-    # Task 3's review flagged this path as untested: with the reviewer module off entirely,
+    # With the reviewer module off entirely,
     # `_all_uses()` returns {} (module.py already guards `reviewer is None`), so items() should
     # fall back to manifest order with no used_in, and check() should raise no "cites Figure"
     # cross-check problems (there is nothing to cross-check against).

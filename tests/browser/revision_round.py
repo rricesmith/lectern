@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""One review round, played on a sandbox copy of a project (P5 spec §2.1).
+"""One review round, played on a sandbox copy of a project.
 
     python tests/browser/revision_round.py DIR [--seed N] [--threads N]
 
@@ -11,7 +11,7 @@ replies go through the CLI's own commands; the sources are edited the way an age
 the files themselves.
 
 It writes DIR/round.json: per thread, the block it was made on and the text of the block it
-should point at after the round (P6 turns these into a browser check). The same seed gives the
+should point at after the round, for a check that threads follow their text. The same seed gives the
 same round. It edits documents, so it refuses a directory without a `.lectern-sandbox` marker:
 never run it on a real project.
 """

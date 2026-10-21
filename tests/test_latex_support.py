@@ -1,4 +1,4 @@
-"""The pure helpers under the LaTeX reader (P4 spec §4.6, §4.7, §5.1): the .aux and .bib
+"""The pure helpers under the LaTeX reader: the .aux and .bib
 parsers and graphics resolution."""
 import subprocess
 import sys

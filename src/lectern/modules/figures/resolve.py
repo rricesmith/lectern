@@ -1,4 +1,4 @@
-"""Manifest paths -> resolved images (P3 spec §3.3).
+"""Manifest paths -> resolved images.
 
 A resolved image is `{root, path, note, note_html, name, src, svg_src, svg_path, error}`. An
 unresolved path still yields one image, with `src: None` and an `error`, so a view can show a tile

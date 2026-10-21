@@ -1,6 +1,6 @@
 'use strict';
-/* Headless-browser check of the reviewer view and the shared thread panel (gutter v2 and the
-   fixes since). Drives Edge/Chrome over the DevTools protocol against a server that
+/* Headless-browser check of the reviewer view, the shared thread panel and the other views.
+   Drives Edge/Chrome over the DevTools protocol against a server that
    run_check.py started on a throwaway project; never point it at a real project -- checks
    (f), (n) and (o) open (and cancel) draft comments.
 
@@ -260,7 +260,7 @@ window.__rc = {
   doc: document.querySelector('.doc'),
   gut: document.getElementById('thread-panel'),
   sleep: ms => new Promise(r => setTimeout(r, ms)),
-  // A block's place in its item, as the reviewer orders threads (P5 spec §7): its position
+  // A block's place in its item, as the reviewer orders threads: its position
   // among the item's [data-pid] elements; a pid not on the page keeps its paragraph number.
   ord: pid => {
     const el = document.querySelector('.doc [data-pid="' + CSS.escape(pid || '') + '"]');
@@ -1211,7 +1211,7 @@ async function checkReplyCancelClearsStorage(cdp, report) {
   }
 }
 
-/* ------------------------------------------------------ P2: the home page and checkpoints
+/* ---------------------------------------------------------- the home page and checkpoints
    These navigate by hash. go() clears body[data-ready] first, so waitReady() waits for the
    NEW render, and re-renders the current route when the hash is already the one wanted. A
    write re-renders through ctx.refresh(), which also sets data-ready again when it is done. */
@@ -1490,8 +1490,8 @@ async function checkList(cdp, report) {
   }
 }
 
-/* ------------------------------------------------------------------- P3: figures
-   These navigate by hash, same as the P2 checks above; go() re-renders in place when the
+/* ----------------------------------------------------------------------- figures
+   These navigate by hash, same as the checkpoint checks above; go() re-renders in place when the
    route is already current. Only run when the project enables the figures module (see the
    main block below). */
 
@@ -1505,7 +1505,7 @@ async function checkFigureSlots(cdp, report) {
       const first = slots[0];
       const items = await (await fetch('/api/figures/items')).json();
       const byId = Object.fromEntries(items.map(s => [s.id, s]));
-      // The to-make tile follows current.mode (the full item, F6), not the summary's status:
+      // The to-make tile follows current.mode (the full item), not the summary's status:
       // a "final"/"candidate" entry whose only path is unresolved still shows the tile, and
       // status alone cannot tell the two apart.
       const fullById = Object.fromEntries(await Promise.all(slots.map(s =>
@@ -1533,7 +1533,7 @@ async function checkFigureSlots(cdp, report) {
 /* Every `.thread-group[data-address^="figures/"]` with no `.thread` child must be hidden by
    CSS (the same `:not(:has(.thread))` rule every thread-group gets), and the fixture must
    actually carry at least one such empty group (else the check is vacuous). Selects by the
-   address prefix, never the `hide-empty` class, per the plan amendment. */
+   address prefix, never the `hide-empty` class. */
 async function checkFigureGroupsHidden(cdp, report) {
   const name = '(3c) empty figure thread groups are hidden';
   try {
@@ -1646,7 +1646,7 @@ async function checkFiguresList(cdp, report) {
       const restoredOk = JSON.stringify(placedIds()) === JSON.stringify(expectedPlaced) &&
         JSON.stringify(unplacedIds()) === JSON.stringify(expectedUnplaced);
       // The unclaimed section fills in after /api/figures/unclaimed resolves, separately from
-      // the rest of the page (F9); wait for its summary to move off the "…" placeholder before
+      // the rest of the page; wait for its summary to move off the "…" placeholder before
       // reading it, instead of racing it.
       const expectedCount = unclaimed.groups.reduce((a, g) => a + g.images.length, 0);
       const expectedSummary = 'Unclaimed images (' + expectedCount + ')';
@@ -1696,7 +1696,7 @@ async function checkFigurePage(cdp, report) {
   }
 }
 
-/* The home page's figures card (spec §5): present, with at least one row (the fixture's
+/* The home page's figures card: present, with at least one row (the fixture's
    counts -- Final/Candidate/To make/Unplaced/Key -- are never all zero). */
 async function checkFiguresHomeCard(cdp, report) {
   const name = '(3f) the home page has the figures card';
@@ -1714,11 +1714,11 @@ async function checkFiguresHomeCard(cdp, report) {
   }
 }
 
-/* ---- P4: LaTeX documents ----
+/* ---- LaTeX documents ----
    Run when the reviewer's blocks carry source lines (a LaTeX reader). They open drafts and
    cancel them; they never save. */
 
-/* (7a) Both formats: a caption is a block (P5 spec §7). A selection in it offers Comment, and
+/* (7a) Both formats: a caption is a block. A selection in it offers Comment, and
    the draft opens on that caption, with the header its label gives, in its figure's place. */
 async function checkCaptionComment(cdp, report) {
   const name = '(7a) a selection in a figure caption comments on that caption';
@@ -1763,7 +1763,7 @@ async function checkCaptionComment(cdp, report) {
   else report(name, res);
 }
 
-/* (8a) Both formats (P5 spec §8): one reference of each kind on the page -- LaTeX: a heading,
+/* (8a) Both formats: one reference of each kind on the page -- LaTeX: a heading,
    an item, a figure, an equation, a table; markdown patterns: an item, a figure -- scrolls the
    document to its target, flashes it and puts its href in the URL; a reference into another
    item that is collapsed expands it first. Every link's target must exist. */
@@ -1829,7 +1829,7 @@ async function checkReferences(cdp, report) {
   else report(name, res);
 }
 
-/* (6a) The figure viewer (P5 spec §6), on the reviewer page and on a figure's own page. */
+/* (6a) The figure viewer, on the reviewer page and on a figure's own page. */
 async function checkViewer(cdp, report, withFigurePage) {
   const name = '(6a) the figure viewer opens, zooms, pans, steps and closes; no pane scrolls';
   await go(cdp, '#/reviewer');
@@ -1937,7 +1937,7 @@ async function checkViewer(cdp, report, withFigurePage) {
   }
 }
 
-/* (5a)-(5c) Resizable columns (P5 spec §5). Layout preferences live in localStorage, so each
+/* (5a)-(5c) Resizable columns. Layout preferences live in localStorage, so each
    check starts and ends with none stored. */
 const CLEAR_LAYOUT = `(() => {
   for (const k of Object.keys(localStorage)) if (k.includes(':layout:')) localStorage.removeItem(k);
@@ -2161,7 +2161,7 @@ async function checkLatex(cdp, report) {
     await checkArchivedReplyBecomesUnsentThenDiscardable(cdp, report);
     await checkReplyCancelClearsStorage(cdp, report);
 
-    // P2: the home page for every project; the checkpoint views where the module is enabled.
+    // The home page for every project; the checkpoint views where the module is enabled.
     await checkHome(cdp, report);
     const modules = await evaluate(cdp,
       `fetch('/api/project').then(r => r.json()).then(p => p.modules.map(m => m.name))`);
@@ -2177,7 +2177,7 @@ async function checkLatex(cdp, report) {
       console.log('SKIP  (2b)-(2h) the checkpoints module is not enabled in this project');
     }
 
-    // P3: the figures views, where the project enables the figures module.
+    // The figures views, where the project enables the figures module.
     if (modules.includes('figures')) {
       await checkFigureSlots(cdp, report);
       await checkFigureGroupsHidden(cdp, report);
@@ -2188,13 +2188,13 @@ async function checkLatex(cdp, report) {
     } else {
       console.log('SKIP  (3a)-(3f) the figures module is not enabled in this project');
     }
-    // P4: LaTeX documents, where the reviewer reads them.
+    // LaTeX documents, where the reviewer reads them.
     if (await latexProject(cdp)) {
       await checkLatex(cdp, report);
     } else {
       console.log('SKIP  (4a), (4c), (4e) the reviewer reads no LaTeX in this project');
     }
-    // P5: the reviewer refinements, in both formats.
+    // Captions, references, the figure viewer and the column handles, in both formats.
     await checkCaptionComment(cdp, report);
     await checkReferences(cdp, report);
     await checkViewer(cdp, report, modules.includes('figures'));

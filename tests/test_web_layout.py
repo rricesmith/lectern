@@ -1,4 +1,4 @@
-"""Resizable columns (P5 spec §5): the handles' bounds, as pure functions, and the layout
+"""Resizable columns: the handles' bounds, as pure functions, and the layout
 contract of the shell and the reviewer."""
 import re
 

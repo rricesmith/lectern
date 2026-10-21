@@ -1,4 +1,4 @@
-"""Figures in LaTeX documents (P4 spec §5.1, §5.2): placement, numbering, subfigures, slots."""
+"""Figures in LaTeX documents: placement, numbering, subfigures, slots."""
 from latexkit import blocks, documents, reader
 from lectern.modules.reviewer.figures import source_slot
 

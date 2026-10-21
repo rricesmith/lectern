@@ -1,4 +1,4 @@
-"""Math for KaTeX (P4 spec §4.4). The vendored KaTeX rejects `\\label`, `multline`, `eqnarray`
+"""Math for KaTeX. The vendored KaTeX rejects `\\label`, `multline`, `eqnarray`
 and `\\textdegree`, and numbers nothing on its own, so every display environment is rewritten
 to one it renders, with each number written in as an explicit `\\tag{n}`."""
 from __future__ import annotations

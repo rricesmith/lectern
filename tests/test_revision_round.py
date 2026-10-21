@@ -1,4 +1,4 @@
-"""The revision round (P5 spec §2.1): one scripted review round on a sandbox copy."""
+"""The revision round: one scripted review round on a sandbox copy."""
 import json
 import shutil
 import sys

@@ -1,4 +1,4 @@
-"""Display-math rewriting and macro substitution (P4 spec §4.3, §4.4): the pure parts."""
+"""Display-math rewriting and macro substitution: the pure parts."""
 from lectern.modules.reviewer.latex import mathenv
 from lectern.modules.reviewer.latex.lexer import PARAM, TEXT, Token, detokenize, prepare, tokenize
 from lectern.modules.reviewer.latex.macros import substitute

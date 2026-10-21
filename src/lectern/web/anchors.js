@@ -200,7 +200,7 @@ export function compareSortKeys(a, b) {
 }
 
 /* Mirrors anchors.py block_label(): "¶12"; a markdown caption block by its figure's label,
-   "Figure 2" / "Table 1" (P5 spec §7); any other shape "¶<pid>". */
+   "Figure 2" / "Table 1"; any other shape "¶<pid>". */
 export function blockLabel(pid) {
   const m = /-(fig|tab)(\d+)$/.exec(pid || "");
   if (m) return (m[1] === "tab" ? "Table " : "Figure ") + m[2];

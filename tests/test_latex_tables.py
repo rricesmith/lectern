@@ -79,8 +79,8 @@ def test_a_table_float_has_a_numbered_caption(tmp_path):
 
 
 def test_a_declaration_in_a_table_float_ends_with_it(tmp_path):
-    """A table float is a group: a declaration at its top level closes inside its block (the
-    final review's fuzz: `<i>` was left open in the div)."""
+    """A table float is a group: a declaration at its top level closes inside its block (found by
+    fuzzing: `<i>` was left open in the div)."""
     rdr = reader(tmp_path, "\\begin{table}\\itshape\\caption{T.}\\begin{tabular}{l}x\\\\"
                            "\\end{tabular}\\end{table}\nAfter.")
     table, para = blocks(rdr)

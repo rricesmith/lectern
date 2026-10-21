@@ -1,8 +1,8 @@
-/* Column handles (P5 spec §5): the thread panel's width on every page, and the reviewer's
+/* Column handles: the thread panel's width on every page, and the reviewer's
    contents column. A handle sits in the 32 px gap between two columns: drag it, or focus it and
    use ←/→ (with Shift, four times the step); a double-click restores the default width; Enter,
    or dragging past the minimum, collapses the contents column. Widths are a browser preference,
-   saved per project in localStorage (P5 decision 8), and applied before the view is painted, so
+   saved per project in localStorage, and applied before the view is painted, so
    the reload after a save does not jump. The bounds are pure functions, tested under Node. */
 
 export const GAP = 32;
@@ -141,7 +141,7 @@ export function installPanelSplitter(handle, app, storageKey) {
     .observe(app);
 }
 
-/* The reviewer's contents handle (P5 spec §5): `wrap` is the .reviewer grid (contents | handle
+/* The reviewer's contents handle: `wrap` is the .reviewer grid (contents | handle
    | document), `toc` the contents column holding a .toc-toggle button. The width is the CSS
    variable --toc-w on `wrap`; .toc-collapsed narrows the column to a strip with the button. */
 export function installTocSplitter(wrap, toc, handle, storageKey) {

@@ -1,1 +1,1 @@
-"""The figures module (P3): the figure manifest and its views."""
+"""The figures module: the figure manifest and its views."""

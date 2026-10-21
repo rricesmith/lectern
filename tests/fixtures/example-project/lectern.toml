@@ -43,7 +43,7 @@ live = "reviews/{item}-*-review.md"
 archive = "reviews/{item}-*-review-archive.md"
 create = "reviews/{stem}-review.md"
 
-# Plain-text cross-references that become links (P5): "§03", "Section 2", "Figure camera-map".
+# Plain-text cross-references that become links: "§03", "Section 2", "Figure camera-map".
 [[modules.reviewer.references]]
 pattern = '§\s?(?P<item>\d+)'
 

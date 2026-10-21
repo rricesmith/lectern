@@ -1,4 +1,4 @@
-"""What the LaTeX conversion produces (P4 spec §3.3): paragraph-level blocks, headings, figure
+"""What the LaTeX conversion produces: paragraph-level blocks, headings, figure
 slots and item boundaries, plus `Numbered` -- anything a \\label can name -- and the small text
 helpers the converter, the handlers and the reader share."""
 from __future__ import annotations
@@ -34,7 +34,7 @@ def slug(text: str) -> str:
 
 
 def label_slug(label: str) -> str:
-    """A label as an id: everything up to the first ':' dropped, then slugged (spec §3.2)."""
+    """A label as an id: everything up to the first ':' dropped, then slugged."""
     return slug(label.split(":", 1)[1] if ":" in label else label)
 
 

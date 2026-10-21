@@ -1,4 +1,4 @@
-"""Core routes (spec §9). Module routes are tried after these."""
+"""Core routes. Module routes are tried after these."""
 from __future__ import annotations
 
 import re

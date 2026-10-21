@@ -19,7 +19,7 @@ def _check_thread_file(path, speakers, label: str, problems: list) -> None:
 
 
 def orphan_thread_files(ctx, module, store, item_ids) -> list:
-    """Files the module's `live` pattern matches that belong to no current item (P4 spec §9):
+    """Files the module's `live` pattern matches that belong to no current item:
     threads left behind when an item's id changed. A `{stem}` pattern cannot be reversed, so
     it is skipped."""
     if "{item}" not in store.live or "{stem}" in store.live:
@@ -38,7 +38,7 @@ def orphan_thread_files(ctx, module, store, item_ids) -> list:
 
 
 def guide_problem(ctx):
-    """The problem with the project's agent guide, or None (P5 spec §4.3): a guide that
+    """The problem with the project's agent guide, or None: a guide that
     differs from what `guide` would print now (a new config, a new lectern, or a hand edit) still
     tells agents the old rules. Line ends do not count (git may check it out with CRLF)."""
     from .guide import render_agent_guide

@@ -59,7 +59,7 @@ def test_reply_text_refuses_closing_words_from_an_agent(capsys, notes_project):
         code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
                            "--text", bad)
         assert code == 1 and "--verdict" in err and "reviewer" in err, (bad, err)
-    # A RESOLVED note closes a thread too, and only a reviewer closes one (P5 spec §3.2).
+    # A RESOLVED note closes a thread too, and only a reviewer closes one.
     code, _, err = run(capsys, "--root", root, "reply", "notes/alpha#0", "--as", "AI",
                        "--text", "RESOLVED 2026-01-01")
     assert code == 1 and "only a reviewer closes a thread" in err

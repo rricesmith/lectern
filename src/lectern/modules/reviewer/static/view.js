@@ -37,7 +37,7 @@ export function isSafeLinkHref(href) {
 
 /* caption_html comes from the server already escaped, with math and cites as spans. A table
    entry that resolves its own path still numbers and captions as a table ("Table N"), never
-   "Figure N" (F3): kind_of, not kind, says which noun applies here. */
+   "Figure N": kind_of, not kind, says which noun applies here. */
 export function figureHtml(f) {
   if (f.kind === "manifest") return manifestSlotHtml(f);
   if (f.kind === "table") return tableSlotHtml(f);
@@ -144,7 +144,7 @@ const view = {
     const handle = h("div", "splitter");
     wrap.append(toc, handle, doc);
     el.appendChild(wrap);
-    // In the page, so its width is known; before anything paints (P5 spec §5).
+    // In the page, so its width is known; before anything paints.
     installTocSplitter(wrap, toc, handle, ctx.storageKey);
 
     // Math first: KaTeX rewrites the DOM, and anchoring must see the final text.
@@ -326,7 +326,7 @@ const view = {
     });
   },
 
-  /* A click on a resolved LaTeX reference (P4 spec §8) expands the target's section, scrolls
+  /* A click on a resolved LaTeX reference expands the target's section, scrolls
      the document pane to the target block or figure and flashes it; the URL follows with
      replaceState. A modified click (new tab, ...) is left to the browser. */
   wireRefs(doc) {
@@ -422,7 +422,7 @@ const view = {
   },
 
   /* A block's place on the page: its position among the item's [data-pid] elements, so a
-     caption block (drawn inside its figure, P5 spec §7) sorts where its figure is. For
+     caption block (drawn inside its figure) sorts where its figure is. For
      `-p<n>` pids this is the order of their numbers; a pid not on the page keeps its number. */
   ordinal(address, pid) {
     const i = address ? this.blocks(address).findIndex((b) => b.pid === pid) : -1;

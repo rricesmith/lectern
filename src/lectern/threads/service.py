@@ -79,11 +79,11 @@ class ThreadService:
 
     @property
     def closers(self) -> set:
-        """The people whose closing entries close a thread: the reviewers (P5 spec §3.1)."""
+        """The people whose closing entries close a thread: the reviewers."""
         return {p.key for p in self.ctx.people.values() if p.role == "reviewer"}
 
     def _check_closing(self, author, text) -> None:
-        """Only a reviewer closes a thread (P5 spec §3.2): refuse closing words from anyone
+        """Only a reviewer closes a thread: refuse closing words from anyone
         else, which would read as a verdict in the file without being one."""
         if author not in self.closers and mdstore.closes(text):
             raise BadRequest("text: only a reviewer closes a thread; say what changed instead "
@@ -144,7 +144,7 @@ class ThreadService:
 
     @staticmethod
     def _add_sources(module, item_threads: dict) -> None:
-        """Set `source` (P4 spec §6) on the threads of `item_threads` ({item id: [thread
+        """Set `source` on the threads of `item_threads` ({item id: [thread
         json]}, all on `module`), locating each item once rather than once per thread: through
         the module's batch hook source_locators(item_ids) when it has one, else its per-anchor
         source_location(item_id, anchor). A module with neither leaves `source` null."""
@@ -176,7 +176,7 @@ class ThreadService:
     def list_threads(self, targets=None, waiting_on=None, state: str = "all",
                      with_sources: bool = True) -> dict:
         """{threads, targets} of the items `targets` names (default: every item), filtered by
-        `state` and `waiting_on`. Each thread's `source` is located (P4 spec §6) unless
+        `state` and `waiting_on`. Each thread's `source` is located unless
         `with_sources` is False, which leaves it null for a caller that does not show it."""
         if state not in STATES:
             raise BadRequest("state: must be open, resolved or all")

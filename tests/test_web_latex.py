@@ -1,4 +1,4 @@
-"""The browser half of P4 that runs without a DOM: slot builders and figure targets."""
+"""The browser half of LaTeX documents that runs without a DOM: slot builders and figure targets."""
 import re
 
 from jsharness import run_node

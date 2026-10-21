@@ -1,4 +1,4 @@
-"""The files a LaTeX project is read from (P4 spec §3.1): each one loaded and tokenized once,
+"""The files a LaTeX project is read from: each one loaded and tokenized once,
 indexed by `Token.src`, and only when it resolves inside the project root."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .lexer import prepare, tokenize
 
 class FileSet:
     """Every file the conversion reads, by index (`Token.src`). A file must resolve inside the
-    project root after resolving links (spec §3.1); `read` records (path -> stat signature or
+    project root after resolving links; `read` records (path -> stat signature or
     None) for the reader's cache, `problems` (src -> problem) the files that are not valid
     UTF-8, so a file loaded again still says so."""
 

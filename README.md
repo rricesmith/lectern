@@ -24,7 +24,10 @@ manifest, never the images themselves.
 
 ## Quick start
 
-    pip install -e <path-to-lectern>
+Needs Python 3.11 or later. From the unpacked lectern folder (`-e` instead keeps the install
+pointed at the folder, for working on lectern itself):
+
+    python -m pip install <path-to-lectern>
     cd <your project>
     python -m lectern init        # writes lectern.toml and LECTERN.md (never overwrites);
                                   # --format latex for a LaTeX project
@@ -36,4 +39,7 @@ manifest, never the images themselves.
 Everything lectern knows is in plain files under your project. It binds 127.0.0.1 only.
 
 The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Agents working in a
-project read the `LECTERN.md` that `lectern init` writes there.
+project read the `LECTERN.md` that `lectern init` writes there. Working on lectern itself:
+[AGENTS.md](AGENTS.md).
+
+The vendored KaTeX under `src/lectern/web/katex/` carries its own license.

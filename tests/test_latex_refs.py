@@ -155,7 +155,7 @@ def test_a_label_after_an_equation_or_a_list_names_the_heading(tmp_path):
 
 
 def test_every_reference_in_the_example_points_at_something_on_the_page():
-    """P5 spec §8.1: each link the LaTeX example renders names an item that exists and, when it
+    """Each link the LaTeX example renders names an item that exists and, when it
     names a block or a figure, one that item shows; every kind of target occurs."""
     import re
     from pathlib import Path

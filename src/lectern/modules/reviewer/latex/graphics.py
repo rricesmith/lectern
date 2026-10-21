@@ -1,4 +1,4 @@
-"""\\includegraphics paths -> files a browser can show, served from a figure root (P4 spec §5.1).
+"""\\includegraphics paths -> files a browser can show, served from a figure root.
 
 Resolution happens per request, not at parse time, so an image made after the last edit to the
 sources still shows (the parse cache is keyed on the sources only)."""

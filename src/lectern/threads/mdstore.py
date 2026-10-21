@@ -14,7 +14,7 @@ example of the format (common in a file's preamble) is not mistaken for real thr
 
 A thread is resolved when its last entry begins -- at the very start -- with a verdict
 (APPROVE, APPROVED, REJECT, REJECTED, optionally bold) or a closing note (RESOLVED ...), written by
-one of the `closers` the caller names (the reviewers, P5 spec §3.1); the same words from anyone
+one of the `closers` the caller names (the reviewers); the same words from anyone
 else are ordinary text. A verdict word in the middle of an entry does not count: "I would not have
 APPROVED that" is not a verdict.
 
@@ -32,8 +32,8 @@ from .model import Entry, Thread, ThreadFile
 HEADER_RE = re.compile(r"^##\s+(.*)$")
 ANCHOR_RE = re.compile(r"<!--\s*anchor:\s*(\{.*?\})\s*-->", re.DOTALL)
 ANCHOR_MARK_RE = re.compile(r"<!--\s*anchor:", re.IGNORECASE)
-# "APPROVE"/"APPROVED" and "REJECT"/"REJECTED". (The reference wrote REJECTED?, which never
-# matched a bare "REJECT".) Case-sensitive (decision 10): a verdict is written in caps, so a
+# "APPROVE"/"APPROVED" and "REJECT"/"REJECTED" (a bare "REJECT" included). Case-sensitive: a
+# verdict is written in caps, so a
 # lowercase or sentence-case echo of the word ("Resolved in the new draft, please check.") is
 # an ordinary reply, not a verdict, and must not resolve the thread.
 VERDICT_RE = re.compile(r"^\s*(?:\*\*)?(APPROVED?|REJECT(?:ED)?)\b")
