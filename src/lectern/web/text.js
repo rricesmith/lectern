@@ -3,7 +3,8 @@
    block's text nodes, excluding math. span.math is skipped whole (rendered or not), and so
    are .katex-mathml and any aria-hidden subtree, as defence in depth should the KaTeX output
    option ever change. */
-import { makeAnchor, pidOrdinal } from "./anchors.js";
+import { SPAN_STATUSES, makeAnchor, pidOrdinal, quoteIn, resolveAnchor } from "./anchors.js";
+import { diff, mapRange } from "./diff.js";
 
 export function blockText(el) {
   const walker = document.createTreeWalker(
@@ -66,10 +67,52 @@ export function sectionBlocks(sectionEl) {
   }));
 }
 
+/* Where a commented quote stands now in a block whose words were edited: its place in the
+   anchor's last-seen text when that still holds it, else in the snapshot, mapped through the
+   word diff to `current`. {start, end}, or null when its words were all deleted. */
+export function changedSpan(anchor, current) {
+  for (const ref of [anchor.seen, anchor.snapshot]) {
+    const at = quoteIn(ref, anchor);
+    if (at) return mapRange(diff(ref, current), at.start, at.end);
+  }
+  return null;
+}
+
+/* Where a thread's anchor points among one item's blocks (sectionBlocks()), for a view's
+   locate(): {status, res, range, target, text}.
+   - A span status (exact, context, normalized) gives the Range to paint.
+   - "changed" gives the Range where the edited quote now stands, painted dashed, when any of
+     it is left.
+   - "block" and "approximate" (a best guess) target the block itself.
+   - An orphan, and a thread without an anchor, target `head` (the item's head).
+   `text` is the located block's text now, for "Show changes". */
+export function locateAnchor(anchor, blocks, head) {
+  anchor = anchor || {};
+  const none = { status: null, res: null, range: null, target: head, text: null };
+  if (!anchor.pid && !anchor.quote) return none;
+  const res = resolveAnchor(anchor, blocks);
+  const block = (res.pid && blocks.find((b) => b.pid === res.pid)) || null;
+  if (!block) return Object.assign(none, { status: "orphan", res: res });
+  const out = { status: res.status, res: res, range: null, target: block.el, text: block.text };
+  if (SPAN_STATUSES.includes(res.status)) {
+    out.range = rangeFor(block.el, res.start, res.end);
+  } else if (res.status === "changed") {
+    const at = changedSpan(anchor, block.text);
+    out.range = at ? rangeFor(block.el, at.start, at.end) : null;
+  }
+  return out;
+}
+
+/* A whole-block anchor on a [data-pid] element, with the block's text as its snapshot. */
+export function blockAnchor(el) {
+  return { pid: el.dataset.pid, quote: "", prefix: "", suffix: "",
+           snapshot: blockText(el).text };
+}
+
 /* The comment target for a selection: {block, range, anchor, key}, or null when the
    selection is collapsed or outside any [data-pid] block. A selection that cannot be placed
    as a span (it starts or ends inside math) becomes a whole-paragraph anchor: the user
-   always gets a comment. */
+   always gets a comment. Either way the anchor carries the block's text as its snapshot. */
 export function anchorFromSelection(sel) {
   if (!sel || sel.isCollapsed) return null;
   let el = sel.anchorNode;
@@ -81,11 +124,10 @@ export function anchorFromSelection(sel) {
   const offsets = offsetsFromRange(info, range);
   const pid = block.dataset.pid;
   if (!offsets) {
-    return { block: block, range: range,
-             anchor: { pid: pid, quote: "", prefix: "", suffix: "" },
+    return { block: block, range: range, anchor: blockAnchor(block),
              key: [pidOrdinal(pid), -1] };
   }
-  return { block: block, range: range,
-           anchor: makeAnchor(pid, info.text, offsets.start, offsets.end),
-           key: [pidOrdinal(pid), offsets.start] };
+  const anchor = makeAnchor(pid, info.text, offsets.start, offsets.end);
+  anchor.snapshot = info.text;
+  return { block: block, range: range, anchor: anchor, key: [pidOrdinal(pid), offsets.start] };
 }

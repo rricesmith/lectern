@@ -4,7 +4,8 @@ Per document: YAML front matter and HTML comments are stripped; the first '# ' h
 title; the '## ' section named by `figure_list_heading` is parsed as figure slots and removed;
 sections named in `drop_headings` are removed; math and \\cite{} are protected from Markdown;
 the rendered HTML is split into top-level blocks, each stamped with pid `<id>-p<n>` in
-document order.
+document order. Each block's `source` gives the lines of the file it was rendered from
+(lines.py).
 
 Block.text is exactly the text the browser's blockText() derives from the rendered block:
 whitespace between blocks belongs to no block, and math contributes nothing (KaTeX renders it
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import html as html_mod
 import re
+import threading
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -21,10 +23,12 @@ from pathlib import Path
 import markdown
 
 from ...errors import ConfigError
+from ...files import relative_to_root
 from ...plugins import REQUIRED, read_options, reader
 from ...threads.mdstore import split_lines
 from .figures import caption_html, parse_figure_list
-from .protect import protect, restore
+from .lines import Tracked, align, chunks, split_group, widen
+from .protect import RE_DISPLAY, protect, restore
 from .references import compile_patterns, link_references
 
 RE_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -33,6 +37,10 @@ RE_H1 = re.compile(r"^#\s+(.*)$", re.MULTILINE)
 RE_FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 VOID = {"br", "hr", "img", "input", "meta", "link"}
+# Separates the chunks of a document rendered together to learn where its blocks start and end;
+# comments are stripped from documents before rendering, so the only ones left are these.
+CHUNK_MARK = "\n\n<!-- chunk %d -->\n\n"
+RE_CHUNK = re.compile(r" chunk (\d+) ")
 
 
 @dataclass
@@ -42,7 +50,7 @@ class Block:
     text: str
     tag: str
     figure_refs: list = field(default_factory=list)
-    source: dict | None = None    # {path, line_start, line_end} (LaTeX)
+    source: dict | None = None    # {path, line_start, line_end}; null lines: not placed
     in_figure: str | None = None  # the fid of the figure this block is the caption of
 
 
@@ -154,6 +162,15 @@ def html_text(fragment: str) -> str:
     return tagger.blocks[0].text if tagger.blocks else ""
 
 
+def _source(path: str, span, comments) -> dict:
+    """A block's `source`: its lines, grown over any comment they would cut through; null
+    lines for a block the reader could not place."""
+    if span is None:
+        return {"path": path, "line_start": None, "line_end": None}
+    first, last = widen(span, comments)
+    return {"path": path, "line_start": first, "line_end": last}
+
+
 def caption_blocks(doc_id: str, figures, references=()) -> list:
     """A caption block per captioned figure-list entry, so a caption takes
     comments like any block. Its pid names the label its slot shows -- `<id>-fig<N>` or
@@ -181,34 +198,67 @@ def _prepare(raw: str) -> str:
     return RE_COMMENT.sub("", raw)
 
 
-def _title(raw: str, fallback: str) -> tuple:
+def _title_span(raw: str, fallback: str) -> tuple:
+    """(title, [start, end) of the heading text to remove, or None)."""
     h1 = RE_H1.search(raw)
     if not h1:
-        return fallback, raw
-    return h1.group(1).strip(), raw[:h1.start()] + raw[h1.end():]
+        return fallback, None
+    return h1.group(1).strip(), h1.span()
 
 
-def split_sections(body: str, figure_heading: str, drop_headings) -> tuple:
-    """(kept markdown, figure-list block). '## ' sections whose lowercased name starts with
-    `figure_heading` become the figure list; those starting with a drop heading vanish."""
+def _title(raw: str, fallback: str) -> tuple:
+    title, span = _title_span(raw, fallback)
+    if span is None:
+        return title, raw
+    return title, raw[:span[0]] + raw[span[1]:]
+
+
+def _sections(body: str, figure_heading: str, drop_headings):
+    """(line, kind) for each line of `body`, terminator kept: kind "kept", "figures" (the figure
+    list's body), or None (a figure-list heading, or a line of a dropped section)."""
     figure_key = figure_heading.strip().lower()
     drops = [d.strip().lower() for d in drop_headings if d.strip()]
-    kept, figure_lines, current = [], [], None
+    current = None
     for line in split_lines(body):
         if line.startswith("## "):
             name = line[3:].strip().lower()
             if figure_key and name.startswith(figure_key):
                 current = "figures"
+                yield line, None
                 continue
             if any(name.startswith(d) for d in drops):
                 current = "drop"
+                yield line, None
                 continue
             current = None
-        if current == "figures":
-            figure_lines.append(line)
-        elif current is None:
-            kept.append(line)
-    return "".join(kept), "".join(figure_lines)
+        yield line, "figures" if current == "figures" else "kept" if current is None else None
+
+
+def split_sections(body: str, figure_heading: str, drop_headings) -> tuple:
+    """(kept markdown, figure-list block). '## ' sections whose lowercased name starts with
+    `figure_heading` become the figure list; those starting with a drop heading vanish."""
+    parts = {"kept": [], "figures": [], None: []}
+    for line, kind in _sections(body, figure_heading, drop_headings):
+        parts[kind].append(line)
+    return "".join(parts["kept"]), "".join(parts["figures"])
+
+
+def _split_tracked(tracked: Tracked, figure_heading: str, drop_headings) -> tuple:
+    """split_sections over a Tracked text: (kept, figure list), each still Tracked."""
+    spans, pos = {"kept": [], "figures": [], None: []}, 0
+    for line, kind in _sections(tracked.text, figure_heading, drop_headings):
+        spans[kind].append((pos, pos + len(line)))
+        pos += len(line)
+    return tracked.pick(spans["kept"]), tracked.pick(spans["figures"])
+
+
+def _line_offsets(text: str) -> list:
+    """[start, end) of each line of `text` (split on "\n" only), terminators excluded."""
+    out, pos = [], 0
+    for line in text.split("\n"):
+        out.append((pos, pos + len(line)))
+        pos += len(line) + 1
+    return out
 
 
 @reader("markdown-documents", shape="document")
@@ -287,17 +337,119 @@ class MarkdownDocuments:
         cached = self._cache.get(path)
         if cached is not None and cached[0] == sig:
             return cached[1]
-        raw = _prepare(path.read_text(encoding="utf-8-sig"))
-        title, raw = _title(raw, entry.title)
-        body, figure_block = split_sections(raw, self.figure_heading, self.drop_headings)
-        protected, store = protect(body)
-        rendered = markdown.Markdown(extensions=["tables", "sane_lists"]).convert(protected)
+        # Every step that removes text works on a Tracked text, which remembers the file line of
+        # each character; the text itself is exactly what _prepare, _title and split_sections
+        # give. read_text reads universal newlines, so no "\r" is left to replace.
+        front = Tracked.of(path.read_text(encoding="utf-8-sig")).sub(RE_FRONTMATTER, count=1)
+        comments = [(front.lines[m.start()], front.lines[m.end() - 1])
+                    for m in RE_COMMENT.finditer(front.text)]
+        prepared = front.sub(RE_COMMENT)
+        title, span = _title_span(prepared.text, entry.title)
+        if span is not None:
+            prepared = prepared.without([span])
+        body, figure_part = _split_tracked(prepared, self.figure_heading, self.drop_headings)
+        protected, store = protect(body.text)
+        rendered = _markdown().convert(protected)
         tagger = _Tagger(entry.id)
         tagger.feed(link_references(restore(rendered, store), self.references))
         tagger.close()
         blocks = [b for b in tagger.blocks if b.html.strip()]
-        figures = parse_figure_list(figure_block)
-        blocks += caption_blocks(entry.id, figures, self.references)
-        doc = Document(entry.id, title, entry.source, blocks, figures)
+        rel = relative_to_root(path, self.ctx.root)
+        for block, lines in zip(blocks, _spans(body, [b.tag for b in blocks])):
+            block.source = _source(rel, lines, comments)
+        figures = parse_figure_list(figure_part.text)
+        captions = caption_blocks(entry.id, figures, self.references)
+        offsets = _line_offsets(figure_part.text)
+        by_fid = {f.fid: f for f in figures}
+        for block in captions:
+            first, last = by_fid[block.in_figure].lines
+            lines = figure_part.span_lines(offsets[first][0], offsets[last][1])
+            block.source = _source(rel, lines, comments)
+        doc = Document(entry.id, title, entry.source, blocks + captions, figures)
         self._cache[path] = (sig, doc)
         return doc
+
+
+_LOCAL = threading.local()
+
+
+def _markdown(structure: bool = False):
+    """This thread's Markdown converter, reset for a new document: the full one, or (with
+    `structure`) one without inline processing, which gives the same top-level blocks for less
+    work. Built once per thread: building one costs more than converting a document, and one
+    converter is never shared between threads."""
+    key = "structure" if structure else "full"
+    md = getattr(_LOCAL, key, None)
+    if md is None:
+        md = markdown.Markdown(extensions=["tables", "sane_lists"])
+        if structure:
+            md.treeprocessors.deregister("inline")
+        setattr(_LOCAL, key, md)
+    md.reset()
+    return md
+
+
+class _Marked(_Tagger):
+    """A _Tagger that also records each top-level chunk mark: (the chunk after it, how many
+    blocks came before it)."""
+
+    def __init__(self):
+        super().__init__("x")
+        self.marks = []
+
+    def handle_comment(self, data):
+        m = RE_CHUNK.fullmatch(data)
+        if m and self._depth == 0:
+            self._emit()
+            self.marks.append((int(m.group(1)), len(self.blocks)))
+
+
+def _structure(text: str) -> _Marked:
+    """`text` rendered for its top-level blocks only."""
+    protected, _store = protect(text)
+    tagger = _Marked()
+    tagger.feed(_markdown(structure=True).convert(protected))
+    tagger.close()
+    return tagger
+
+
+def _tags(blocks) -> list:
+    return [b.tag for b in blocks if b.html.strip()]
+
+
+def _spans(body: Tracked, doc_tags: list) -> list:
+    """(first, last) file lines for each block of the whole render (whose tags are `doc_tags`),
+    or None where a block could not be placed.
+
+    The chunks are rendered together once, a numbered mark between each two. A mark left at the
+    top level divides the blocks there; one swallowed by a construct spanning a blank line (raw
+    HTML) joins the chunks on either side into one unit. The units are then aligned with the
+    whole render; a merge re-renders just the units it joins."""
+    parts = chunks(body, [m.span() for m in RE_DISPLAY.finditer(body.text)])
+    marked = _structure("".join((CHUNK_MARK % k if k else "") + c.text
+                                for k, c in enumerate(parts)))
+    starts, counts = [0], [0]
+    for k, count in marked.marks:
+        if k > starts[-1] and count >= counts[-1]:
+            starts.append(k)
+            counts.append(count)
+    starts.append(len(parts))
+    counts.append(len(marked.blocks))
+    units = list(zip(starts, starts[1:]))
+    unit_tags = [_tags(marked.blocks[a:b]) for a, b in zip(counts, counts[1:])]
+
+    def text_of(lo, hi):
+        return body.text[parts[units[lo][0]].start:parts[units[hi - 1][1] - 1].end]
+
+    def render_tags(lo, hi):
+        return _tags(_structure(text_of(lo, hi)).blocks)
+
+    spans = [None] * len(doc_tags)
+    for lo, hi, first, n in align(doc_tags, unit_tags, render_tags):
+        a = parts[units[lo][0]].start
+        text = text_of(lo, hi)
+        split = split_group(text, n) if n > 1 else None
+        for k in range(n):
+            start, end = split[k] if split else (0, len(text))
+            spans[first + k] = body.span_lines(a + start, a + end)
+    return spans

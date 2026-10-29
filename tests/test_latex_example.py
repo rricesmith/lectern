@@ -8,6 +8,7 @@ from latexkit import unbalanced
 from lectern.check import check_project
 from lectern.cli import main
 from lectern.context import load_context
+from lectern.modules.reviewer import documents
 from lectern.modules.reviewer.documents import html_text
 
 MATH = re.compile(r'<span class="math" data-display="([01])">(.*?)</span>', re.DOTALL)
@@ -187,13 +188,15 @@ def test_katex_renders_every_rewritten_environment(tmp_path):
 def test_threads_carry_their_source(example_latex_project, capsys):
     ctx = load_context(example_latex_project)
     (thread,) = ctx.threads.list_threads(targets=["reviewer/method"])["threads"]
-    assert thread["source"] == {"path": "chapters/method.tex", "line_start": 4, "line_end": 6}
+    assert thread["source"] == {"path": "chapters/method.tex", "line_start": 4, "line_end": 6,
+                                "status": "exact"}
     assert main(["--root", str(example_latex_project), "threads",
                  "--target", "reviewer/method"]) == 0
     assert "    at chapters/method.tex:4-6\n" in capsys.readouterr().out
 
 
-def test_threads_text_output_at_line_forms(example_latex_project, example_project, capsys):
+def test_threads_text_output_at_line_forms(example_latex_project, example_project, capsys,
+                                           monkeypatch):
     """`lectern threads` prints `at <path>:<start>-<end>`, `at <path>:<line>` for a one-line
     source, `at <path>` when the lines are null, and no `at` line without a source."""
     ctx = load_context(example_latex_project)
@@ -205,13 +208,40 @@ def test_threads_text_output_at_line_forms(example_latex_project, example_projec
     lines = capsys.readouterr().out.split("\n")
     assert [line for line in lines if line.startswith("    at ")] == [
         "    at chapters/method.tex:4-6", "    at chapters/method.tex:11"]
-    assert main(["--root", str(example_project), "threads", "--target", "reviewer/01",
-                 "--target", "reviewer/04"]) == 0
+    # The example's threads on 01 have no anchors: each is the whole item, its blocks' lines.
+    args = ["--root", str(example_project), "threads", "--target", "reviewer/01",
+            "--target", "reviewer/04"]
+    assert main(args) == 0
+    lines = capsys.readouterr().out.split("\n")
+    assert [line for line in lines if line.startswith("    at ")] == [
+        "    at docs/01-overview.md:8-16"] * 3
+    stub = next(i for i, line in enumerate(lines) if line.startswith("reviewer/04#0 "))
+    assert not lines[stub + 1].startswith("    at ")   # a meta-only item: no source
+    # A document none of whose blocks could be placed is its file alone.
+    monkeypatch.setattr(documents, "align", lambda *a: [])
+    assert main(args) == 0
     lines = capsys.readouterr().out.split("\n")
     assert [line for line in lines if line.startswith("    at ")] == [
         "    at docs/01-overview.md"] * 3
-    stub = next(i for i, line in enumerate(lines) if line.startswith("reviewer/04#0 "))
-    assert not lines[stub + 1].startswith("    at ")   # a meta-only item: no source
+
+
+def test_threads_text_output_says_when_a_location_is_not_certain(example_latex_project,
+                                                                 capsys):
+    path = example_latex_project / "reviews" / "reviewer" / "method.md"
+    path.write_text(path.read_text(encoding="utf-8") + (
+        '\n## Old whole-paragraph anchor\n'
+        '<!-- anchor: {"pid": "method-p2", "quote": "", "prefix": "", "suffix": ""} -->\n\n'
+        "**AB:** One.\n"
+        '\n## Text found nowhere\n'
+        '<!-- anchor: {"pid": "method-p2", "quote": "xyzzy plugh qwzx", "prefix": "", '
+        '"suffix": ""} -->\n\n'
+        "**AB:** Two.\n"), encoding="utf-8")
+    assert main(["--root", str(example_latex_project), "threads",
+                 "--target", "reviewer/method"]) == 0
+    lines = [line for line in capsys.readouterr().out.split("\n") if line.startswith("    at ")]
+    assert lines == ["    at chapters/method.tex:4-6",
+                     "    at chapters/method.tex:11  (best guess)",
+                     "    at chapters/method.tex:4-51  (text not found)"]
 
 
 def test_a_malformed_anchor_never_breaks_the_listing(example_latex_project):
@@ -226,7 +256,8 @@ def test_a_malformed_anchor_never_breaks_the_listing(example_latex_project):
     ctx = load_context(example_latex_project)
     threads = ctx.threads.list_threads(targets=["reviewer/method"])["threads"]
     assert [t["source"] for t in threads] == [
-        {"path": "chapters/method.tex", "line_start": 4, "line_end": 6}, None, None]
+        {"path": "chapters/method.tex", "line_start": 4, "line_end": 6, "status": "exact"},
+        None, None]
     assert threads[1]["anchor"] == {"pid": "method-p1", "quote": 5}   # shown as written
     assert len(ctx.threads.list_threads()["threads"]) == 3
     root = str(example_latex_project)
@@ -237,17 +268,23 @@ def test_a_malformed_anchor_never_breaks_the_listing(example_latex_project):
 def test_source_location_for_every_kind_of_anchor(example_latex_project):
     module = load_context(example_latex_project).module("reviewer")
     caption = {"path": "chapters/method.tex", "line_start": 11, "line_end": 11}
-    assert module.source_location("method", {"pid": "method-p2", "quote": ""}) == caption
+    whole = {"path": "chapters/method.tex", "line_start": 4, "line_end": 51}
+    # An old whole-block anchor is placed by its pid: a best guess.
+    assert module.source_location("method", {"pid": "method-p2", "quote": ""}) == \
+        dict(caption, status="approximate")
     moved = {"pid": "method-p9", "quote": "Map of the camera sites", "prefix": "",
              "suffix": ""}
-    assert module.source_location("method", moved) == caption
+    assert module.source_location("method", moved) == dict(caption, status="exact")
+    snapshot = module.item("method")["blocks"][1]["text"]
+    by_text = {"pid": "method-p9", "quote": "", "snapshot": snapshot}
+    assert module.source_location("method", by_text) == dict(caption, status="block")
+    # Found nowhere: the whole item, never the block its pid happens to name now.
     orphan = {"pid": "method-p2", "quote": "no such words", "prefix": "", "suffix": ""}
-    assert module.source_location("method", orphan) == caption
-    assert module.source_location("method", None) == {"path": "chapters/method.tex",
-                                                      "line_start": 4, "line_end": 51}
+    assert module.source_location("method", orphan) == dict(whole, status="orphan")
+    assert module.source_location("method", None) == dict(whole, status=None)
     # A stub item has no lines, but its file says where it should be written.
     assert module.source_location("discussion", None) == {
-        "path": "chapters/discussion.tex", "line_start": None, "line_end": None}
+        "path": "chapters/discussion.tex", "line_start": None, "line_end": None, "status": None}
 
 
 def test_whole_item_source_never_mixes_files(example_latex_project):
@@ -268,16 +305,17 @@ def test_whole_item_source_never_mixes_files(example_latex_project):
         {"path": "chapters/intro-a.tex", "line_start": 3, "line_end": 4},
         {"path": "chapters/intro-b.tex", "line_start": 21, "line_end": 22}]
     assert module.source_location("intro", None) == {
-        "path": "chapters/intro.tex", "line_start": None, "line_end": None}
+        "path": "chapters/intro.tex", "line_start": None, "line_end": None, "status": None}
     # A pid still finds its own block in whichever file holds it.
     assert module.source_location("intro", {"pid": "intro-p3", "quote": ""}) == {
-        "path": "chapters/intro-b.tex", "line_start": 21, "line_end": 22}
+        "path": "chapters/intro-b.tex", "line_start": 21, "line_end": 22,
+        "status": "approximate"}
 
 
-def test_markdown_items_give_their_file_only(example_project):
+def test_markdown_items_give_their_block_lines(example_project):
     module = load_context(example_project).module("reviewer")
     assert module.source_location("02", {"pid": "02-p1", "quote": ""}) == {
-        "path": "docs/02-methods.md", "line_start": None, "line_end": None}
+        "path": "docs/02-methods.md", "line_start": 3, "line_end": 3, "status": "approximate"}
 
 
 def test_figures_module_order_and_no_strict_misses(example_latex_project):

@@ -15,6 +15,20 @@ from .references import resolve_references
 MODULE_KEYS = ("reader", "meta", "threads", "figure_roots")
 
 
+def _mark_shared(blocks) -> None:
+    """Set `shared: true` on every block (as served) whose source lines overlap another
+    block's in the same file."""
+    spans = sorted((s["path"], s["line_start"], s["line_end"], k)
+                   for k, b in enumerate(blocks)
+                   if (s := b.get("source")) and isinstance(s.get("line_start"), int)
+                   and isinstance(s.get("line_end"), int))
+    for i, (path, _start, end, k) in enumerate(spans):
+        for other_path, other_start, _end, other in spans[i + 1:]:
+            if other_path != path or other_start > end:
+                break
+            blocks[k]["shared"] = blocks[other]["shared"] = True
+
+
 def _stem(path: Path) -> str:
     """A file's resolved path without its extension: x.pdf and its x.png sibling are one
     figure."""
@@ -131,6 +145,7 @@ class ReviewerModule(Module):
         blocks, figures = [], []
         if loaded is not None:
             blocks = [self._block_json(b) for b in loaded.blocks]
+            _mark_shared(blocks)
             first_ref = {}
             for b in loaded.blocks:
                 for ref in b.figure_refs:
@@ -257,11 +272,12 @@ class ReviewerModule(Module):
 
     # -- source locations -----------------------------------------------------------------
     def source_location(self, item_id: str, anchor) -> dict | None:
-        """Where a thread on reviewer/<item_id> points in the sources: the block
-        its anchor resolves to now, else the block its pid names, else the whole item (its file
-        and the item's first and last lines in it). Markdown blocks carry no lines yet, so a
-        markdown item gives its file alone. `anchor` is a thread anchor as the thread service's
-        `clean_anchor` returns it, or None. None for an item with no document."""
+        """Where a thread on reviewer/<item_id> points in the sources, and how sure that is:
+        {path, line_start, line_end, status}. The block its anchor resolves to now, with the
+        resolution's status (a best guess is "approximate"); the whole item (its file and the
+        item's first and last lines in it) for an anchor found nowhere ("orphan") and for a
+        thread without an anchor (status null). `anchor` is a thread anchor as the thread
+        service's `clean_anchor` returns it, or None. None for an item with no document."""
         locate = self.source_locators([item_id]).get(item_id)
         return locate(anchor) if locate is not None else None
 
@@ -276,11 +292,12 @@ class ReviewerModule(Module):
         return {item_id: self._locator(doc) for item_id, doc in documents.items()}
 
     def _locator(self, doc):
-        """locate(anchor) -> {path, line_start, line_end} for one document, loaded here once.
-        The whole item is its own file with the first and last lines of its blocks in that
-        file; with no such block (a stub, a markdown document, an item whose text all comes
-        from the files it inputs) it is that file with null lines, never one file's name with
-        another file's lines."""
+        """locate(anchor) -> {path, line_start, line_end, status} for one document, loaded here
+        once. The whole item is its own file with the first and last lines of its blocks in
+        that file; with no such block (a stub, a document whose blocks could not be placed, an
+        item whose text all comes from the files it inputs) it is that file with null lines,
+        never one file's name with another file's lines. A block the reader gives no source
+        stands for the whole item."""
         path = self._rel(doc.source)
         blocks = self.reader.load(doc).blocks
         lined = {b.pid: source for b in blocks
@@ -290,16 +307,16 @@ class ReviewerModule(Module):
         whole = {"path": path,
                  "line_start": min(s["line_start"] for s in own) if own else None,
                  "line_end": max(s["line_end"] for s in own) if own else None}
-        if not lined:         # the reader gives no lines: no anchor needs resolving
-            return lambda anchor: dict(whole)
         texts = [(b.pid, b.text) for b in blocks]
 
         def locate(anchor):
             anchor = anchor or {}
-            pid = anchor.get("pid")
-            if anchor.get("quote"):
-                pid = resolve_anchor(anchor, texts).pid or pid
-            return dict(lined.get(pid, whole))
+            if not (anchor.get("pid") or anchor.get("quote")):
+                return dict(whole, status=None)
+            res = resolve_anchor(anchor, texts)
+            if res.pid is None:
+                return dict(whole, status="orphan")
+            return dict(lined.get(res.pid, whole), status=res.status)
         return locate
 
     def home_card(self) -> dict:
@@ -343,8 +360,20 @@ class ReviewerModule(Module):
                                     f"manifest Final is {final['root']}:{final['path']}")
         return problems
 
+    def _line_problems(self) -> list:
+        """Blocks the reader gives a file but could not place in it."""
+        problems = []
+        for _item_id, doc, _meta in self._catalog():
+            loaded = self.reader.load(doc) if doc else None
+            for b in (getattr(loaded, "blocks", None) or []):
+                source = getattr(b, "source", None)
+                if source is not None and source.get("line_start") is None:
+                    problems.append(f"{source['path']}: block {b.pid} has no source lines")
+        return problems
+
     def check(self) -> list:
         problems = list(self.reader.check())
+        problems.extend(self._line_problems())
         problems.extend(self._figure_problems())
         problems.extend(self._reference_problems())
         if self.meta_reader is not None:

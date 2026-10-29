@@ -1,19 +1,31 @@
 #!/usr/bin/env python
-"""One review round, played on a sandbox copy of a project.
+"""Review rounds, played on a sandbox copy of a project.
 
-    python tests/browser/revision_round.py DIR [--seed N] [--threads N]
+    python tests/browser/revision_round.py DIR [--seed N] [--threads N] [--rounds N]
 
-As the reviewer it starts threads spread over the reviewer's items (a third of them on whole
-paragraphs, the rest on quoted spans); as the agent it edits the sources (a paragraph inserted
-near the start of every item with a thread, one word changed in about half of the quoted
-spans, one paragraph without a thread deleted) and replies to every thread. Comments and
-replies go through the CLI's own commands; the sources are edited the way an agent would, in
-the files themselves.
+Round 1, as the reviewer, starts threads spread over the reviewer's items (a third of them on
+whole paragraphs, the rest on quoted spans). Then, as the agent, it edits the sources:
+- a paragraph inserted near the start of every item with a thread;
+- one word changed inside about half of the quoted spans;
+- one quoted thread's paragraph mostly rewritten;
+- one whole-paragraph thread's paragraph deleted, and one paragraph without a thread;
+and it replies to every thread. Each later round inserts another paragraph per item, changes a
+word outside the quote of every thread still in place, and replies again, so its edits start
+from the text the earlier replies refreshed into each anchor's `seen`.
 
-It writes DIR/round.json: per thread, the block it was made on and the text of the block it
-should point at after the round, for a check that threads follow their text. The same seed gives the
-same round. It edits documents, so it refuses a directory without a `.lectern-sandbox` marker:
-never run it on a real project.
+Comments and replies go through the CLI's own commands; the sources are edited the way an agent
+would, in the files themselves.
+
+It writes DIR/round.json: per thread, the block it was made on, what should become of it
+(`expect`) and the text of the block it should end on (`after`):
+- `follows`: placed confidently on `after`;
+- `changed`: a word of the quote changed, so the thread is "changed" on `after`;
+- `rewritten`: its paragraph mostly rewritten; "changed" or a best guess on `after`, or found
+  nowhere, but never on another block;
+- `unplaced`: its paragraph deleted (`after` is null); never placed confidently.
+
+The same seed gives the same rounds. It edits documents, so it refuses a directory without a
+`.lectern-sandbox` marker: never run it on a real project.
 """
 from __future__ import annotations
 
@@ -33,8 +45,9 @@ MARKER = ".lectern-sandbox"
 REPLACEMENT = "revised"
 INSERTED = ("Added in a revision round: this paragraph moves every later paragraph down by "
             "one.")
+# Invented words for a rewrite: no document holds them, so they share no word pair with any.
+REWRITE_WORDS = ("zorbel", "quintak", "maverel", "plinbrook", "sarvette", "ombrelt", "trisken")
 MIN_LENGTH = 60
-PLAIN = re.compile(r"[A-Za-z0-9 ,.;:()'-]{30}")
 WORD = re.compile(r"\b[A-Za-z]{5,}\b")
 NOT_PROSE = ("#", "|", "-", "*", ">", "<", "!", "`", "    ", "\t")
 
@@ -60,43 +73,15 @@ class SourceFile:
         text = path.read_bytes().decode("utf-8")
         self.newline = "\r\n" if "\r\n" in text else "\n"
         self.lines = text.replace("\r\n", "\n").split("\n")
-        self.text = "\n".join(self.lines)
-
-    def line_of(self, offset: int) -> int:
-        return self.text.count("\n", 0, offset)
 
     def write(self) -> None:
         self.path.write_bytes(self.newline.join(self.lines).encode("utf-8"))
 
 
-def _markdown_span(text: str, src: SourceFile):
-    """(first, last) 0-based lines of the paragraph holding a 30-character plain run of
-    `text` that occurs exactly once in the file, or None."""
-    for m in PLAIN.finditer(text):
-        if src.text.count(m.group(0)) != 1:
-            continue
-        first = last = src.line_of(src.text.index(m.group(0)))
-        while first > 0 and src.lines[first - 1].strip():
-            first -= 1
-        while last + 1 < len(src.lines) and src.lines[last + 1].strip():
-            last += 1
-        if any(src.lines[i].startswith(NOT_PROSE) for i in range(first, last + 1)):
-            return None
-        return first, last
-    return None
-
-
 def _candidates(project: Path, module, item_ids) -> tuple:
-    """({item id: [candidate]} in document order, {path: SourceFile}). A candidate is a plain paragraph long enough
-    to quote, with the lines that hold it in its source file."""
+    """({item id: [candidate]} in document order, {path: SourceFile}). A candidate is a plain
+    paragraph long enough to quote, with the source lines that hold it and no other block."""
     items = {i: module.item(i) for i in item_ids}
-    shared = {}       # LaTeX: (path, line) -> how many blocks cover it
-    for item in items.values():
-        for b in item["blocks"]:
-            s = b.get("source")
-            if s and s.get("line_start"):
-                for n in range(s["line_start"], s["line_end"] + 1):
-                    shared[(s["path"], n)] = shared.get((s["path"], n), 0) + 1
     files, out = {}, {}
     for item_id, item in items.items():
         if item["stub"] or not item["source"]:
@@ -106,35 +91,42 @@ def _candidates(project: Path, module, item_ids) -> tuple:
             if b["tag"] != "p" or b.get("in_figure") or len(b["text"]) < MIN_LENGTH:
                 continue
             s = b.get("source")
-            path = s["path"] if s and s.get("line_start") else item["source"]
-            src = files.setdefault(path, SourceFile(project / path))
-            if s and s.get("line_start"):
-                lines = range(s["line_start"], s["line_end"] + 1)
-                if any(shared[(path, n)] > 1 for n in lines):
-                    continue
-                span = (s["line_start"] - 1, s["line_end"] - 1)
-            else:
-                span = _markdown_span(b["text"], src)
-                if span is None:
-                    continue
+            if not s or not s.get("line_start") or b.get("shared"):
+                continue
+            src = files.setdefault(s["path"], SourceFile(project / s["path"]))
+            if s["path"].endswith(".md") and any(
+                    src.lines[i].startswith(NOT_PROSE)
+                    for i in range(s["line_start"] - 1, s["line_end"])):
+                continue      # markdown markup the word edits could break
             found.append({"address": item["address"], "pid": b["pid"], "text": b["text"],
-                          "path": path, "span": span})
+                          "path": s["path"], "span": (s["line_start"] - 1, s["line_end"] - 1)})
         if found:
             out[item_id] = found
     return out, files
 
 
-def _changeable_word(cand: dict, src: SourceFile):
-    """A word that occurs once in the block's text and once in its source lines, or None."""
+def _unique_words(cand: dict, src: SourceFile, outside=None) -> list:
+    """The words (as matches in the block's text) that occur once in its text and once in its
+    source lines, so that each can be replaced in both alike; `outside` excludes the words
+    overlapping that [start, end) of the text."""
     lines = "\n".join(src.lines[cand["span"][0]:cand["span"][1] + 1])
+    out = []
     for m in WORD.finditer(cand["text"]):
         word = m.group(0)
-        if word == REPLACEMENT:
+        if word == REPLACEMENT or word in REWRITE_WORDS:
             continue
-        pattern = re.compile(r"\b%s\b" % re.escape(word))
+        if outside and m.start() < outside[1] and outside[0] < m.end():
+            continue
+        pattern = _word(word)
         if len(pattern.findall(cand["text"])) == 1 and len(pattern.findall(lines)) == 1:
-            return m
-    return None
+            out.append(m)
+    return out
+
+
+def _word(word: str) -> re.Pattern:
+    """`word` as a whole word, never the name of a control sequence (`\\word`), which would
+    render something else once changed."""
+    return re.compile(r"(?<![\\\w])%s\b" % re.escape(word))
 
 
 def _quote_around(text: str, start: int, end: int):
@@ -152,6 +144,13 @@ def _quote_around(text: str, start: int, end: int):
     return None
 
 
+def _replace(text: str, swaps) -> str:
+    """`text` with each (word, new) of `swaps` replaced once, as whole words."""
+    for word, new in swaps:
+        text = _word(word).sub(new, text, count=1)
+    return text
+
+
 def _plan(cands: dict, files: dict, n: int, rng: random.Random) -> tuple:
     pools = {item_id: rng.sample(found, len(found)) for item_id, found in cands.items()}
     order = list(cands)
@@ -163,36 +162,60 @@ def _plan(cands: dict, files: dict, n: int, rng: random.Random) -> tuple:
             continue
         cand = pools[item_id].pop()
         src = files[cand["path"]]
-        thread = dict(cand, quote="", word=None)
+        thread = dict(cand, quote="", swaps=[], expect="follows")
         if len(threads) % 3 != 2:
-            word = _changeable_word(cand, src) if q % 2 == 0 else None
-            if word is not None:
-                quote = _quote_around(cand["text"], word.start(), word.end())
-                thread.update(quote=quote, word=word.group(0) if quote else None)
+            words = _unique_words(cand, src) if q % 2 == 0 else []
+            if words:
+                quote = _quote_around(cand["text"], words[0].start(), words[0].end())
+                if quote:
+                    thread.update(quote=quote, swaps=[(words[0].group(0), REPLACEMENT)],
+                                  expect="changed")
             if not thread["quote"]:
-                words = [m.span() for m in re.finditer(r"\S+", cand["text"])]
-                a, b = words[rng.randrange(len(words) // 2)]
+                spans = [m.span() for m in re.finditer(r"\S+", cand["text"])]
+                a, b = spans[rng.randrange(len(spans) // 2)]
                 thread["quote"] = _quote_around(cand["text"], a, b) or ""
             q += 1
         threads.append(thread)
-    used = {t["pid"] for t in threads}
     inserted = []
     for item_id, found in cands.items():
         if any(t["address"] == found[0]["address"] for t in threads):
             inserted.append(found[0])
+    anchors = {c["pid"] for c in inserted}
+    # One quoted thread left as it was gets its paragraph mostly rewritten: every other word
+    # that can be replaced alike in text and source, and always one inside the quote.
+    for t in threads:
+        if not (t["quote"] and t["expect"] == "follows" and t["pid"] not in anchors):
+            continue
+        words = _unique_words(t, files[t["path"]])
+        start = t["text"].index(t["quote"])
+        inside = [m for m in words if m.start() < start + len(t["quote"]) and start < m.end()]
+        chosen = sorted(set(words[::2]) | set(inside[:1]), key=lambda m: m.start())
+        if inside and len(chosen) >= 4:
+            t["swaps"] = [(m.group(0), REWRITE_WORDS[i % len(REWRITE_WORDS)])
+                          for i, m in enumerate(chosen)]
+            t["expect"] = "rewritten"
+            break
+    # One whole-paragraph thread loses its paragraph.
+    for t in threads:
+        if not t["quote"] and t["pid"] not in anchors:
+            t["expect"] = "unplaced"
+            break
+    used = {t["pid"] for t in threads}
     spare = [c for found in cands.values() for c in found
-             if c["pid"] not in used and c not in inserted]
+             if c["pid"] not in used and c["pid"] not in anchors]
     deleted = [rng.choice(spare)] if spare else []
+    deleted += [t for t in threads if t["expect"] == "unplaced"]
     return threads, inserted, deleted
 
 
-def _edit(files: dict, threads: list, inserted: list, deleted: list) -> None:
-    for t in threads:                              # word changes keep every line count
-        if t["word"]:
-            src = files[t["path"]]
-            a, b = t["span"]
-            block = "\n".join(src.lines[a:b + 1])
-            block = re.sub(r"\b%s\b" % re.escape(t["word"]), REPLACEMENT, block, count=1)
+def _edit(files: dict, edits: list, inserted: list, deleted: list) -> None:
+    """Word swaps first (they keep every line count), then insertions and deletions from the
+    bottom of each file up."""
+    for e in edits:
+        if e["swaps"]:
+            src = files[e["path"]]
+            a, b = e["span"]
+            block = _replace("\n".join(src.lines[a:b + 1]), e["swaps"])
             src.lines[a:b + 1] = block.split("\n")
     moves = [(c["path"], c["span"][0], 1, c) for c in inserted]
     moves += [(c["path"], c["span"][0], 0, c) for c in deleted]
@@ -209,7 +232,55 @@ def _edit(files: dict, threads: list, inserted: list, deleted: list) -> None:
         src.write()
 
 
-def run_round(project: Path, seed: int = 1, threads: int = 12) -> dict:
+def _reply_text(n: int, swaps) -> str:
+    if not swaps:
+        return f"Revision round {n}: no change here; paragraphs above it moved."
+    if len(swaps) == 1:
+        return f"Revision round {n}: changed “{swaps[0][0]}” to “{swaps[0][1]}” here."
+    return f"Revision round {n}: rewrote most of this paragraph."
+
+
+def _later_round(project: Path, n: int, threads: list, agent: str) -> dict:
+    """Round n > 1: a paragraph inserted per item, a word outside the quote changed in every
+    thread still in place, and a reply to each."""
+    module = load_context(project).module("reviewer")
+    cands, files = _candidates(project, module, module.item_ids())
+    by_text = {}
+    for found in cands.values():
+        for c in found:
+            by_text.setdefault((c["address"], c["text"]), []).append(c)
+    edits = []
+    for t in threads:
+        here = by_text.get((t["address"], t["after"]), [])
+        if t["expect"] not in ("follows", "changed") or len(here) != 1:
+            t["round_swaps"] = []
+            continue
+        cand = here[0]
+        quote_at = None
+        if t["quote"] and t["quote"] in cand["text"]:
+            start = cand["text"].index(t["quote"])
+            quote_at = (start, start + len(t["quote"]))
+        elif t["expect"] == "changed":
+            changed = _replace(t["quote"], t["swaps"])
+            if changed in cand["text"]:
+                start = cand["text"].index(changed)
+                quote_at = (start, start + len(changed))
+        words = _unique_words(cand, files[cand["path"]], outside=quote_at)
+        t["round_swaps"] = [(words[0].group(0), REPLACEMENT)] if words else []
+        edits.append(dict(cand, swaps=t["round_swaps"]))
+    addresses = {t["address"] for t in threads}
+    inserted = [found[0] for found in cands.values() if found[0]["address"] in addresses]
+    _edit(files, edits, inserted, [])
+    for t in threads:
+        if t["round_swaps"]:
+            t["after"] = _replace(t["after"], t["round_swaps"])
+        _cli(project, "reply", t["thread_id"], "--as", agent, "--text",
+             _reply_text(n, t["round_swaps"]))
+    return {"round": n, "inserted": [c["address"] for c in inserted],
+            "changed": [t["thread_id"] for t in threads if t["round_swaps"]]}
+
+
+def run_round(project: Path, seed: int = 1, threads: int = 12, rounds: int = 1) -> dict:
     project = Path(project)
     if not (project / MARKER).is_file():
         raise SandboxError(f"{project} has no {MARKER} marker; the revision round edits "
@@ -232,20 +303,20 @@ def run_round(project: Path, seed: int = 1, threads: int = 12) -> dict:
         t["thread_id"] = json.loads(_cli(project, *args))["thread_id"]
     _edit(files, chosen, inserted, deleted)
     for t in chosen:
-        text = (f"Revision round: changed “{t['word']}” to “{REPLACEMENT}” here." if t["word"]
-                else "Revision round: no change here; paragraphs above it moved.")
-        _cli(project, "reply", t["thread_id"], "--as", agents[0], "--text", text)
-
-    def after(t):
-        if not t["word"]:
-            return t["text"]
-        return re.sub(r"\b%s\b" % re.escape(t["word"]), REPLACEMENT, t["text"], count=1)
+        t["after"] = None if t["expect"] == "unplaced" else _replace(t["text"], t["swaps"])
+        _cli(project, "reply", t["thread_id"], "--as", agents[0], "--text",
+             _reply_text(1, t["swaps"]))
+    record = [{"round": 1, "inserted": [c["address"] for c in inserted],
+               "changed": [t["thread_id"] for t in chosen if t["swaps"]]}]
+    for n in range(2, rounds + 1):
+        record.append(_later_round(project, n, chosen, agents[0]))
 
     result = {
         "seed": seed,
+        "rounds": record,
         "threads": [{"thread_id": t["thread_id"], "address": t["address"], "pid": t["pid"],
-                     "quote": t["quote"], "before": t["text"], "after": after(t),
-                     "changed": bool(t["word"])} for t in chosen],
+                     "quote": t["quote"], "before": t["text"], "after": t["after"],
+                     "expect": t["expect"]} for t in chosen],
         "inserted": [{"address": c["address"], "before_pid": c["pid"]} for c in inserted],
         "deleted": [{"address": c["address"], "pid": c["pid"], "text": c["text"]}
                     for c in deleted],
@@ -260,16 +331,21 @@ def main(argv=None) -> int:
     parser.add_argument("dir", help="a sandbox copy of a project (holding .lectern-sandbox)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--threads", type=int, default=12)
+    parser.add_argument("--rounds", type=int, default=1)
     args = parser.parse_args(argv)
     try:
-        result = run_round(Path(args.dir), seed=args.seed, threads=args.threads)
+        result = run_round(Path(args.dir), seed=args.seed, threads=args.threads,
+                           rounds=args.rounds)
     except SandboxError as exc:
         print(f"revision round: {exc}", file=sys.stderr)
         return 2
-    changed = sum(t["changed"] for t in result["threads"])
-    print(f"{len(result['threads'])} threads ({changed} with a changed word); a paragraph "
-          f"inserted in {len(result['inserted'])} item(s), {len(result['deleted'])} deleted; "
-          f"wrote {Path(args.dir) / 'round.json'}")
+    counts = {}
+    for t in result["threads"]:
+        counts[t["expect"]] = counts.get(t["expect"], 0) + 1
+    print(f"{len(result['threads'])} threads ("
+          + ", ".join(f"{v} {k}" for k, v in sorted(counts.items()))
+          + f") over {len(result['rounds'])} round(s); {len(result['deleted'])} paragraph(s) "
+          f"deleted; wrote {Path(args.dir) / 'round.json'}")
     return 0
 
 

@@ -1,17 +1,25 @@
-/* Quote + context anchors: a mirror of lectern/threads/anchors.py. Change one, change the
-   other; tests/test_anchor_parity.py runs both over the same fixtures.
+/* Quote + context anchors that follow their text through revisions: a mirror of
+   lectern/threads/anchors.py, whose docstring has the rule. Change one, change the other;
+   tests/test_anchor_parity.py runs both over the same fixtures.
 
-   Resolution.status is one of six values:
-     "block"      - empty-quote (paragraph-level) comment; the named pid's block, no span.
-     "exact"      - the quote occurs exactly once in the named block.
-     "context"    - it occurs more than once there; prefix/suffix picked the occurrence.
-     "normalized" - not found verbatim, found after collapsing whitespace runs.
-     "section"    - not (uniquely) found in the named block; found elsewhere in the document by
-                    a context-scored search across every block, with one best-scoring block.
-     "orphan"     - not found anywhere, or the best cross-block score is tied across more than
-                    one distinct block (at any score, zero included): never guess. */
+   Resolution.status is one of seven values:
+     "exact"       - the quote occurs once in the block found.
+     "context"     - it occurs there more than once; prefix/suffix picked the occurrence.
+     "normalized"  - found there after collapsing whitespace runs.
+     "block"       - a whole-block anchor; its block found confidently. No span.
+     "changed"     - the block found confidently, but the quoted words were edited. No span.
+     "approximate" - a best guess. No span.
+     "orphan"      - nothing similar enough anywhere.
+
+   Scores are integer ratios [numerator, denominator], compared by cross-multiplication. */
 
 export const CONTEXT = 32;
+export const HIGH = [1, 2];
+export const LOW = [1, 5];
+export const MARGIN = [1, 10];
+export const CONTEXT_AGREE = 16;
+export const QUOTE_ALONE = 24;
+export const SPAN_STATUSES = ["exact", "context", "normalized"];
 
 /* One explicit whitespace class, shared verbatim (character-for-character) with the
    _WS_CHARS in threads/anchors.py's _normalize(). Python's str.isspace() and JS's \s
@@ -20,6 +28,7 @@ export const CONTEXT = 32;
    image -- so neither builtin can be used directly if the two normalisers are to agree
    on every input (tests/test_anchor_parity.py). */
 const WS_RE = /[\t\n\x0b\x0c\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const WS_RUN = new RegExp(WS_RE.source + "+");
 
 function isHighSurrogate(code) { return code >= 0xd800 && code <= 0xdbff; }
 function isLowSurrogate(code) { return code >= 0xdc00 && code <= 0xdfff; }
@@ -112,56 +121,149 @@ function findNormalized(text, quote) {
   return { start: n.map[i], end: n.map[Math.min(i + q.length, n.map.length - 1)] };
 }
 
-export function resolveAnchor(anchor, blocks) {
-  const quote = (anchor && anchor.quote) || "";
-  const pid = anchor && anchor.pid;
-  const prefix = (anchor && anchor.prefix) || "";
-  const suffix = (anchor && anchor.suffix) || "";
-  const byPid = Object.create(null);
-  blocks.forEach((b) => { byPid[b.pid] = b.text; });
+/* Word bigrams, "" standing for the start and the end (anchors.py features()). Cached by
+   text: a page resolves every thread of an item against the same blocks. */
+const featureCache = new Map();
 
-  if (!quote) {
-    return (pid in byPid)
-      ? { pid: pid, start: 0, end: 0, status: "block" }
-      : { pid: null, start: 0, end: 0, status: "orphan" };
+export function features(text) {
+  let f = featureCache.get(text);
+  if (f) return f;
+  const seq = [""].concat(text.split(WS_RUN).filter(Boolean), [""]);
+  f = new Set();
+  for (let i = 0; i + 1 < seq.length; i++) f.add(seq[i] + " " + seq[i + 1]);
+  if (featureCache.size >= 4096) featureCache.clear();
+  featureCache.set(text, f);
+  return f;
+}
+
+function sharedSize(a, b) {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  let n = 0;
+  small.forEach((x) => { if (large.has(x)) n++; });
+  return n;
+}
+
+export function similarity(a, b) {
+  const shared = sharedSize(a, b);
+  return [shared, a.size + b.size - shared];
+}
+
+export function containment(fragment, block) {
+  return [sharedSize(fragment, block), fragment.size];
+}
+
+function ge(p, q) { return p[0] * q[1] >= q[0] * p[1]; }
+
+function ahead(p, q, margin) {
+  return (p[0] * q[1] - q[0] * p[1]) * margin[1] >= margin[0] * p[1] * q[1];
+}
+
+/* anchors.py _choose(): {pid, best, confident} over [{pid, score}] in block order. */
+function choose(scored, pid) {
+  let best = scored[0];
+  for (let i = 1; i < scored.length; i++) if (!ge(best.score, scored[i].score)) best = scored[i];
+  const near = scored.filter((s) => !ahead(best.score, s.score, MARGIN));
+  const byPid = near.find((s) => s.pid === pid) || null;
+  const chosen = near.length === 1 || !byPid ? best : byPid;
+  const confident = ge(best.score, HIGH) && (near.length === 1 || byPid !== null);
+  return { pid: chosen.pid, best: best.score, confident: confident };
+}
+
+function inBlock(text, quote, prefix, suffix) {
+  const hits = allOccurrences(text, quote);
+  if (hits.length === 1) return { start: hits[0], end: hits[0] + quote.length, status: "exact" };
+  if (hits.length > 1) {
+    const i = bestByContext(text, hits, quote, prefix, suffix);
+    return { start: i, end: i + quote.length, status: "context" };
   }
+  const norm = findNormalized(text, quote);
+  return norm ? { start: norm.start, end: norm.end, status: "normalized" } : null;
+}
 
-  const text = byPid[pid];
-  if (text !== undefined) {
-    const hits = allOccurrences(text, quote);
-    if (hits.length === 1) return { pid: pid, start: hits[0], end: hits[0] + quote.length, status: "exact" };
-    if (hits.length > 1) {
-      const i = bestByContext(text, hits, quote, prefix, suffix);
-      return { pid: pid, start: i, end: i + quote.length, status: "context" };
-    }
-    const norm = findNormalized(text, quote);
-    if (norm) return { pid: pid, start: norm.start, end: norm.end, status: "normalized" };
-  }
-
-  /* Score every candidate span in every block globally: a first-block-wins search would let an
-     exact quote with the wrong context beat a perfect-context match later on. */
+/* anchors.py _by_quote(): the quote placed by itself, or null. */
+function byQuote(quote, prefix, suffix, pid, blocks) {
   const candidates = [];
   blocks.forEach((b) => {
     const hits = allOccurrences(b.text, quote);
-    if (hits.length) {
-      hits.forEach((i) => {
-        const end = i + quote.length;
-        candidates.push({ pid: b.pid, start: i, end: end, score: scoreAt(b.text, i, end, prefix, suffix) });
-      });
-    } else {
+    hits.forEach((i) => {
+      const end = i + quote.length;
+      candidates.push({ pid: b.pid, start: i, end: end,
+                        score: scoreAt(b.text, i, end, prefix, suffix), normalized: false });
+    });
+    if (!hits.length) {
       const nn = findNormalized(b.text, quote);
       if (nn) candidates.push({ pid: b.pid, start: nn.start, end: nn.end,
-                                score: scoreAt(b.text, nn.start, nn.end, prefix, suffix) });
+                                score: scoreAt(b.text, nn.start, nn.end, prefix, suffix),
+                                normalized: true });
     }
   });
-  if (candidates.length) {
-    const bestScore = candidates.reduce((m, c) => Math.max(m, c.score), -Infinity);
-    const best = candidates.filter((c) => c.score === bestScore);
-    const distinct = new Set(best.map((c) => c.pid));
-    if (distinct.size > 1) return { pid: null, start: 0, end: 0, status: "orphan" };
-    return { pid: best[0].pid, start: best[0].start, end: best[0].end, status: "section" };
+  if (!candidates.length) return null;
+  const bestScore = candidates.reduce((m, c) => Math.max(m, c.score), -Infinity);
+  const agrees = 2 * bestScore >= Math.min(2 * CONTEXT_AGREE, prefix.length + suffix.length);
+  if (!agrees && !(quote.length >= QUOTE_ALONE && candidates.length === 1)) return null;
+  const best = candidates.filter((c) => c.score === bestScore);
+  const tied = [...new Set(best.map((c) => c.pid))];
+  if (tied.length > 1 && !tied.includes(pid)) return null;
+  const bpid = tied.length === 1 ? tied[0] : pid;
+  const c = best.find((x) => x.pid === bpid);
+  const status = c.normalized ? "normalized"
+    : candidates.filter((x) => x.pid === bpid).length === 1 ? "exact" : "context";
+  return { pid: bpid, start: c.start, end: c.end, status: status };
+}
+
+export function resolveAnchor(anchor, blocks) {
+  anchor = anchor || {};
+  const quote = anchor.quote || "";
+  const pid = anchor.pid;
+  const prefix = anchor.prefix || "";
+  const suffix = anchor.suffix || "";
+  const texts = new Map(blocks.map((b) => [b.pid, b.text]));
+  const refs = ["seen", "snapshot"].filter((k) => typeof anchor[k] === "string")
+    .map((k) => features(anchor[k]));
+  let scored = [];
+  if (refs.length && blocks.length) {
+    scored = blocks.map((b) => {
+      const scores = refs.map((r) => similarity(r, features(b.text)));
+      return { pid: b.pid,
+               score: scores.length === 1 || ge(scores[0], scores[1]) ? scores[0] : scores[1] };
+    });
+    const c = choose(scored, pid);
+    if (c.confident) {
+      if (!quote) return { pid: c.pid, start: 0, end: 0, status: "block" };
+      const found = inBlock(texts.get(c.pid), quote, prefix, suffix);
+      if (found) return { pid: c.pid, start: found.start, end: found.end, status: found.status };
+      return byQuote(quote, prefix, suffix, pid, blocks) ||
+        { pid: c.pid, start: 0, end: 0, status: "changed" };
+    }
+  } else if (quote && blocks.length) {
+    const fragment = features(prefix + quote + suffix);
+    scored = blocks.map((b) => ({ pid: b.pid, score: containment(fragment, features(b.text)) }));
   }
+  if (quote) {
+    const placed = byQuote(quote, prefix, suffix, pid, blocks);
+    if (placed) return placed;
+  }
+  if (scored.length) {
+    const c = choose(scored, pid);
+    if (ge(c.best, LOW)) return { pid: c.pid, start: 0, end: 0, status: "approximate" };
+    return { pid: null, start: 0, end: 0, status: "orphan" };
+  }
+  if (!quote && texts.has(pid)) return { pid: pid, start: 0, end: 0, status: "approximate" };
   return { pid: null, start: 0, end: 0, status: "orphan" };
+}
+
+/* Where an anchor's quote stands in `text` (a snapshot or last-seen text): {start, end}, its
+   prefix and suffix picking among several occurrences, or null. The page's own helper (no
+   Python mirror): it places a changed quote before mapping it through the diff. */
+export function quoteIn(text, anchor) {
+  const quote = (anchor && anchor.quote) || "";
+  if (!quote || typeof text !== "string") return null;
+  const hits = allOccurrences(text, quote);
+  if (hits.length) {
+    const i = bestByContext(text, hits, quote, anchor.prefix || "", anchor.suffix || "");
+    return { start: i, end: i + quote.length };
+  }
+  return findNormalized(text, quote);
 }
 
 /* ------------------------------------------------ document order for the thread panel */
@@ -181,12 +283,14 @@ export const NO_POSITION = Object.freeze([Infinity, 0]);
 
 /* A card's place in document order: [paragraph ordinal, char offset]. `res` is
    resolveAnchor()'s result, or null when no resolution ran. A painted span keys on where it
-   resolved; an orphan, block or unresolved anchor keys on its pid hint at -1 (ahead of span
-   comments in the same paragraph); with nothing known it goes last. */
+   resolved; a block found without a span on that block at -1 (ahead of span comments in the
+   same paragraph); an orphan or unresolved anchor on its pid hint at -1; with nothing known it
+   goes last. */
 export function threadSortKey(res, anchor) {
-  if (res && res.pid && res.status !== "orphan" && res.status !== "block") {
+  if (res && res.pid && SPAN_STATUSES.includes(res.status)) {
     return [pidOrdinal(res.pid), res.start];
   }
+  if (res && res.pid) return [pidOrdinal(res.pid), -1];
   if (anchor && anchor.pid) return [pidOrdinal(anchor.pid), -1];
   return NO_POSITION.slice();
 }

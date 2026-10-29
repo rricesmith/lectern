@@ -12,10 +12,14 @@ what it owes as a result.
 Only the human closes a thread (Approve or Reject on the page); an agent replies and the thread
 waits on the human again.
 
-Documents are markdown or LaTeX. For LaTeX, `lectern init --format latex` points the reviewer at
-the main file; lectern renders it for review (it never compiles), numbers headings, figures,
-tables and equations (from the last compile's `.aux` when it is up to date), resolves references
-and citations, and tells an agent which source lines a comment is about.
+Comments follow their text as the documents are revised: a thread is found again by the
+paragraph's content, not its position. "Show changes" on its card shows what changed since the
+comment, and a card says so when its text was edited or can no longer be found for certain.
+
+Documents are markdown or LaTeX. Either way, lectern tells an agent which source lines a comment
+is about. For LaTeX, `lectern init --format latex` points the reviewer at the main file; lectern
+renders it for review (it never compiles), numbers headings, figures, tables and equations (from
+the last compile's `.aux` when it is up to date), and resolves references and citations.
 
 A project can also enable a `figures` module: a manifest of the project's figures (a reference
 image, candidates, and a final pick), cited from documents as `**Figure <id>**` (markdown) or by

@@ -51,6 +51,10 @@ def cmd_check(args) -> int:
     return 0
 
 
+# What a thread's location says when the text it was made on could not be found for certain.
+LOCATION_NOTES = {"approximate": "  (best guess)", "orphan": "  (text not found)"}
+
+
 def _print_threads(data: dict) -> None:
     if not data["threads"]:
         print("no threads")
@@ -65,7 +69,8 @@ def _print_threads(data: dict) -> None:
                 lines = f":{source['line_start']}"
                 if source.get("line_end") and source["line_end"] != source["line_start"]:
                     lines += f"-{source['line_end']}"
-            print(f"    at {source['path']}{lines}")
+            note = LOCATION_NOTES.get(source.get("status"), "")
+            print(f"    at {source['path']}{lines}{note}")
         if t["entries"]:
             last = t["entries"][-1]
             print(f"    {last['speaker']}: {' '.join(last['text'].split())[:100]}")

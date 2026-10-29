@@ -69,6 +69,7 @@ class Figure:
     panels: list | None = None    # [{letter, raw, caption_html}]
     search: list = field(default_factory=list)   # directories \includegraphics searches
     source: dict | None = None
+    lines: tuple | None = None    # (first, last) line index of a figure-list entry in its list
 
 
 def _slug(label: str) -> str:
@@ -100,7 +101,7 @@ def parse_figure_list(block: str) -> list:
 
     # split_lines(), not str.splitlines(): the latter also breaks on \x1c-\x1e, \x85 and
     # \u2028/\u2029, which would silently cut a caption containing one of those in two.
-    for raw in (line.rstrip("\r\n") for line in split_lines(block)):
+    for index, raw in enumerate(line.rstrip("\r\n") for line in split_lines(block)):
         stripped = raw.strip()
         if in_comment:
             if "-->" in raw:
@@ -116,40 +117,42 @@ def parse_figure_list(block: str) -> list:
             if figs:  # continuation of the previous entry
                 figs[-1].caption = (figs[-1].caption + " " + raw.strip()).strip()
                 figs[-1].raw += "\n" + raw
+                figs[-1].lines = (figs[-1].lines[0], index)
             continue
-
-        m = RE_NAMED.match(raw)
-        if m:
-            kind = "table" if m.group(1) == "Table" else "figure"
-            fid, parens, caption = m.group(2), m.group(3) or "", m.group(4)
-            paths = RE_PATH.findall(parens)
-            figs.append(Figure(uniq(fid), caption.strip(), paths, raw,
-                               kind=kind, named=kind == "figure" and not paths))
-            continue
-        m = RE_BRACKET_BOLD.match(raw)
-        if m:
-            figs.append(Figure(uniq(m.group(2)), m.group(3).strip(), RE_PATH.findall(raw), raw,
-                               kind="table" if m.group(1) == "TAB" else "figure"))
-            continue
-        m = RE_BRACKET_PLAIN.match(raw)
-        if m:
-            kind = "table" if m.group(1).lower() == "table" else "figure"
-            inner, tail = m.group(2), m.group(3)
-            parts = DASH_SEP.split(inner, maxsplit=1)
-            if len(parts) > 1:
-                label, caption = parts[0], parts[1].strip()
-            else:
-                label = parts[0]
-                caption = LEADING_DASH_RE.sub("", tail, count=1).strip()
-            figs.append(Figure(uniq(label), caption, _extract_paths(tail), raw, kind=kind))
-            continue
-        m = RE_BOLD_LABEL.match(raw)
-        if m:
-            label, caption = m.group(1), m.group(2)
-            figs.append(Figure(uniq(label), caption.strip(), RE_PATH.findall(caption), raw))
-            continue
-        figs.append(Figure(uniq(raw[:40]), raw.strip(), [], raw, parsed=False))
+        figs.append(_entry(raw, uniq))
+        figs[-1].lines = (index, index)
     return figs
+
+
+def _entry(raw: str, uniq) -> Figure:
+    """The figure-list entry starting on line `raw`, by the first syntax that matches it."""
+    m = RE_NAMED.match(raw)
+    if m:
+        kind = "table" if m.group(1) == "Table" else "figure"
+        fid, parens, caption = m.group(2), m.group(3) or "", m.group(4)
+        paths = RE_PATH.findall(parens)
+        return Figure(uniq(fid), caption.strip(), paths, raw,
+                      kind=kind, named=kind == "figure" and not paths)
+    m = RE_BRACKET_BOLD.match(raw)
+    if m:
+        return Figure(uniq(m.group(2)), m.group(3).strip(), RE_PATH.findall(raw), raw,
+                      kind="table" if m.group(1) == "TAB" else "figure")
+    m = RE_BRACKET_PLAIN.match(raw)
+    if m:
+        kind = "table" if m.group(1).lower() == "table" else "figure"
+        inner, tail = m.group(2), m.group(3)
+        parts = DASH_SEP.split(inner, maxsplit=1)
+        if len(parts) > 1:
+            label, caption = parts[0], parts[1].strip()
+        else:
+            label = parts[0]
+            caption = LEADING_DASH_RE.sub("", tail, count=1).strip()
+        return Figure(uniq(label), caption, _extract_paths(tail), raw, kind=kind)
+    m = RE_BOLD_LABEL.match(raw)
+    if m:
+        label, caption = m.group(1), m.group(2)
+        return Figure(uniq(label), caption.strip(), RE_PATH.findall(caption), raw)
+    return Figure(uniq(raw[:40]), raw.strip(), [], raw, parsed=False)
 
 
 def expand_braces(path: str) -> list:

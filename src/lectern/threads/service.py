@@ -13,10 +13,14 @@ from ..address import parse_address, parse_thread_id
 from ..errors import BadRequest, NotFound, check_utf8_encodable
 from ..files import relative_to_root
 from . import mdstore
-from .anchors import default_header
+from .anchors import SPAN_STATUSES, default_header, resolve
 
 COUNTERPART = {"reviewer": "agent", "agent": "reviewer"}
 STATES = ("open", "resolved", "all")
+# The longest block text an anchor stores as its snapshot or last-seen text.
+SNAPSHOT_MAX = 20_000
+# The statuses that place an anchor confidently: a reply then refreshes its last-seen text.
+CONFIDENT = SPAN_STATUSES + ("block", "changed")
 
 
 def compute_waiting_on(thread, people: dict) -> list:
@@ -35,7 +39,11 @@ def compute_waiting_on(thread, people: dict) -> list:
     return [p.key for p in people.values() if p.key != last.speaker and p.role == wanted]
 
 
-def clean_anchor(anchor):
+def clean_anchor(anchor, stored: bool = False):
+    """The anchor in its stored shape, {pid, quote, prefix, suffix, snapshot?, seen?}, or None.
+    A snapshot longer than SNAPSHOT_MAX is dropped: the anchor then resolves as one made
+    without it. `seen` is kept only from a `stored` anchor (one read from a thread file): only
+    the service writes it, when a reply finds the block."""
     if anchor is None:
         return None
     if not isinstance(anchor, dict):
@@ -53,7 +61,38 @@ def clean_anchor(anchor):
         out[key] = check_utf8_encodable(value, f"anchor.{key}")
     if not pid and not out["quote"]:
         return None
+    for key in ("snapshot", "seen") if stored else ("snapshot",):
+        value = anchor.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise BadRequest(f"anchor.{key}: must be a string")
+        if len(value) <= SNAPSHOT_MAX:
+            out[key] = check_utf8_encodable(value, f"anchor.{key}")
     return out
+
+
+def refreshed(anchor, blocks):
+    """`anchor` (as stored) with `pid` and `seen` brought up to date, when it resolves
+    confidently among `blocks` ([(pid, text)]) and either changed; else None, to leave it as it
+    is. `seen` is dropped when the block's text equals the snapshot again, or is too long to
+    store. Every other field is kept as written."""
+    try:
+        clean = clean_anchor(anchor, stored=True)
+    except BadRequest:
+        return None
+    if clean is None or not blocks:
+        return None
+    res = resolve(clean, blocks)
+    if res.status not in CONFIDENT:
+        return None
+    text = dict(blocks)[res.pid]
+    new = dict(anchor, pid=res.pid)
+    if text == clean.get("snapshot") or len(text) > SNAPSHOT_MAX:
+        new.pop("seen", None)
+    else:
+        new["seen"] = text
+    return new if new != anchor else None
 
 
 def _source(locate, anchor):
@@ -63,7 +102,7 @@ def _source(locate, anchor):
     if locate is None:
         return None
     try:
-        anchor = clean_anchor(anchor)
+        anchor = clean_anchor(anchor, stored=True)
     except BadRequest:
         return None
     return locate(anchor)
@@ -102,6 +141,13 @@ class ThreadService:
         if not module.has_item(addr.item):
             raise NotFound(f"no item {address!r}")
         return addr, module
+
+    @staticmethod
+    def _blocks(module, item_id: str) -> list:
+        """[(pid, text)] of an item's text blocks; [] for an item without them."""
+        blocks = module.item(item_id).get("blocks") or []
+        return [(b["pid"], b["text"]) for b in blocks
+                if isinstance(b.get("pid"), str) and isinstance(b.get("text"), str)]
 
     def _thread_json(self, thread, address: str, index: int, rel: str, sha: str) -> dict:
         prefix = "a" if thread.archived else ""
@@ -225,6 +271,12 @@ class ThreadService:
         if not isinstance(sha, str):
             raise BadRequest('sha: required (use "" when the thread file does not exist yet)')
         anchor = clean_anchor(anchor)
+        if anchor is not None and "snapshot" not in anchor and anchor["pid"]:
+            # A caller that sends no snapshot (the CLI, a script) gets the block's text now,
+            # when that block still holds what the anchor quotes.
+            block = dict(self._blocks(module, addr.item)).get(anchor["pid"])
+            if block is not None and anchor["quote"] in block and len(block) <= SNAPSHOT_MAX:
+                anchor["snapshot"] = block
         if not header:
             header = default_header(anchor)
         mdstore.check_header(header)
@@ -271,8 +323,18 @@ class ThreadService:
         path = module.thread_store().live_path(tid.address.item)
         if path is None:
             raise NotFound(f"no thread file for {tid.address}")
-        new_sha = safewrite.update(
-            path, sha,
-            lambda current: mdstore.append_entry(current, tid.index, body=text, author=author,
-                                                 speakers=self.speakers, verdict=verdict))
+        blocks = self._blocks(module, tid.address.item)
+
+        def transform(current: str) -> str:
+            # The reply also brings the thread's anchor up to date with the text it finds now,
+            # in the same write, so the next round of edits starts from there.
+            threads = mdstore.parse(current, self.speakers).threads
+            if blocks and 0 <= tid.index < len(threads) and threads[tid.index].anchor:
+                new = refreshed(threads[tid.index].anchor, blocks)
+                if new is not None:
+                    current = mdstore.set_anchor(current, tid.index, new)
+            return mdstore.append_entry(current, tid.index, body=text, author=author,
+                                        speakers=self.speakers, verdict=verdict)
+
+        new_sha = safewrite.update(path, sha, transform)
         return {"thread_id": str(tid), "sha": new_sha, "file": self._rel(path)}

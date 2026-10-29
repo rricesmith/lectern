@@ -32,6 +32,9 @@ Every comment is a thread in a markdown file (see "Where things live"):
   thread then waits on the reviewer. Never begin a reply with `APPROVED`, `REJECTED` or
   `RESOLVED`: {{name}} refuses it.
 - Write only as yourself (`--as {{agent}}`), never as the reviewer.
+- An anchor may also carry `snapshot` (the paragraph's text when the comment was made) and
+  `seen` (its text when a reply last found it). {{name}} writes both: a reply refreshes `seen`
+  in the same write. Leave them alone when editing a thread file by hand.
 - A `[pending …]` entry is a placeholder: whoever wrote it owes the next entry, and their
   reply replaces it.
 - A thread waits on the reviewer after an agent entry, and on the agents after a reviewer
@@ -47,9 +50,12 @@ Every comment is a thread in a markdown file (see "Where things live"):
   could have shifted.
 - {{name}} never edits documents. When a thread asks for a change, make it in the document
   yourself, then reply in the thread saying what changed.
-- `{{name}} threads --json` gives each reviewer thread a `source`: the file and, where the
-  reader knows them, the lines its anchor points at now. Look there: the quoted text is what
-  the page shows, which can differ from the source (rendered references, math, escapes).
+- `{{name}} threads --json` gives each reviewer thread a `source`: the file and lines its
+  anchor points at now (`{{name}} threads` prints them as `at <file>:<lines>`). Look there: the
+  quoted text is what the page shows, which can differ from the source (rendered references,
+  math, escapes). `source.status` says how sure the location is. `approximate` ("best guess")
+  means the paragraph changed too much to be certain: read around it. `orphan` ("text not
+  found") gives the whole document. `changed` means the commented words were edited.
 - A `*.md.lock` file next to a thread file is transient (created and removed around each
   write); projects may add `*.md.lock` to `.gitignore`.
 

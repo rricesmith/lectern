@@ -1,46 +1,57 @@
-"""Quote + context anchors.
+"""Quote + context anchors that follow their text through revisions.
 
-An anchor is {pid, quote, prefix, suffix}. `pid` is a HINT, not the source of
-truth: paragraphs get renumbered whenever edits insert or reorder prose, so
-resolution falls back to a document-wide search before giving up. The failure
-mode is a visible "orphaned" thread, never a comment silently attached to the
-wrong sentence.
+An anchor is {pid, quote, prefix, suffix, snapshot?, seen?}: the block it was made on, the quoted
+span ("" for the whole block) with up to CONTEXT characters on either side, the block's text when
+the comment was made (`snapshot`), and its text when a reply last found it (`seen`). Blocks are
+renumbered whenever edits insert or delete prose, so the pid is only a hint: resolution finds the
+block by its content and uses the pid to break ties. The failure mode is a thread marked as a best
+guess or as not found, never a comment silently attached to the wrong paragraph.
 
-Resolution.status is one of six values, and web/anchors.js mirrors these
-spellings exactly:
-    "block"      - paragraph-level comment (no quote); resolved to the pid's
-                   block as a whole, no span. Nothing was matched against
-                   text, so this is never confused with a real span match.
-    "exact"      - the quote occurs exactly once in the named (pid) block.
-    "context"    - the quote occurs more than once in the named block;
-                   prefix/suffix context picked the right occurrence.
-    "normalized" - the quote wasn't found verbatim in the named block, but
-                   was found after collapsing whitespace runs.
-    "section"    - not found (or not uniquely placeable) in the named block;
-                   found elsewhere in the document via a context-scored
-                   search across every block, with a single best-scoring
-                   block.
-    "orphan"     - not found anywhere, OR the cross-block search's best
-                   score is tied across more than one DISTINCT BLOCK (at
-                   ANY score, including zero). That is the one orphan rule
-                   for step 4: ambiguity is about which BLOCK is right, so
-                   a tie confined to one block (multiple offsets in the
-                   same block scoring equally) is not ambiguous -- the
-                   block is right and only the offset is uncertain -- but a
-                   tie that spans two or more blocks means the search
-                   cannot tell which sentence the comment belongs to, and
-                   must say so rather than guess.
+Resolution, in three steps:
+
+1. **By similarity.** An anchor with a `seen` or `snapshot` scores every block by its similarity
+   to the better of the two (shared word bigrams over all word bigrams). The best block is chosen
+   confidently when it reaches HIGH and is MARGIN ahead of every other block, or when the pid's
+   block is among those within MARGIN of the best. The quote is then looked for in that block
+   only; when it is gone, it may still be placed elsewhere by step 2 (a sentence moved to another
+   paragraph), and otherwise the status is "changed".
+2. **By the quote.** The quote is looked for in every block, each occurrence scored by how much of
+   the prefix and suffix it reproduces. The best is placed confidently when its context agrees
+   (at least half of it, up to CONTEXT_AGREE characters) or when a quote of QUOTE_ALONE characters
+   or more occurs once in the whole item; a tie across blocks goes to the pid's block.
+3. **A best guess.** The best block of step 1, or, for an anchor with neither text, the block
+   that contains most of its prefix + quote + suffix, scoring at least LOW. An old whole-block
+   anchor has nothing to compare: its best guess is the pid's block.
+
+Resolution.status is one of seven values, and web/anchors.js mirrors these spellings exactly:
+    "exact"       - the quote occurs once in the block found.
+    "context"     - it occurs there more than once; prefix/suffix picked the occurrence.
+    "normalized"  - found there after collapsing whitespace runs.
+    "block"       - a whole-block anchor; its block found confidently. No span.
+    "changed"     - the block found confidently, but the quoted words were edited. No span.
+    "approximate" - a best guess (step 3). No span.
+    "orphan"      - nothing similar enough anywhere.
+
+Scores are integer ratios (numerator, denominator), compared by cross-multiplication, never as
+floats, so that the two mirrors agree exactly.
 
 This module is pure. web/anchors.js mirrors it; tests/test_anchor_parity.py runs both over
 the same fixtures and requires identical results.
 """
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 import re
 
 CONTEXT = 32
+HIGH = (1, 2)
+LOW = (1, 5)
+MARGIN = (1, 10)
+CONTEXT_AGREE = 16
+QUOTE_ALONE = 24
+SPAN_STATUSES = ("exact", "context", "normalized")
 
 # One explicit whitespace class, shared verbatim (character-for-character) with the
 # `WS_RE` in web/anchors.js's normalizeText(). Python's str.isspace() and JS's \s
@@ -61,7 +72,7 @@ class Resolution:
     pid: str | None
     start: int
     end: int
-    status: str  # block | exact | context | normalized | section | orphan
+    status: str  # exact | context | normalized | block | changed | approximate | orphan
 
 
 def make_anchor(pid, block_text, start, end):
@@ -150,78 +161,139 @@ def _find_normalized(text, quote):
     return imap[i], imap[min(i + len(nquote), len(imap) - 1)]
 
 
-def resolve(anchor, blocks):
+@functools.lru_cache(maxsize=4096)
+def features(text: str) -> frozenset:
+    """The word bigrams of `text`, with "" standing for its start and its end, so that a
+    one-word text has two features and an empty one has one. Words never hold the space that
+    joins a pair, so no two pairs share a key."""
+    seq = [""] + [w for w in _WS_RE.split(text) if w] + [""]
+    return frozenset(a + " " + b for a, b in zip(seq, seq[1:]))
+
+
+def similarity(a: frozenset, b: frozenset) -> tuple:
+    """(shared, all): the Jaccard similarity of two feature sets, as a ratio."""
+    shared = len(a & b)
+    return shared, len(a) + len(b) - shared
+
+
+def containment(fragment: frozenset, block: frozenset) -> tuple:
+    """(shared, the fragment's own): how much of a fragment a block holds, as a ratio."""
+    return len(fragment & block), len(fragment)
+
+
+def _ge(p, q) -> bool:
+    """p >= q, for ratios with positive denominators."""
+    return p[0] * q[1] >= q[0] * p[1]
+
+
+def _ahead(p, q, margin) -> bool:
+    """p - q >= margin."""
+    return (p[0] * q[1] - q[0] * p[1]) * margin[1] >= margin[0] * p[1] * q[1]
+
+
+def _choose(scored, pid):
+    """(chosen pid, best score, confident) over `scored`, [(pid, ratio)] in block order. The
+    best is the first block with the highest score. Among the blocks within MARGIN of it, the
+    pid's block is chosen when it is one of them; the choice is confident when the best reaches
+    HIGH and either no other block is that close or the pid broke the tie."""
+    best = scored[0]
+    for s in scored[1:]:
+        if not _ge(best[1], s[1]):
+            best = s
+    near = [s for s in scored if not _ahead(best[1], s[1], MARGIN)]
+    by_pid = next((s for s in near if s[0] == pid), None)
+    chosen = best if len(near) == 1 or by_pid is None else by_pid
+    confident = _ge(best[1], HIGH) and (len(near) == 1 or by_pid is not None)
+    return chosen[0], best[1], confident
+
+
+def _in_block(text, quote, prefix, suffix):
+    """(start, end, status) of the quote in one block's text, or None."""
+    hits = _all_occurrences(text, quote)
+    if len(hits) == 1:
+        return hits[0], hits[0] + len(quote), "exact"
+    if len(hits) > 1:
+        i = _best_by_context(text, hits, quote, prefix, suffix)
+        return i, i + len(quote), "context"
+    found = _find_normalized(text, quote)
+    if found:
+        return found[0], found[1], "normalized"
+    return None
+
+
+def _by_quote(quote, prefix, suffix, pid, blocks):
+    """The quote placed by itself (step 2), or None when it cannot be placed confidently.
+    Every occurrence in every block (the whitespace-normalized match in a block with none
+    verbatim) is scored by its context; the best is accepted when that context agrees, or when
+    a long quote occurs once in the whole item. A tie across blocks goes to the pid's block."""
+    candidates = []  # (bpid, start, end, score, normalized)
+    for bpid, text in blocks:
+        hits = _all_occurrences(text, quote)
+        for i in hits:
+            end = i + len(quote)
+            candidates.append((bpid, i, end, _score_at(text, i, end, prefix, suffix), False))
+        if not hits:
+            found = _find_normalized(text, quote)
+            if found:
+                candidates.append((bpid, found[0], found[1],
+                                   _score_at(text, found[0], found[1], prefix, suffix), True))
+    if not candidates:
+        return None
+    best_score = max(c[3] for c in candidates)
+    agrees = 2 * best_score >= min(2 * CONTEXT_AGREE, len(prefix) + len(suffix))
+    if not agrees and not (len(quote) >= QUOTE_ALONE and len(candidates) == 1):
+        return None
+    best = [c for c in candidates if c[3] == best_score]
+    tied = list(dict.fromkeys(c[0] for c in best))
+    if len(tied) > 1 and pid not in tied:
+        return None
+    bpid = tied[0] if len(tied) == 1 else pid
+    c = next(c for c in best if c[0] == bpid)
+    if c[4]:
+        status = "normalized"
+    else:
+        status = "exact" if sum(1 for x in candidates if x[0] == bpid) == 1 else "context"
+    return Resolution(bpid, c[1], c[2], status)
+
+
+def resolve(anchor, blocks) -> Resolution:
+    """Where `anchor` points among `blocks`, [(pid, text)] in document order (module
+    docstring)."""
     quote = anchor.get("quote") or ""
     pid = anchor.get("pid")
-    prefix = anchor.get("prefix", "")
-    suffix = anchor.get("suffix", "")
-    by_pid = dict(blocks)
-
-    if not quote:
-        # Paragraph-level comment: no span, just the block. Nothing was
-        # matched against text, so this must not be reported as "exact" --
-        # a caller needs to be able to tell the two apart.
-        if pid in by_pid:
-            return Resolution(pid, 0, 0, "block")
-        return Resolution(None, 0, 0, "orphan")
-
-    # 1 + 2: exact match in the named block, context-disambiguated.
-    text = by_pid.get(pid)
-    if text is not None:
-        hits = _all_occurrences(text, quote)
-        if len(hits) == 1:
-            return Resolution(pid, hits[0], hits[0] + len(quote), "exact")
-        if len(hits) > 1:
-            i = _best_by_context(text, hits, quote, prefix, suffix)
-            return Resolution(pid, i, i + len(quote), "context")
-
-        # 3: whitespace-normalized retry in the named block.
-        found = _find_normalized(text, quote)
-        if found:
-            return Resolution(pid, found[0], found[1], "normalized")
-
-    # 4: section-wide search, scored GLOBALLY across every block. A
-    # block-first "return on the first block containing the quote" would
-    # let an exact-quote-but-wrong-context match in an earlier block beat a
-    # perfect context match in a later one -- exactly the silent
-    # mis-attachment this module exists to prevent. So: gather every
-    # candidate span from every block (each exact occurrence, or the
-    # normalized match if a block has no exact ones), score each with the
-    # same prefix/suffix measure used in-block, and take the single best.
-    candidates = []  # (bpid, start, end, score)
-    for bpid, btext in blocks:
-        hits = _all_occurrences(btext, quote)
-        if hits:
-            for i in hits:
-                end = i + len(quote)
-                candidates.append(
-                    (bpid, i, end, _score_at(btext, i, end, prefix, suffix)))
-        else:
-            found = _find_normalized(btext, quote)
+    prefix = anchor.get("prefix") or ""
+    suffix = anchor.get("suffix") or ""
+    texts = dict(blocks)
+    refs = [features(anchor[k]) for k in ("seen", "snapshot") if isinstance(anchor.get(k), str)]
+    scored = []
+    if refs and blocks:
+        for bpid, text in blocks:
+            scores = [similarity(r, features(text)) for r in refs]
+            scored.append((bpid, scores[0] if len(scores) == 1 or _ge(scores[0], scores[1])
+                           else scores[1]))
+        chosen, _best, confident = _choose(scored, pid)
+        if confident:
+            if not quote:
+                return Resolution(chosen, 0, 0, "block")
+            found = _in_block(texts[chosen], quote, prefix, suffix)
             if found:
-                start, end = found
-                candidates.append(
-                    (bpid, start, end,
-                     _score_at(btext, start, end, prefix, suffix)))
-
-    if candidates:
-        best_score = max(c[3] for c in candidates)
-        best_candidates = [c for c in candidates if c[3] == best_score]
-        distinct_at_best = {c[0] for c in best_candidates}
-        if len(distinct_at_best) > 1:
-            # More than one DISTINCT BLOCK ties for the best score -- at
-            # ANY score, zero or not. A same-score tie confined to a
-            # single block is not ambiguous (the block is right, only the
-            # offset is uncertain -- same as in-block _best_by_context);
-            # but a tie spanning multiple blocks means the search cannot
-            # tell which sentence the comment belongs to. Don't guess --
-            # orphan instead of silently attaching to the wrong sentence
-            # (or, worse, to whichever block happened to sort first).
-            return Resolution(None, 0, 0, "orphan")
-        best = best_candidates[0]
-        return Resolution(best[0], best[1], best[2], "section")
-
-    # 5: orphan.
+                return Resolution(chosen, *found)
+            return _by_quote(quote, prefix, suffix, pid, blocks) or \
+                Resolution(chosen, 0, 0, "changed")
+    elif quote and blocks:
+        fragment = features(prefix + quote + suffix)
+        scored = [(bpid, containment(fragment, features(text))) for bpid, text in blocks]
+    if quote:
+        placed = _by_quote(quote, prefix, suffix, pid, blocks)
+        if placed:
+            return placed
+    if scored:
+        chosen, best, _confident = _choose(scored, pid)
+        if _ge(best, LOW):
+            return Resolution(chosen, 0, 0, "approximate")
+        return Resolution(None, 0, 0, "orphan")
+    if not quote and pid in texts:
+        return Resolution(pid, 0, 0, "approximate")
     return Resolution(None, 0, 0, "orphan")
 
 

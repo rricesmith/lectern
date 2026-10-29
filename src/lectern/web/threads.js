@@ -7,7 +7,8 @@
    browser's scroll-element-into-view call (which scrolls every ancestor, the window
    included), and nothing scrolls on its own while reading. Cards whose highlight is visible get an in-view marker. */
 import { toast } from "./api.js";
-import { NO_POSITION, blockLabel, compareSortKeys, defaultHeader } from "./anchors.js";
+import { NO_POSITION, blockLabel, compareSortKeys, defaultHeader, quoteIn } from "./anchors.js";
+import { diff, render as renderDiff } from "./diff.js";
 
 /* The scrollTop that centres targetRect in a scroll container; both rects viewport-relative
    {top, height}. A target taller than the container is top-aligned. Clamped at 0; the browser
@@ -44,14 +45,29 @@ export function scrollToCenter(el) {
 const flashTimers = new WeakMap();
 
 /* Restart the flash animation (remove, force reflow, add). The class outlives the 1.2 s
-   animation by a small margin. */
-export function flash(el) {
+   animation by a small margin. `extra`, a class flashed with it ("best-guess": the target is
+   only the best guess at where a thread's text went), lasts as long. */
+export function flash(el, extra) {
   if (!el) return;
-  el.classList.remove("flash");
+  el.classList.remove("flash", "best-guess");
   void el.offsetWidth;
   el.classList.add("flash");
+  if (extra) el.classList.add(extra);
   clearTimeout(flashTimers.get(el));
-  flashTimers.set(el, setTimeout(() => el.classList.remove("flash"), 1300));
+  flashTimers.set(el, setTimeout(() => el.classList.remove("flash", "best-guess"), 1300));
+}
+
+/* What a card says, after its header, about where its text went: null when it was found. */
+export function cardNote(status, anchor) {
+  if (status === "orphan") {
+    return "text not found" + (anchor.pid ? " (was in " + blockLabel(anchor.pid) + ")" : "");
+  }
+  if (status === "approximate") {
+    return typeof anchor.snapshot === "string" || typeof anchor.seen === "string"
+      ? "text changed, best guess" : "placed by paragraph number";
+  }
+  if (status === "changed") return "commented text was edited";
+  return null;
 }
 
 function byThreadId(id) {
@@ -281,25 +297,82 @@ export class ThreadPanel {
     }
   }
 
-  /* Paint a quoted thread's highlight and record its document-order key. Paragraph-level
-     and legacy threads paint nothing and sort by their pid hint. */
+  /* Locate an anchored thread: paint its highlight (dashed when the commented words were
+     edited), say on the card when its text could not be found for certain, offer "Show
+     changes" when its block's text differs from the snapshot, and record its document-order
+     key (the block it resolves to). Threads without an anchor sort last. */
   attach(card, thread) {
     const anchor = thread.anchor || {};
     let loc = null;
-    if (anchor.quote) {
-      if (anchor.pid) card.dataset.wasIn = blockLabel(anchor.pid);
+    if (anchor.quote || anchor.pid) {
       loc = this.view.locate ? this.view.locate(anchor, thread.address) : null;
-      if (loc && loc.status === "orphan") card.classList.add("orphan");
-      if (loc && loc.range) this.paint(loc.range, card);
+      const status = loc ? loc.status : null;
+      const note = cardNote(status, anchor);
+      if (note) {
+        // On the header too, which shows it after its text (theme.css): the header's own text
+        // stays the thread's header, which restoring an unsent reply matches on.
+        card.dataset.note = note;
+        card.querySelector(".thread-head").dataset.note = note;
+      }
+      if (status === "orphan") card.classList.add("orphan");
+      if (status === "approximate") card.classList.add("best-guess");
+      if (loc && loc.range) this.paint(loc.range, card, status === "changed");
+      if (loc && typeof anchor.snapshot === "string" && typeof loc.text === "string" &&
+          loc.text !== anchor.snapshot) {
+        this.offerChanges(card, anchor, loc.text, status === "approximate");
+      }
     }
     this.keys.set(card, this.view.orderKey ? this.view.orderKey(thread, loc)
                                            : NO_POSITION.slice());
   }
 
-  paint(range, card) {
+  /* A "Show changes" toggle under the card's header, opening the block's text as a word diff
+     from the snapshot to now, the commented passage underlined. */
+  offerChanges(card, anchor, current, bestGuess) {
+    const row = document.createElement("div");
+    row.className = "thread-changes";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "show-changes";
+    toggle.textContent = "Show changes";
+    toggle.setAttribute("aria-expanded", "false");
+    row.appendChild(toggle);
+    let panel = null;
+    toggle.addEventListener("click", () => {
+      if (panel) {
+        panel.remove();
+        panel = null;
+      } else {
+        panel = document.createElement("div");
+        panel.className = "changes";
+        const legend = document.createElement("div");
+        legend.className = "changes-legend";
+        const del = document.createElement("del");
+        del.className = "diff-del";
+        del.textContent = "removed";
+        const ins = document.createElement("ins");
+        ins.className = "diff-ins";
+        ins.textContent = "added";
+        legend.append(del, " ", ins, " since the comment" +
+                      (bestGuess ? ", against the best guess" : ""));
+        const body = document.createElement("div");
+        body.className = "changes-text";
+        const at = quoteIn(anchor.snapshot, anchor);
+        body.appendChild(renderDiff(diff(anchor.snapshot, current),
+                                    { mark: at ? [at.start, at.end] : null }));
+        panel.append(legend, body);
+        row.appendChild(panel);
+      }
+      toggle.textContent = panel ? "Hide changes" : "Show changes";
+      toggle.setAttribute("aria-expanded", panel ? "true" : "false");
+    });
+    card.querySelector(".thread-head").after(row);
+  }
+
+  paint(range, card, dashed) {
     const span = document.createElement("span");
     const closed = card.classList.contains("resolved") || card.classList.contains("archived");
-    span.className = "hl" + (closed ? " resolved" : "");
+    span.className = "hl" + (closed ? " resolved" : "") + (dashed ? " changed" : "");
     span.dataset.threadId = card.dataset.threadId;
     try { range.surroundContents(span); }
     catch (e) { span.appendChild(range.extractContents()); range.insertNode(span); }
@@ -397,7 +470,7 @@ export class ThreadPanel {
     const loc = this.view && this.view.locate ? this.view.locate(anchor, address) : null;
     if (!loc || !loc.target) return;
     scrollToCenter(loc.target);
-    flash(loc.target);
+    flash(loc.target, loc.status === "approximate" ? "best-guess" : null);
     if (primary) primary.focus({ preventScroll: true });
   }
 

@@ -11,7 +11,7 @@
      (d) clicking a card in a collapsed item expands it and scrolls
      (e) the in-view marker follows the document, the panel stays put
      (f) a new comment opens in document order, focused and visible
-     (j) an orphan card click scrolls to its pid hint
+     (j) an orphan card says so, and a click goes to the item head
      (k) a paragraph-level card click scrolls to its paragraph
      (l) clicking a resolved highlight reveals its card
      (m) a drag-selection over a highlight does not move the panel; a plain click does
@@ -64,6 +64,13 @@
      (8a) every kind of reference on the page (LaTeX: heading, item, figure, equation, table;
           markdown patterns: item, figure) scrolls to its target and flashes it; one into a
           collapsed item expands it (both formats; skipped where the page has no reference)
+     (9a) after two revision rounds, on a second copy, every thread points where its
+          expectation says (example projects only)
+     (9b) no highlight sits in a block other than its thread's own
+     (9c) Show changes on a changed thread shows the replacement inserted
+     (9d) a best-guess card click flashes its candidate with the dashed outline
+     (9e) an orphan card click goes to the item head
+     (9f) each thread's source lines are those of the block it should end on
      (g) under 760 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -78,7 +85,7 @@ if (typeof WebSocket === 'undefined') {
   process.exit(2);
 }
 
-const [url, outDir, primary, secondary, projectDir] = process.argv.slice(2);
+const [url, outDir, primary, secondary, projectDir, roundUrl, roundFile] = process.argv.slice(2);
 if (!url || !outDir || !primary || !secondary || !projectDir) {
   console.error('usage: node check.js <url> <screenshot-dir> <primary-item> <secondary-item> ' +
     '<project-dir>');
@@ -461,17 +468,19 @@ const CHECKS = [
     return { ok: btnShown && btnNearSel && inOrder && focused && visible && cancelled, detail };
   })()`, null],
 
-  ['(j) an orphan card click scrolls to its pid hint', `(async () => {
+  ['(j) an orphan card says so, and a click goes to the item head', `(async () => {
     const { doc, sleep, visibleIn, group } = __rc; __rc.reset(); await sleep(200);
     const card = group(${P}).querySelector('.thread.orphan');
     if (!card) return { ok: false, detail: 'no orphan card in the fixture' };
-    const target = document.querySelector('[data-pid="' + ${P} + '-p5"]');
-    if (!target) return { ok: false, detail: 'no element for the orphan pid hint' };
+    const target = document.querySelector(
+      'section.doc-item[data-address="reviewer/' + ${P} + '"] .item-head');
+    if (!target) return { ok: false, detail: 'no item head' };
+    const note = card.dataset.note || '';
     card.querySelector('.thread-head').click(); await sleep(450);
     const flashed = target.classList.contains('flash');
     await sleep(900);
-    const detail = { flashed, visible: visibleIn(doc, target) };
-    return { ok: flashed && detail.visible, detail };
+    const detail = { note, flashed, visible: visibleIn(doc, target) };
+    return { ok: note.startsWith('text not found') && flashed && detail.visible, detail };
   })()`, null],
 
   ['(k) a paragraph-level card click scrolls to its paragraph', `(async () => {
@@ -2040,11 +2049,116 @@ const MID_CHECK = ['(5c) between 760 and 1100 px: two columns, the contents coll
   return { ok: app === 3 && detail.collapsed && doc >= 360 && detail.splitter !== 'none', detail };
 })()`, '5c-mid.png'];
 
+/* Threads after revision rounds (tests/browser/revision_round.py), on a second copy of the
+   example project served at roundUrl. roundFile is round.json plus, per thread, the pid and
+   source of the block it should end on (expected_pid, expected_source; null for "unplaced").
+   Every card is clicked: the block that flashes (or the item head) is where the page sends the
+   reader. */
+const NOTE_CHANGED = 'commented text was edited';
+const NOTE_GUESS = 'text changed, best guess';
+
+async function checkRound(cdp, report) {
+  const round = JSON.parse(fs.readFileSync(roundFile, 'utf-8'));
+  await loadAndPrepare(cdp, () => cdp.send('Page.navigate', { url: roundUrl }));
+  const seen = await evaluate(cdp, `(async () => {
+    const { sleep, hlsOf, reset } = __rc; reset(); await sleep(300);
+    const out = [];
+    for (const t of ${JSON.stringify(round.threads)}) {
+      const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(t.thread_id) + '"]');
+      if (!card) { out.push({ id: t.thread_id, missing: true }); continue; }
+      const hls = hlsOf(card);
+      document.querySelectorAll('.flash').forEach(e => e.classList.remove('flash', 'best-guess'));
+      card.querySelector('.thread-head').click();
+      await sleep(150);
+      const flashed = document.querySelector('.doc .flash');
+      const block = flashed && flashed.closest('[data-pid]');
+      out.push({
+        id: t.thread_id, expect: t.expect, want: t.expected_pid,
+        note: card.dataset.note || null,
+        shown: getComputedStyle(card.querySelector('.thread-head'), '::after').content,
+        hlBlocks: [...new Set(hls.map(h => h.closest('[data-pid]').dataset.pid))],
+        hlChanged: hls.some(h => h.classList.contains('changed')),
+        target: block ? block.dataset.pid : (flashed && flashed.classList.contains('item-head')
+                                             ? 'head' : null),
+        guessFlash: !!(flashed && flashed.classList.contains('best-guess')),
+        changes: !!card.querySelector('.show-changes'),
+      });
+    }
+    return out;
+  })()`);
+  const judge = (s) => {
+    if (s.missing) return false;
+    if (s.expect === 'follows') return s.note === null && s.target === s.want;
+    if (s.expect === 'changed') return s.note === NOTE_CHANGED && s.target === s.want;
+    if (s.expect === 'rewritten') {
+      return ([NOTE_CHANGED, NOTE_GUESS].includes(s.note) && s.target === s.want) ||
+        (!!s.note && s.note.startsWith('text not found') && s.target === 'head');
+    }
+    return !!s.note && s.note !== NOTE_CHANGED;     // unplaced: never placed confidently
+  };
+  // A note is also what the card shows after its header.
+  const wrong = seen.filter(s => !judge(s) || (s.note && !s.shown.includes(s.note)));
+  report('(9a) after two revision rounds every thread points where its expectation says',
+         { ok: seen.length === round.threads.length && wrong.length === 0,
+           detail: { threads: seen.length, wrong } });
+  const astray = seen.filter(s => s.hlBlocks.some(pid => pid !== s.want));
+  report('(9b) no highlight sits in a block other than its thread\'s own',
+         { ok: astray.length === 0, detail: astray });
+  const guesses = seen.filter(s => s.note === NOTE_GUESS);
+  const orphans = seen.filter(s => s.note && s.note.startsWith('text not found'));
+  report('(9d) a best-guess card click flashes its candidate with the dashed outline',
+         { ok: guesses.length > 0 && guesses.every(s => s.guessFlash && s.target),
+           detail: guesses.length ? guesses : 'no best guess in this round: choose a round seed '
+                                              + 'that leaves one (run_check.py ROUND_SEEDS)' });
+  report('(9e) an orphan card click goes to the item head',
+         { ok: orphans.length > 0 && orphans.every(s => s.target === 'head'), detail: orphans });
+
+  const changed = round.threads.find(t => t.expect === 'changed');
+  const res = await evaluate(cdp, `(async () => {
+    const { sleep } = __rc;
+    const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(${JSON.stringify(changed.thread_id)}) + '"]');
+    const button = card && card.querySelector('.show-changes');
+    if (!button) return { ok: false, detail: 'no Show changes on a changed thread' };
+    button.click(); await sleep(100);
+    const panel = card.querySelector('.changes');
+    const ins = panel ? [...panel.querySelectorAll('.changes-text ins.diff-ins')].map(e => e.textContent) : [];
+    const del = panel ? [...panel.querySelectorAll('.changes-text del.diff-del')].map(e => e.textContent) : [];
+    const marked = panel ? panel.querySelectorAll('.diff-mark').length : 0;
+    const expanded = button.getAttribute('aria-expanded');
+    return { ok: !!panel && ins.some(t => t.includes(${JSON.stringify(round.replacement)})) &&
+                 del.length > 0 && marked > 0 && expanded === 'true',
+             detail: { ins, del, marked, expanded } };
+  })()`);
+  report('(9c) Show changes on a changed thread shows the replacement inserted', res);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await sleep(300);
+  await shot(cdp, '9-round.png');
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await sleep(300);
+  await shot(cdp, '9-round-dark.png');
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+
+  const sources = await evaluate(cdp, `(async () => {
+    const targets = [...new Set(${JSON.stringify(round.threads.map(t => t.address))})];
+    const data = await (await fetch('/api/threads?' + targets.map(t => 'target=' + encodeURIComponent(t)).join('&'))).json();
+    return data.threads.map(t => ({ id: t.thread_id, source: t.source }));
+  })()`);
+  const byId = new Map(sources.map(s => [s.id, s.source]));
+  const off = round.threads.filter(t => t.expected_source).filter(t => {
+    const s = byId.get(t.thread_id) || {};
+    const e = t.expected_source;
+    return t.expect !== 'rewritten' && !(s.path === e.path && s.line_start === e.line_start &&
+                                         s.line_end === e.line_end);
+  }).map(t => ({ id: t.thread_id, got: byId.get(t.thread_id), want: t.expected_source }));
+  report('(9f) each thread\'s source lines are those of the block it should end on',
+         { ok: off.length === 0, detail: off });
+}
+
 async function latexProject(cdp) {
   return evaluate(cdp, `(async () => {
     for (const s of await (await fetch('/api/reviewer/items')).json()) {
       const item = await (await fetch('/api/reviewer/items/' + encodeURIComponent(s.id))).json();
-      if (item.blocks.some(b => b.source && b.source.line_start)) return true;
+      if (item.source && item.source.endsWith('.tex')) return true;
     }
     return false;
   })()`);
@@ -2199,6 +2313,13 @@ async function checkLatex(cdp, report) {
     await checkReferences(cdp, report);
     await checkViewer(cdp, report, modules.includes('figures'));
     await checkColumns(cdp, report);
+    // Threads after revision rounds, on their own copy (the example projects only).
+    if (roundUrl) {
+      await checkRound(cdp, report);
+      await loadAndPrepare(cdp, () => cdp.send('Page.navigate', { url }));
+    } else {
+      console.log('SKIP  (9a)-(9f) revision rounds run on the example projects only');
+    }
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');
     await ensureSettled(cdp);

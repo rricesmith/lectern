@@ -284,10 +284,12 @@ def test_a_project_document_reader_without_the_optional_fields(tmp_path):
     assert rv.figure_uses() == {"ice-map": [{"address": "reviewer/shore",
                                              "title": "shore Shore", "number": 1, "order": 0,
                                              "strict": True}]}
+    # A whole-paragraph anchor without a snapshot is placed by its pid: a best guess.
     assert rv.source_location("shore", {"pid": "shore-p2", "quote": ""}) == {
-        "path": "shore.txt", "line_start": None, "line_end": None}
+        "path": "shore.txt", "line_start": None, "line_end": None, "status": "approximate"}
     ctx.threads.create("reviewer/shore", text="Which year?", author="AB", sha="",
                        anchor={"pid": "shore-p1", "quote": "came early"})
     (thread,) = ctx.threads.list_threads()["threads"]
-    assert thread["source"] == {"path": "shore.txt", "line_start": None, "line_end": None}
+    assert thread["source"] == {"path": "shore.txt", "line_start": None, "line_end": None,
+                                "status": "exact"}
     assert check_project(ctx) == []

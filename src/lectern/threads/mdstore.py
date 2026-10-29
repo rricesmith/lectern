@@ -217,6 +217,21 @@ def anchor_comment(anchor: dict) -> str:
     return f"<!-- anchor: {body} -->"
 
 
+def set_anchor(text: str, index: int, anchor: dict) -> str:
+    """`text` with thread `index`'s anchor comment replaced by `anchor`'s; every other byte of
+    the file is kept. A thread without an anchor comment is refused: there is nothing to
+    replace."""
+    tf = parse(text, [])
+    if not 0 <= index < len(tf.threads):
+        raise NotFound(f"no thread at index {index}")
+    thread = tf.threads[index]
+    m = ANCHOR_RE.search(thread.raw)
+    if m is None:
+        raise BadRequest(f"thread {index} has no anchor to replace")
+    thread.raw = thread.raw[:m.start()] + anchor_comment(anchor) + thread.raw[m.end():]
+    return tf.serialize()
+
+
 def _with_newlines(text: str, newline: str) -> str:
     return text.replace("\r\n", "\n").replace("\n", newline)
 

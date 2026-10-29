@@ -10,12 +10,15 @@ Copies a project into a temp directory -- by default the example project, whole;
 --project, its config plus the --copy paths, with every [roots] entry still pointing at the
 original project so figures resolve; with --config, that file instead of the project's own
 config (for a project that has none) -- adds synthetic anchored threads to two reviewer items,
-serves the copy on 127.0.0.1 and drives headless Edge/Chrome through check.js. Never writes to
-the original project. Needs node 22+ and Edge or Chrome (CHECK_BROWSER overrides the path).
+serves the copy on 127.0.0.1 and drives headless Edge/Chrome through check.js. For an example
+project it also serves a second copy after two revision rounds (revision_round.py), for the
+checks that threads follow their text. Never writes to the original project. Needs node 22+ and
+Edge or Chrome (CHECK_BROWSER overrides the path).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -27,15 +30,20 @@ from lectern.config import CONFIG_FILENAME, load_config
 from lectern.context import load_context
 from lectern.http.server import make_server
 from lectern.threads.anchors import make_anchor
+from revision_round import MARKER, REPLACEMENT, run_round
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE.parent / "fixtures" / "example-project"
 EXAMPLES = {"markdown": (EXAMPLE, "03", "02"),
             "latex": (HERE.parent / "fixtures" / "example-latex-project", "results", "method")}
+# The revision-round seed per example: one whose rounds leave a best guess as well as orphans,
+# changed and followed threads, so that every round check has something to check.
+ROUND_SEEDS = {"markdown": 2, "latex": 1}
 
 # Plain prose only: rendered math contributes no text in the browser.
 SAFE_QUOTE = re.compile(r"[A-Za-z0-9 ,.;:()'-]{40}")
-ORPHAN_QUOTE = "xyzzy no such text anywhere in this document xyzzy"
+# Words no document holds, so the anchor shares no word pair with any block and is an orphan.
+ORPHAN_QUOTE = "xyzzy plugh qwzx vlorp skrinth plavo dreeb xyzzy"
 
 
 def quotable(text):
@@ -86,6 +94,26 @@ def build_threads(ctx, primary, secondary):
                               verdict="approved")
 
 
+def round_copy(source: Path, dest: Path, out: Path, seed: int) -> Path:
+    """A copy of the example project after two revision rounds, and `out`, its round.json with
+    each thread's expected block added (expected_pid, expected_source: the block whose text is
+    the thread's `after`, or null)."""
+    shutil.copytree(source, dest)
+    (dest / MARKER).write_text("", encoding="utf-8")
+    result = run_round(dest, seed=seed, threads=10, rounds=2)
+    module = load_context(dest).module("reviewer")
+    blocks = {}
+    for t in result["threads"]:
+        item = t["address"].split("/")[1]
+        blocks.setdefault(item, module.item(item)["blocks"])
+        found = [b for b in blocks[item] if t["after"] is not None and b["text"] == t["after"]]
+        t["expected_pid"] = found[0]["pid"] if len(found) == 1 else None
+        t["expected_source"] = found[0]["source"] if len(found) == 1 else None
+    result["replacement"] = REPLACEMENT
+    out.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
 def copy_project(source: Path, dest: Path, paths, config=None):
     """Copy the project (or only `paths` of it) to `dest`. `config` replaces the project's own
     config file in the copy; the original is never written."""
@@ -133,25 +161,39 @@ def main(argv=None) -> int:
     args.primary = args.primary or primary
     args.secondary = args.secondary or secondary
     tmp = Path(tempfile.mkdtemp(prefix="lectern-check-"))
-    srv = None
+    servers = []
+
+    def serve(ctx):
+        srv = make_server(ctx, port=0)
+        servers.append(srv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{srv.server_address[1]}/#/reviewer"
+
     try:
         project = tmp / "project"
         roots_override = copy_project(source, project, args.copy, args.config)
         ctx = load_context(project, roots_override=roots_override)
         build_threads(ctx, args.primary, args.secondary)
-        srv = make_server(ctx, port=0)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{srv.server_address[1]}/#/reviewer"
+        url = serve(ctx)
         print(f"fixture server {url}  project {project}", flush=True)
+        # Revision rounds edit documents, so they run on a second copy, and only of an example
+        # project: never on a copy whose roots point back at a real project.
+        round_args = []
+        if args.project is None:
+            rounds = tmp / "rounds"
+            expected = round_copy(source, rounds, tmp / "round-expected.json",
+                                  ROUND_SEEDS[args.example])
+            round_args = [serve(load_context(rounds)), str(expected)]
+            print(f"round server {round_args[0]}  project {rounds}", flush=True)
         print(f"screenshots -> {args.out}", flush=True)
         # `project` is passed through so check.js can make an out-of-band edit to the SAME
         # throwaway copy the server is reading from (via thread_helper.py) -- never the
         # original project.
         return subprocess.run(["node", str(HERE / "check.js"), url, args.out,
-                               args.primary, args.secondary, str(project)],
-                              timeout=600).returncode
+                               args.primary, args.secondary, str(project), *round_args],
+                              timeout=900).returncode
     finally:
-        if srv:
+        for srv in servers:
             srv.shutdown()
             srv.server_close()
         if args.keep:

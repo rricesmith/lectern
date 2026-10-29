@@ -13,25 +13,30 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     contained resolution, `/files/` URLs), `safewrite.py`, `errors.py` (exception types carry
     their HTTP status), `status.py` (who owes what, home cards), `check.py` (`lectern check`),
     `cli.py`, `http/` (server + routes).
-  - `threads/` — thread format, anchors, markdown store, service.
+  - `threads/` — thread format, anchors (found by content: a snapshot of the block's text and its
+    last-seen text, then the quote; the pid only breaks ties), markdown store, service (a reply
+    refreshes the anchor's last-seen text).
   - `modules/` — one package per module, each with a `static/` holding its `view.js`:
-    `reviewer/` (documents, math/cite protection, figure slots, `references.py`: markdown
-    reference patterns), `reviewer/latex/` (the
+    `reviewer/` (documents, `lines.py`: each markdown block's source lines, math/cite
+    protection, figure slots, `references.py`: markdown reference patterns), `reviewer/latex/` (the
     `latex-documents` reader: `lexer.py`, `macros.py`, `mathenv.py` (display math for KaTeX),
     `convert.py` (the engine), `handlers.py` (what each command and environment does),
     `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
     `checkpoints/` (records, home card), `figures/` (manifest, image resolution).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
-  - `web/` — shell, home page, API client, thread panel, shared text layer `text.js`, anchors
-    mirror, figure slot and card renderer `figure.js`, column handles `splitter.js`, the figure
-    viewer `lightbox.js`, KaTeX glue `math.js`, theme, vendored KaTeX.
+  - `web/` — shell, home page, API client, thread panel, shared text layer `text.js` (with
+    `locateAnchor`, where a thread points on the page), anchors mirror, the word diff `diff.js`
+    ("Show changes"), figure slot and card renderer `figure.js`, column handles `splitter.js`,
+    the figure viewer `lightbox.js`, KaTeX glue `math.js`, theme, vendored KaTeX.
 - `tests/` — pytest, hermetic. `tests/fixtures/example-project/` is the generic example project;
   `tests/fixtures/example-latex-project/` is the LaTeX example project (the same invented study, as
   a report-class LaTeX project).
 - `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`),
-  and `revision_round.py`: one scripted review round (reviewer comments, agent edits and replies)
-  on a sandbox copy holding a `.lectern-sandbox` marker; it refuses any other directory.
+  and `revision_round.py`: scripted review rounds (reviewer comments, agent edits and replies;
+  `--rounds N`) on a sandbox copy holding a `.lectern-sandbox` marker; it refuses any other
+  directory. For an example project the browser check also serves a copy after two rounds and
+  checks that every thread follows its text (checks (9a)–(9f)).
 - `docs/api.md` — the HTTP API and the CLI.
 
 ## Tests
@@ -58,7 +63,8 @@ Never point a development run at an adopting project's own files.
   cross-process advisory file lock. The rename retries because `os.replace` can raise a transient
   `PermissionError` on Windows (indexer or antivirus).
 - Thread files round-trip byte-for-byte: read as bytes, decoded as UTF-8 without newline
-  translation; appended text uses the file's own newline. Split lines on `\n` only, never
+  translation; appended text uses the file's own newline. A reply may rewrite its thread's anchor
+  line (`mdstore.set_anchor`) and nothing else. Split lines on `\n` only, never
   `str.splitlines` (it also splits on `\x0c`, `\x1c`–`\x1e`, `\x85`, ` `, ` `). Every
   other file lectern writes is UTF-8 with `\n`.
 - `threads/anchors.py` and `web/anchors.js` are mirrors; change both and keep

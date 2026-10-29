@@ -206,12 +206,17 @@ def test_selection_anchoring(tmp_path):
     assert rep["anchor"]["quote"] == "the rate rises"
     assert "Then " in rep["anchor"]["prefix"]
     assert rep["key"] == [9, second]
+    # Every anchor carries the block's text as its snapshot, math excluded as everywhere.
+    assert rep["anchor"]["snapshot"] == dup
+    math_text = "Some prose right before  and prose right after."
     for name in ("math-only", "starts-in-math"):
-        assert out[name]["anchor"] == {"pid": "03-p9", "quote": "", "prefix": "", "suffix": ""}
+        assert out[name]["anchor"] == {"pid": "03-p9", "quote": "", "prefix": "", "suffix": "",
+                                       "snapshot": math_text}
         assert out[name]["key"] == [9, -1]
     spans = out["spans-math"]["anchor"]["quote"]
     assert spans == "prose right before  and prose"
     assert "m_{x}" not in spans
+    assert out["spans-math"]["anchor"]["snapshot"] == math_text
 
 
 def test_meta_link_href_safety(tmp_path):

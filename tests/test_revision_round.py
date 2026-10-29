@@ -1,4 +1,4 @@
-"""The revision round: one scripted review round on a sandbox copy."""
+"""The revision round: scripted review rounds on a sandbox copy."""
 import json
 import shutil
 import sys
@@ -30,6 +30,11 @@ def sources(project: Path) -> dict:
             and "reviews" not in p.relative_to(project).parts}
 
 
+def texts(project: Path, addresses) -> dict:
+    module = load_context(project).module("reviewer")
+    return {a: [b["text"] for b in module.item(a.split("/")[1])["blocks"]] for a in addresses}
+
+
 def test_refuses_a_directory_without_the_marker(tmp_path, capsys):
     project = sandbox(tmp_path, "markdown", marker=False)
     before = sources(project)
@@ -46,43 +51,65 @@ def test_a_round_comments_edits_and_replies(tmp_path, name):
     before_threads = {t["thread_id"] for t in ctx.threads.list_threads()["threads"]}
     before_sources = sources(project)
 
-    result = revision_round.run_round(project, seed=1, threads=6)
+    result = revision_round.run_round(project, seed=1, threads=9)
 
     assert json.loads((project / "round.json").read_text(encoding="utf-8")) == result
-    assert set(result) == {"seed", "threads", "inserted", "deleted"}
-    assert len(result["threads"]) == 6
+    assert set(result) == {"seed", "rounds", "threads", "inserted", "deleted"}
+    assert len(result["threads"]) == 9 and len(result["rounds"]) == 1
     listing = {t["thread_id"]: t for t in load_context(project).threads.list_threads()["threads"]}
     for t in result["threads"]:
-        assert set(t) == {"thread_id", "address", "pid", "quote", "before", "after", "changed"}
+        assert set(t) == {"thread_id", "address", "pid", "quote", "before", "after", "expect"}
         assert t["thread_id"] not in before_threads
-        entries = listing[t["thread_id"]]["entries"]
-        assert [e["speaker"] for e in entries] == ["AB", "AI"]
+        assert [e["speaker"] for e in listing[t["thread_id"]]["entries"]] == ["AB", "AI"]
         assert listing[t["thread_id"]]["state"] == "open"
-        if t["changed"]:
-            assert t["after"] != t["before"]
-            assert t["after"].replace(revision_round.REPLACEMENT, "") != t["after"]
-            assert t["quote"] and revision_round.REPLACEMENT not in t["quote"]
-        else:
+        if t["expect"] == "follows":
             assert t["after"] == t["before"]
-    assert any(t["changed"] for t in result["threads"])
-    assert any(not t["quote"] for t in result["threads"])
-    assert result["inserted"] and len(result["deleted"]) == 1
-    after_sources = sources(project)
-    assert after_sources != before_sources
-    module = load_context(project).module("reviewer")
-    texts = {t: [b["text"] for b in module.item(t.split("/")[1])["blocks"]]
-             for t in {x["address"] for x in result["inserted"] + result["deleted"]}}
+        elif t["expect"] == "changed":
+            assert t["quote"] and revision_round.REPLACEMENT in t["after"]
+            assert revision_round.REPLACEMENT not in t["quote"]
+        elif t["expect"] == "rewritten":
+            assert t["quote"] and t["after"] != t["before"]
+            assert any(w in t["after"] for w in revision_round.REWRITE_WORDS)
+        else:
+            assert t["expect"] == "unplaced" and not t["quote"] and t["after"] is None
+    expects = [t["expect"] for t in result["threads"]]
+    assert {"follows", "changed", "rewritten", "unplaced"} <= set(expects)
+    assert result["inserted"] and len(result["deleted"]) == 2
+    assert sources(project) != before_sources
+    now = texts(project, {t["address"] for t in result["threads"]}
+                | {x["address"] for x in result["inserted"] + result["deleted"]})
     for ins in result["inserted"]:
-        assert revision_round.INSERTED in texts[ins["address"]]
-    gone = result["deleted"][0]
-    assert gone["text"] not in texts[gone["address"]]
+        assert revision_round.INSERTED in now[ins["address"]]
+    for gone in result["deleted"]:
+        assert gone["text"] not in now[gone["address"]]
     for t in result["threads"]:
-        if t["address"] in texts:
-            assert t["after"] in texts[t["address"]]
+        if t["after"] is not None:
+            assert now[t["address"]].count(t["after"]) == 1
 
 
 @pytest.mark.parametrize("name", sorted(EXAMPLES))
-def test_the_same_seed_gives_the_same_round(tmp_path, name):
-    a = revision_round.run_round(sandbox(tmp_path / "a", name), seed=7, threads=5)
-    b = revision_round.run_round(sandbox(tmp_path / "b", name), seed=7, threads=5)
+def test_later_rounds_edit_from_the_refreshed_text(tmp_path, name):
+    project = sandbox(tmp_path, name)
+    result = revision_round.run_round(project, seed=1, threads=9, rounds=2)
+    assert [r["round"] for r in result["rounds"]] == [1, 2]
+    assert result["rounds"][1]["changed"]
+    listing = {t["thread_id"]: t for t in load_context(project).threads.list_threads()["threads"]}
+    now = texts(project, {t["address"] for t in result["threads"]})
+    for t in result["threads"]:
+        entries = listing[t["thread_id"]]["entries"]
+        assert [e["speaker"] for e in entries] == ["AB", "AI", "AI"]
+        if t["after"] is not None:
+            assert now[t["address"]].count(t["after"]) == 1
+        # Each reply found the thread's text and refreshed `seen` to it; the snapshot is still
+        # the text the comment was made on.
+        anchor = listing[t["thread_id"]]["anchor"]
+        assert anchor["snapshot"] == t["before"]
+        if t["thread_id"] in result["rounds"][1]["changed"]:
+            assert anchor["seen"] == t["after"]
+
+
+@pytest.mark.parametrize("name", sorted(EXAMPLES))
+def test_the_same_seed_gives_the_same_rounds(tmp_path, name):
+    a = revision_round.run_round(sandbox(tmp_path / "a", name), seed=7, threads=6, rounds=2)
+    b = revision_round.run_round(sandbox(tmp_path / "b", name), seed=7, threads=6, rounds=2)
     assert a == b

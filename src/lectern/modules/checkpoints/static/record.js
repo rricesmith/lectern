@@ -5,8 +5,8 @@
    chip and buttons, a done item's evidence links and a touched item's link sit outside the
    blocks, so a comment anchors to the text alone. Writes post to the checkpoint routes, then
    re-render through ctx.refresh(); a 409 shows CONFLICT_TOAST and refreshes. */
-import { NO_POSITION, pidOrdinal, resolveAnchor, threadSortKey } from "../../web/anchors.js";
-import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
+import { NO_POSITION, pidOrdinal, threadSortKey } from "../../web/anchors.js";
+import { anchorFromSelection, blockAnchor, locateAnchor, sectionBlocks } from "../../web/text.js";
 
 export const CONFLICT_TOAST = "This checkpoint changed on disk — showing the current version.";
 export const CSS_HREF = "/modules/checkpoints/view.css";
@@ -297,10 +297,8 @@ export class RecordView {
       if (ev.target.closest(".hl")) return;
       const block = ev.target.closest("[data-pid]");
       if (!block || !this.el.contains(block)) return;
-      const pid = block.dataset.pid;
-      panel.openDraft({ address: this.item.address,
-                        anchor: { pid: pid, quote: "", prefix: "", suffix: "" },
-                        key: [pidOrdinal(pid), -1] });
+      panel.openDraft({ address: this.item.address, anchor: blockAnchor(block),
+                        key: [pidOrdinal(block.dataset.pid), -1] });
     });
   }
 
@@ -317,27 +315,7 @@ export class RecordView {
 
   locate(anchor, address) {
     if (!this.el || address !== this.item.address) return null;
-    const head = this.el.querySelector(".cp-head");
-    const blocks = this.blocks();
-    const blockOf = (pid) => (pid && blocks.find((b) => b.pid === pid)) || null;
-    anchor = anchor || {};
-    if (!anchor.quote) {
-      const b = blockOf(anchor.pid);
-      return { status: anchor.pid ? (b ? "block" : "orphan") : null, res: null, range: null,
-               target: b ? b.el : head };
-    }
-    const res = resolveAnchor(anchor, blocks);
-    if (res.status === "orphan" || !res.pid) {
-      const b = blockOf(anchor.pid);
-      return { status: "orphan", res: res, range: null, target: b ? b.el : head };
-    }
-    const block = blockOf(res.pid);
-    const range = rangeFor(block.el, res.start, res.end);
-    if (!range) {
-      const b = blockOf(anchor.pid);
-      return { status: "orphan", res: null, range: null, target: b ? b.el : head };
-    }
-    return { status: res.status, res: res, range: range, target: block.el };
+    return locateAnchor(anchor, this.blocks(), this.el.querySelector(".cp-head"));
   }
 
   orderKey(thread, loc) {

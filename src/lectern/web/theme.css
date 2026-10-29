@@ -10,6 +10,7 @@
   --warn:#8a6413; --warn-bg:#faf3e2;
   --stop:#a8402c; --stop-bg:#fbeae6;
   --code-bg:#f0f2f5;
+  --diff-del-fg:#a3321f; --diff-del-bg:#fbe7e3; --diff-ins-fg:#1f6b47; --diff-ins-bg:#e3f3ea;
   --shadow:0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.05);
   --panel-w:340px;
   --sans:-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -27,6 +28,7 @@
     --warn:#d6a742; --warn-bg:#2a2210;
     --stop:#e08a8a; --stop-bg:#2e1a1a;
     --code-bg:#11161d;
+    --diff-del-fg:#f2a296; --diff-del-bg:#3a1c19; --diff-ins-fg:#86d9a8; --diff-ins-bg:#142c1e;
     --shadow:none;
   }
 }
@@ -40,6 +42,7 @@
   --warn:#d6a742; --warn-bg:#2a2210;
   --stop:#e08a8a; --stop-bg:#2e1a1a;
   --code-bg:#11161d;
+  --diff-del-fg:#f2a296; --diff-del-bg:#3a1c19; --diff-ins-fg:#86d9a8; --diff-ins-bg:#142c1e;
   --shadow:none;
 }
 
@@ -126,11 +129,35 @@ body.resizing { cursor: col-resize; user-select: none; }
 .entry[data-role="reviewer"] b { color: var(--accent); }
 .entry[data-role="agent"] b { color: var(--accent-2); }
 .waiting { font-size: 11.5px; color: var(--warn); margin-bottom: 4px; }
-.thread.orphan { border-style: dashed; }
-.thread.orphan .thread-head::after { content: " — orphaned"; color: var(--warn); font-weight: 400; }
-.thread.orphan[data-was-in] .thread-head::after {
-  content: " — orphaned, was in " attr(data-was-in); color: var(--warn); font-weight: 400;
+/* Where a thread's text went, when it is not certain (threads.js cardNote()). */
+.thread.orphan, .thread.best-guess { border-style: dashed; }
+.thread-head[data-note]::after {
+  content: " — " attr(data-note); color: var(--warn); font-weight: 400;
 }
+/* "Show changes": the block's text as a word diff from the comment to now (web/diff.js). */
+.thread-changes { margin: -2px 0 7px; }
+.thread-changes .show-changes {
+  font: inherit; font-size: 11.5px; padding: 1px 7px; cursor: pointer;
+  background: var(--panel-2); color: var(--ink-soft);
+  border: 1px solid var(--line); border-radius: 4px;
+}
+.changes {
+  margin-top: 6px; padding: 7px 9px; border: 1px solid var(--line-soft); border-radius: 5px;
+  background: var(--panel-2); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.changes-legend { font-size: 11px; color: var(--ink-dim); margin-bottom: 4px; }
+del.diff-del {
+  color: var(--diff-del-fg); background: var(--diff-del-bg); text-decoration: line-through;
+  padding: 0 1px; border-radius: 2px;
+}
+ins.diff-ins {
+  color: var(--diff-ins-fg); background: var(--diff-ins-bg); text-decoration: none;
+  padding: 0 1px; border-radius: 2px;
+}
+.diff-mark { text-decoration: underline 2px var(--accent-2); text-underline-offset: 3px; }
+del.diff-mark { text-decoration: line-through underline 2px; text-decoration-color: var(--accent-2); }
+.diff-gap { color: var(--ink-dim); }
+.thread.collapsed .thread-changes { display: none; }
 .thread.draft { border-style: dashed; border-color: var(--accent); }
 .thread.resolved, .thread.archived { opacity: .72; }
 .thread.collapsed .entry, .thread.collapsed .thread-actions { display: none; }
@@ -174,6 +201,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 .hl { background: color-mix(in srgb, var(--accent-2) 22%, transparent); border-radius: 2px; cursor: pointer; }
 .hl.resolved { background: color-mix(in srgb, var(--good) 16%, transparent); }
 .hl.focus { background: color-mix(in srgb, var(--accent-2) 42%, transparent); }
+/* The commented words were edited: where they now stand, never mistaken for an exact match. */
+.hl.changed {
+  background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+  border-bottom: 2px dashed var(--accent-2);
+}
+/* A best guess at where a thread's text went, while it flashes. */
+[data-pid].flash.best-guess { outline: 2px dashed var(--warn); outline-offset: 3px; }
 @keyframes flash-ring {
   from { outline-color: var(--accent-2); }
   to { outline-color: transparent; }

@@ -1,7 +1,7 @@
 /* The reviewer view: every reviewer item on one page -- contents on the left, the document in
    the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
-import { NO_POSITION, pidOrdinal, resolveAnchor } from "../../web/anchors.js";
-import { anchorFromSelection, rangeFor, sectionBlocks } from "../../web/text.js";
+import { NO_POSITION, SPAN_STATUSES, pidOrdinal } from "../../web/anchors.js";
+import { anchorFromSelection, blockAnchor, locateAnchor, sectionBlocks } from "../../web/text.js";
 import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, panelsSlotHtml, slotLabel,
          tableSlotHtml } from "../../web/figure.js";
 import { installTocSplitter } from "../../web/splitter.js";
@@ -308,10 +308,8 @@ const view = {
       const block = ev.target.closest(".prose [data-pid]");
       const sec = block && block.closest("section.doc-item");
       if (!block || !sec) return;
-      const pid = block.dataset.pid;
-      panel.openDraft({ address: sec.dataset.address,
-                        anchor: { pid: pid, quote: "", prefix: "", suffix: "" },
-                        key: [this.ordinal(sec.dataset.address, pid), -1] });
+      panel.openDraft({ address: sec.dataset.address, anchor: blockAnchor(block),
+                        key: [this.ordinal(sec.dataset.address, block.dataset.pid), -1] });
     });
   },
 
@@ -387,9 +385,8 @@ const view = {
     return this.blockCache.get(address);
   },
 
-  /* Where a thread's anchor points: a Range to paint for span statuses, else the element to
-     scroll to -- the pid's block for paragraph-level and orphaned anchors (the pid is a
-     hint), the item head when even that is gone or there is no anchor. */
+  /* Where a thread's anchor points (locateAnchor() in web/text.js); a figure thread points at
+     its manifest slot. */
   locate(anchor, address) {
     if (address.startsWith("figures/")) {
       const el = this.el && this.el.querySelector(
@@ -398,27 +395,7 @@ const view = {
     }
     const sec = this.section(address);
     if (!sec) return null;
-    const head = sec.querySelector(".item-head");
-    const blocks = this.blocks(address);
-    const blockOf = (pid) => (pid && blocks.find((b) => b.pid === pid)) || null;
-    anchor = anchor || {};
-    if (!anchor.quote) {
-      const b = blockOf(anchor.pid);
-      return { status: anchor.pid ? (b ? "block" : "orphan") : null, res: null, range: null,
-               target: b ? b.el : head };
-    }
-    const res = resolveAnchor(anchor, blocks);
-    if (res.status === "orphan" || !res.pid) {
-      const b = blockOf(anchor.pid);
-      return { status: "orphan", res: res, range: null, target: b ? b.el : head };
-    }
-    const block = blockOf(res.pid);
-    const range = rangeFor(block.el, res.start, res.end);
-    if (!range) {
-      const b = blockOf(anchor.pid);
-      return { status: "orphan", res: null, range: null, target: b ? b.el : head };
-    }
-    return { status: res.status, res: res, range: range, target: block.el };
+    return locateAnchor(anchor, this.blocks(address), sec.querySelector(".item-head"));
   },
 
   /* A block's place on the page: its position among the item's [data-pid] elements, so a
@@ -433,9 +410,10 @@ const view = {
   orderKey(thread, loc) {
     const res = loc ? loc.res : null;
     const anchor = thread.anchor || {};
-    if (res && res.pid && res.status !== "orphan" && res.status !== "block") {
+    if (res && res.pid && SPAN_STATUSES.includes(res.status)) {
       return [this.ordinal(thread.address, res.pid), res.start];
     }
+    if (res && res.pid) return [this.ordinal(thread.address, res.pid), -1];
     if (anchor.pid) return [this.ordinal(thread.address, anchor.pid), -1];
     return NO_POSITION.slice();
   },
