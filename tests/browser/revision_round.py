@@ -1,10 +1,13 @@
 #!/usr/bin/env python
 """Review rounds, played on a sandbox copy of a project.
 
-    python tests/browser/revision_round.py DIR [--seed N] [--threads N] [--rounds N]
+    python tests/browser/revision_round.py DIR [--seed N] [--threads N] [--rounds N] [--edits N]
 
 Round 1, as the reviewer, starts threads spread over the reviewer's items (a third of them on
-whole paragraphs, the rest on quoted spans). Then, as the agent, it edits the sources:
+whole paragraphs, the rest on quoted spans). With --edits N (the project must have editing on),
+the reviewer then edits N paragraphs as the page does, through the HTTP route of a server run in
+this process: one word changed, in turn in a paragraph that has a thread (outside its quote) and
+in one that has none. Then, as the agent, it edits the sources:
 - a paragraph inserted near the start of every item with a thread;
 - one word changed inside about half of the quoted spans;
 - one quoted thread's paragraph mostly rewritten;
@@ -16,8 +19,9 @@ from the text the earlier replies refreshed into each anchor's `seen`.
 Comments and replies go through the CLI's own commands; the sources are edited the way an agent
 would, in the files themselves.
 
-It writes DIR/round.json: per thread, the block it was made on, what should become of it
-(`expect`) and the text of the block it should end on (`after`):
+It writes DIR/round.json: per reviewer edit, its id, its block and the block's text right after
+it (`after_text`); per thread, the block it was made on, what should become of it (`expect`) and
+the text of the block it should end on (`after`):
 - `follows`: placed confidently on `after`;
 - `changed`: a word of the quote changed, so the thread is "changed" on `after`;
 - `rewritten`: its paragraph mostly rewritten; "changed" or a best guess on `after`, or found
@@ -31,18 +35,23 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import io
 import json
 import random
 import re
 import sys
+import threading
+import urllib.parse
 from pathlib import Path
 
 from lectern.cli import main as cli_main
 from lectern.context import load_context
+from lectern.http.server import make_server
 
 MARKER = ".lectern-sandbox"
 REPLACEMENT = "revised"
+EDITED = "amended"          # the word a reviewer's edit puts in
 INSERTED = ("Added in a revision round: this paragraph moves every later paragraph down by "
             "one.")
 # Invented words for a rewrite: no document holds them, so they share no word pair with any.
@@ -113,7 +122,7 @@ def _unique_words(cand: dict, src: SourceFile, outside=None) -> list:
     out = []
     for m in WORD.finditer(cand["text"]):
         word = m.group(0)
-        if word == REPLACEMENT or word in REWRITE_WORDS:
+        if word in (REPLACEMENT, EDITED) or word in REWRITE_WORDS:
             continue
         if outside and m.start() < outside[1] and outside[0] < m.end():
             continue
@@ -232,6 +241,78 @@ def _edit(files: dict, edits: list, inserted: list, deleted: list) -> None:
         src.write()
 
 
+def _call(port: int, method: str, path: str, body=None) -> dict:
+    """One JSON request to the server, as the page makes it; a failure raises."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Host": f"127.0.0.1:{port}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=data, headers=headers)
+        resp = conn.getresponse()
+        out = json.loads(resp.read().decode("utf-8") or "{}")
+    finally:
+        conn.close()
+    if resp.status != 200:
+        raise RuntimeError(f"{method} {path}: {resp.status} {out.get('error')}")
+    return out
+
+
+def _reviewer_edits(project: Path, chosen: list, cands: dict, files: dict, avoid: set,
+                    n: int, rng: random.Random) -> list:
+    """`n` edits by the reviewer through the HTTP route, in turn in a paragraph that has a
+    thread (a `follows` one without swaps, changed outside its quote) and in one that has none
+    (never in `avoid`, the paragraphs the agent's edits will move or delete). Each changes one
+    word to EDITED. `files` is read again where an edit wrote; a thread's `edited` is its
+    paragraph's text after the edit."""
+    ctx = load_context(project)
+    if not ctx.module("reviewer").editing:
+        raise SandboxError("--edits needs editing = true under [modules.reviewer] in the "
+                           "project's config")
+    used = {t["pid"] for t in chosen}
+    pools = [[t for t in chosen if t["expect"] == "follows" and not t["swaps"]
+              and t["pid"] not in avoid],
+             [c for found in cands.values() for c in found
+              if c["pid"] not in used and c["pid"] not in avoid]]
+    pools = [rng.sample(pool, len(pool)) for pool in pools]
+    srv = make_server(ctx, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    out = []
+    try:
+        while len(out) < n and any(pools):
+            pool = pools[len(out) % 2] or pools[(len(out) + 1) % 2]
+            target = pool.pop()
+            quote_at = None
+            if target.get("quote"):
+                start = target["text"].index(target["quote"])
+                quote_at = (start, start + len(target["quote"]))
+            words = _unique_words(target, files[target["path"]], outside=quote_at)
+            if not words:
+                continue
+            word = words[0].group(0)
+            item_id = target["address"].split("/")[1]
+            src = _call(port, "GET", "/api/reviewer/source?" + urllib.parse.urlencode(
+                {"item": item_id, "pid": target["pid"]}))
+            made = _call(port, "POST", "/api/reviewer/edits", {
+                "item": item_id, "pid": target["pid"], "path": src["path"],
+                "line_start": src["line_start"], "line_end": src["line_end"],
+                "before": src["text"], "after": _replace(src["text"], [(word, EDITED)])})
+            files[target["path"]] = SourceFile(project / target["path"])
+            after = _replace(target["text"], [(word, EDITED)])
+            if "thread_id" in target:
+                target["edited"] = after
+            out.append({"edit_id": made["edit_id"], "address": target["address"],
+                        "pid": target["pid"], "path": target["path"],
+                        "thread_id": target.get("thread_id"), "word": word,
+                        "after_text": after})
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    return out
+
+
 def _reply_text(n: int, swaps) -> str:
     if not swaps:
         return f"Revision round {n}: no change here; paragraphs above it moved."
@@ -280,7 +361,8 @@ def _later_round(project: Path, n: int, threads: list, agent: str) -> dict:
             "changed": [t["thread_id"] for t in threads if t["round_swaps"]]}
 
 
-def run_round(project: Path, seed: int = 1, threads: int = 12, rounds: int = 1) -> dict:
+def run_round(project: Path, seed: int = 1, threads: int = 12, rounds: int = 1,
+              edits: int = 0) -> dict:
     project = Path(project)
     if not (project / MARKER).is_file():
         raise SandboxError(f"{project} has no {MARKER} marker; the revision round edits "
@@ -301,9 +383,14 @@ def run_round(project: Path, seed: int = 1, threads: int = 12, rounds: int = 1) 
         if t["quote"]:
             args += ["--quote", t["quote"]]
         t["thread_id"] = json.loads(_cli(project, *args))["thread_id"]
+    played = []
+    if edits:
+        avoid = {c["pid"] for c in inserted + deleted}
+        played = _reviewer_edits(project, chosen, cands, files, avoid, edits, rng)
     _edit(files, chosen, inserted, deleted)
     for t in chosen:
-        t["after"] = None if t["expect"] == "unplaced" else _replace(t["text"], t["swaps"])
+        t["after"] = None if t["expect"] == "unplaced" else _replace(t.get("edited", t["text"]),
+                                                                     t["swaps"])
         _cli(project, "reply", t["thread_id"], "--as", agents[0], "--text",
              _reply_text(1, t["swaps"]))
     record = [{"round": 1, "inserted": [c["address"] for c in inserted],
@@ -320,6 +407,7 @@ def run_round(project: Path, seed: int = 1, threads: int = 12, rounds: int = 1) 
         "inserted": [{"address": c["address"], "before_pid": c["pid"]} for c in inserted],
         "deleted": [{"address": c["address"], "pid": c["pid"], "text": c["text"]}
                     for c in deleted],
+        "edits": played,
     }
     (project / "round.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8", newline="\n")
@@ -332,10 +420,12 @@ def main(argv=None) -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--threads", type=int, default=12)
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--edits", type=int, default=0,
+                        help="reviewer edits to play after the comments (needs editing on)")
     args = parser.parse_args(argv)
     try:
         result = run_round(Path(args.dir), seed=args.seed, threads=args.threads,
-                           rounds=args.rounds)
+                           rounds=args.rounds, edits=args.edits)
     except SandboxError as exc:
         print(f"revision round: {exc}", file=sys.stderr)
         return 2
@@ -344,8 +434,8 @@ def main(argv=None) -> int:
         counts[t["expect"]] = counts.get(t["expect"], 0) + 1
     print(f"{len(result['threads'])} threads ("
           + ", ".join(f"{v} {k}" for k, v in sorted(counts.items()))
-          + f") over {len(result['rounds'])} round(s); {len(result['deleted'])} paragraph(s) "
-          f"deleted; wrote {Path(args.dir) / 'round.json'}")
+          + f") over {len(result['rounds'])} round(s); {len(result['edits'])} reviewer edit(s); "
+          f"{len(result['deleted'])} paragraph(s) deleted; wrote {Path(args.dir) / 'round.json'}")
     return 0
 
 

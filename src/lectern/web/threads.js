@@ -127,6 +127,15 @@ export class ThreadPanel {
       group.appendChild(card);
       this.attach(card, thread);
     }
+    // A view's own cards (the reviewer's edit cards): {el, key, closed}, sorted with the
+    // threads; a closed card waits behind a "show <closed>" toggle, as a resolved thread does.
+    groups.forEach((group, address) => {
+      for (const c of (view.panelCards ? view.panelCards(address) : null) || []) {
+        if (c.closed) c.el.dataset.closed = c.closed;
+        group.appendChild(c.el);
+        this.keys.set(c.el, c.key || NO_POSITION.slice());
+      }
+    });
     groups.forEach((group) => { this.sortGroup(group); this.wireResolvedToggle(group); });
     this.observeInView();
     this.restoreUnsaved(targets);
@@ -391,24 +400,42 @@ export class ThreadPanel {
     cards.forEach((c) => group.appendChild(c));
   }
 
-  /* Resolved and archived cards start hidden behind one toggle per group. */
+  /* Resolved and archived cards start hidden behind one toggle per group, and a view's closed
+     cards behind one toggle per kind ("show reviewed (2)"). Each toggle names its kind in
+     data-for. */
   wireResolvedToggle(group) {
-    const hidden = [...group.querySelectorAll(":scope > .thread.resolved, :scope > .thread.archived")];
-    if (!hidden.length) return;
-    hidden.forEach((t) => { t.classList.add("collapsed"); t.hidden = true; });
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "show-resolved";
-    let shown = false;
-    const label = () => (shown ? "hide" : "show") + " resolved (" + hidden.length + ")";
-    toggle.textContent = label();
-    toggle.addEventListener("click", () => {
-      shown = !shown;
-      hidden.forEach((t) => { t.hidden = !shown; t.classList.toggle("collapsed", !shown); });
+    const kinds = new Map([["resolved", [...group.querySelectorAll(
+      ":scope > .thread.resolved, :scope > .thread.archived")]]]);
+    for (const card of group.querySelectorAll(":scope > .thread[data-closed]")) {
+      if (!kinds.has(card.dataset.closed)) kinds.set(card.dataset.closed, []);
+      kinds.get(card.dataset.closed).push(card);
+    }
+    let after = group.querySelector(".thread-group-title");
+    kinds.forEach((hidden, kind) => {
+      if (!hidden.length) return;
+      hidden.forEach((t) => { t.classList.add("collapsed"); t.hidden = true; });
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "show-resolved";
+      toggle.dataset.for = kind;
+      let shown = false;
+      const label = () => (shown ? "hide " : "show ") + kind + " (" + hidden.length + ")";
       toggle.textContent = label();
+      toggle.addEventListener("click", () => {
+        shown = !shown;
+        hidden.forEach((t) => { t.hidden = !shown; t.classList.toggle("collapsed", !shown); });
+        toggle.textContent = label();
+      });
+      group.insertBefore(toggle, after ? after.nextSibling : group.firstChild);
+      after = toggle;
     });
-    const title = group.querySelector(".thread-group-title");
-    group.insertBefore(toggle, title ? title.nextSibling : group.firstChild);
+  }
+
+  /* The toggle a hidden card waits behind. */
+  toggleFor(card) {
+    const kind = card.dataset.closed || "resolved";
+    return card.parentNode &&
+      card.parentNode.querySelector('.show-resolved[data-for="' + CSS.escape(kind) + '"]');
   }
 
   /* A card whose highlight intersects the viewport gets .in-view. root null (the viewport)
@@ -444,7 +471,7 @@ export class ThreadPanel {
   focusCard(card) {
     if (!card) return;
     if (card.hidden) {
-      const toggle = card.parentNode && card.parentNode.querySelector(".show-resolved");
+      const toggle = this.toggleFor(card);
       if (toggle) toggle.click();
     }
     scrollToCenter(card);
@@ -594,7 +621,7 @@ export class ThreadPanel {
       // a hand-archive reuses ids for a different thread, and this text must never land on it.
       if (card && !card.querySelector(".reply-box") && currentHeader === saved.header) {
         if (card.hidden) {
-          const toggle = card.parentNode && card.parentNode.querySelector(".show-resolved");
+          const toggle = this.toggleFor(card);
           if (toggle) toggle.click();
         }
         this.openReplyBox(card, { thread_id: threadId, address: card.dataset.address,

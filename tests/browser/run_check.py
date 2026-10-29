@@ -30,7 +30,7 @@ from lectern.config import CONFIG_FILENAME, load_config
 from lectern.context import load_context
 from lectern.http.server import make_server
 from lectern.threads.anchors import make_anchor
-from revision_round import MARKER, REPLACEMENT, run_round
+from revision_round import EDITED, MARKER, REPLACEMENT, run_round
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE.parent / "fixtures" / "example-project"
@@ -95,12 +95,20 @@ def build_threads(ctx, primary, secondary):
 
 
 def round_copy(source: Path, dest: Path, out: Path, seed: int) -> Path:
-    """A copy of the example project after two revision rounds, and `out`, its round.json with
-    each thread's expected block added (expected_pid, expected_source: the block whose text is
-    the thread's `after`, or null)."""
+    """A copy of the example project, with editing on, after two revision rounds that begin
+    with two reviewer edits; and `out`, its round.json with each thread's expected block added
+    (expected_pid, expected_source: the block whose text is the thread's `after`, or null),
+    the copy's path (`project`, for the checks that edit it) and the reviewer's word
+    (`edited`)."""
     shutil.copytree(source, dest)
     (dest / MARKER).write_text("", encoding="utf-8")
-    result = run_round(dest, seed=seed, threads=10, rounds=2)
+    config = dest / CONFIG_FILENAME
+    text = config.read_text(encoding="utf-8")
+    if "[modules.reviewer]\n" not in text:
+        raise SystemExit(f"{config}: no [modules.reviewer] table to turn editing on in")
+    config.write_text(text.replace("[modules.reviewer]\n", "[modules.reviewer]\nediting = true\n",
+                                   1), encoding="utf-8", newline="\n")
+    result = run_round(dest, seed=seed, threads=10, rounds=2, edits=2)
     module = load_context(dest).module("reviewer")
     blocks = {}
     for t in result["threads"]:
@@ -110,6 +118,8 @@ def round_copy(source: Path, dest: Path, out: Path, seed: int) -> Path:
         t["expected_pid"] = found[0]["pid"] if len(found) == 1 else None
         t["expected_source"] = found[0]["source"] if len(found) == 1 else None
     result["replacement"] = REPLACEMENT
+    result["edited"] = EDITED
+    result["project"] = str(dest)
     out.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     return out
 

@@ -113,6 +113,75 @@
 .gallery-item img { max-width: 100%; height: auto; display: block; opacity: .82; border: 1px solid var(--line); border-radius: 4px; }
 .gallery-item .filename { font: 11px/1.4 var(--mono); color: var(--ink-dim); text-align: center; word-break: break-all; }
 
+/* ---- editing (edit.js): the floating Edit button, and the editor in a block's place ---- */
+.edit-button {
+  position: fixed; z-index: 30; padding: 4px 9px; cursor: pointer;
+  font: 12px/1 var(--sans); color: var(--accent);
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 5px;
+  box-shadow: var(--shadow);
+}
+.edit-button:hover, .edit-button:focus-visible { background: var(--accent); color: var(--panel); }
+.edit-button[hidden] { display: none; }
+.block-editor {
+  display: block; margin: 0 0 1.05em; padding: 9px 11px;
+  font: 13px/1.5 var(--sans); text-align: left; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 6px;
+}
+.editor-where { font: 12px/1.4 var(--mono); color: var(--ink-dim); margin-bottom: 6px; }
+.editor-note { color: var(--ink-soft); margin-bottom: 6px; }
+.editor-note.restored { color: var(--warn); }
+.editor-text {
+  display: block; width: 100%; min-height: 3.5em; padding: 7px 8px; resize: vertical;
+  font: 13.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.editor-text:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.editor-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.editor-actions button {
+  font: inherit; font-size: 12px; padding: 4px 11px; cursor: pointer;
+  background: var(--panel-2); color: var(--ink-soft);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.editor-actions button.save {
+  background: var(--accent); color: var(--panel); border-color: var(--accent);
+}
+.editor-actions button:disabled { opacity: .6; cursor: default; }
+.editor-keys { margin-left: auto; font-size: 11.5px; color: var(--ink-dim); }
+
+/* ---- tracked changes (edit.js): the edits nobody has reviewed yet, as marks in the text
+   and a change bar in the margin; distinct from thread highlights (.hl). The bar sits inside
+   a block that scrolls on its own (an equation, a table), which would clip it outside. ---- */
+ins.tc-ins {
+  text-decoration: underline 2px var(--diff-ins-fg); text-underline-offset: 3px;
+  background: var(--diff-ins-bg); border-radius: 2px;
+}
+del.tc-del {
+  color: var(--diff-del-fg); background: var(--diff-del-bg); text-decoration: line-through;
+  border-radius: 2px;
+}
+.math.tc-math .katex, .math.tc-math:not(:has(.katex)) {
+  outline: 1px solid var(--diff-ins-fg); outline-offset: 2px; border-radius: 2px;
+}
+/* The document pane scrolls, so it clips what lies left of the text: a gutter for the bars. */
+.reviewer.editing .doc { padding-left: 18px; }
+.prose [data-edit-state] { position: relative; }
+.prose [data-edit-state]::after {
+  content: ""; position: absolute; left: -14px; top: .25em; bottom: .25em; width: 3px;
+  border-radius: 2px; background: var(--edit-bar); cursor: pointer;
+}
+.prose [data-edit-state="flagged"]::after { background: var(--edit-flag); }
+.edits-hidden ins.tc-ins { text-decoration: none; background: none; }
+.edits-hidden del.tc-del { display: none; }
+.edits-hidden .math.tc-math .katex, .edits-hidden .math.tc-math { outline: none; }
+.edits-hidden .prose [data-edit-state]::after { display: none; }
+.toc .count.edits { color: var(--edit-bar); margin-right: 6px; }
+.toc .count.edits::before { content: "\0394\00A0"; }   /* a delta: edits to review */
+.show-edits {
+  display: flex; align-items: center; gap: 5px; margin-top: 10px;
+  font-size: 12px; color: var(--ink-soft); cursor: pointer;
+}
+
 @media (max-width: 760px) {
   .reviewer, .reviewer.toc-collapsed { grid-template-columns: minmax(0, 1fr); height: auto; }
   .reviewer > .splitter { display: none; }
@@ -129,6 +198,9 @@
 .prose .equation > .math[data-display="1"],
 .prose .equation .katex-display { margin: 0; }
 .prose .tex-table { margin: 1.2em 0; overflow-x: auto; }
+/* both scroll sideways, which would clip a change bar outside them (edit.js) */
+.prose .equation[data-edit-state]::after,
+.prose .tex-table[data-edit-state]::after { left: 0; }
 .prose .tex-table .caption, .prose .tex-table p.caption {
   font: 13px/1.5 var(--sans); color: var(--ink-soft); margin: 0 0 8px; text-align: left; }
 .prose table.tex-tabular td { border: 0; padding: 3px 9px; vertical-align: top; }

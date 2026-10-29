@@ -12,13 +12,16 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     project), `address.py` (`module/item` addresses and thread ids), `files.py` (file roots,
     contained resolution, `/files/` URLs), `safewrite.py`, `errors.py` (exception types carry
     their HTTP status), `status.py` (who owes what, home cards), `check.py` (`lectern check`),
-    `cli.py`, `http/` (server + routes).
+    `cli.py`, `cli_edits.py` (the `edits` commands), `http/` (server + routes).
   - `threads/` — thread format, anchors (found by content: a snapshot of the block's text and its
     last-seen text, then the quote; the pid only breaks ties), markdown store, service (a reply
     refreshes the anchor's last-seen text).
   - `modules/` — one package per module, each with a `static/` holding its `view.js`:
     `reviewer/` (documents, `lines.py`: each markdown block's source lines, math/cite
-    protection, figure slots, `references.py`: markdown reference patterns), `reviewer/latex/` (the
+    protection, figure slots, `references.py`: markdown reference patterns, `edits.py`: editing
+    a block's source from the page, its log, revert, the agent's accept and flag, and the
+    routes; its `static/` adds `edit.js`: the block editor, tracked changes and edit cards),
+    `reviewer/latex/` (the
     `latex-documents` reader: `lexer.py`, `macros.py`, `mathenv.py` (display math for KaTeX),
     `convert.py` (the engine), `handlers.py` (what each command and environment does),
     `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
@@ -33,10 +36,12 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
   `tests/fixtures/example-latex-project/` is the LaTeX example project (the same invented study, as
   a report-class LaTeX project).
 - `tests/browser/` — headless-browser end-to-end check (`python tests/browser/run_check.py`),
-  and `revision_round.py`: scripted review rounds (reviewer comments, agent edits and replies;
-  `--rounds N`) on a sandbox copy holding a `.lectern-sandbox` marker; it refuses any other
-  directory. For an example project the browser check also serves a copy after two rounds and
-  checks that every thread follows its text (checks (9a)–(9f)).
+  and `revision_round.py`: scripted review rounds (reviewer comments, reviewer edits through
+  the HTTP route with `--edits N`, agent edits and replies; `--rounds N`) on a sandbox copy
+  holding a `.lectern-sandbox` marker; it refuses any other directory. For an example project
+  the browser check also serves a copy, with editing on, after two rounds that begin with two
+  reviewer edits: every thread follows its text (checks (9a)–(9f)), and editing works through
+  the page (checks (10a)–(10j)). The main copy keeps editing off (check (10k)).
 - `docs/api.md` — the HTTP API and the CLI.
 
 ## Tests
@@ -59,12 +64,17 @@ Never point a development run at an adopting project's own files.
 - Runtime: Python ≥ 3.11, stdlib + `Markdown` only (dev: `pytest`). Browser: plain ES modules, no
   build step, no CDN, no network access at runtime.
 - Files are the database: never keep state that is not on disk.
+- A document is written only by an edit the reviewer makes on the page, through
+  `modules/reviewer/edits.py`: matched by the text it replaces, atomic, logged for the agent to
+  review, and only while the project has `editing = true`. Every other change to a document is
+  the agent's, with its own tools.
 - Writes go through `safewrite.update`: sha-checked and atomic, under an in-process lock plus a
   cross-process advisory file lock. The rename retries because `os.replace` can raise a transient
   `PermissionError` on Windows (indexer or antivirus).
 - Thread files round-trip byte-for-byte: read as bytes, decoded as UTF-8 without newline
   translation; appended text uses the file's own newline. A reply may rewrite its thread's anchor
-  line (`mdstore.set_anchor`) and nothing else. Split lines on `\n` only, never
+  line (`mdstore.set_anchor`) and nothing else, and so may a page edit of the block an open
+  thread is on (`ThreadService.follow`). Split lines on `\n` only, never
   `str.splitlines` (it also splits on `\x0c`, `\x1c`–`\x1e`, `\x85`, ` `, ` `). Every
   other file lectern writes is UTF-8 with `\n`.
 - `threads/anchors.py` and `web/anchors.js` are mirrors; change both and keep
@@ -114,7 +124,10 @@ or curly quotes.
   `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is
   reserved. A card is drawn from its generic `rows` unless the module's `view.js` exports
   `async homeCard(el, card, ctx)`, which may return thread-panel hooks (`threadTargets`,
-  `locate`, `orderKey`, `selectionAnchor`, `reveal`).
+  `locate`, `orderKey`, `selectionAnchor`, `reveal`). A view may give the thread panel cards of
+  its own with `panelCards(address)` → `[{el, key, closed}]` (the reviewer's edit cards): they
+  sort with the item's threads by `key`, and a card with `closed` set waits behind a "show
+  <closed> (N)" toggle, as a resolved thread does.
 - Dates written into records come from `modules/checkpoints/records.today()`; tests patch it.
 
 ## Renaming

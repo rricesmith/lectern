@@ -62,8 +62,7 @@ def status(ctx) -> dict:
             if owe.get("who") != person.key:
                 continue
             entry = {"kind": owe["kind"], "what": owe["what"], "address": owe["address"]}
-            if "n" in owe:
-                entry["n"] = owe["n"]
+            entry.update((k, v) for k, v in owe.items() if k not in ("who", *entry))
             owes.append(entry)
         people.append({"key": person.key, "name": person.name, "role": person.role,
                        "owes": owes})

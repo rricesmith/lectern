@@ -11,6 +11,7 @@
   --stop:#a8402c; --stop-bg:#fbeae6;
   --code-bg:#f0f2f5;
   --diff-del-fg:#a3321f; --diff-del-bg:#fbe7e3; --diff-ins-fg:#1f6b47; --diff-ins-bg:#e3f3ea;
+  --edit-bar:#2f6db0; --edit-flag:#b06d12;
   --shadow:0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.05);
   --panel-w:340px;
   --sans:-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -29,6 +30,7 @@
     --stop:#e08a8a; --stop-bg:#2e1a1a;
     --code-bg:#11161d;
     --diff-del-fg:#f2a296; --diff-del-bg:#3a1c19; --diff-ins-fg:#86d9a8; --diff-ins-bg:#142c1e;
+    --edit-bar:#5c9bd8; --edit-flag:#e0a45c;
     --shadow:none;
   }
 }
@@ -43,6 +45,7 @@
   --stop:#e08a8a; --stop-bg:#2e1a1a;
   --code-bg:#11161d;
   --diff-del-fg:#f2a296; --diff-del-bg:#3a1c19; --diff-ins-fg:#86d9a8; --diff-ins-bg:#142c1e;
+  --edit-bar:#5c9bd8; --edit-flag:#e0a45c;
   --shadow:none;
 }
 
@@ -183,6 +186,32 @@ del.diff-mark { text-decoration: line-through underline 2px; text-decoration-col
   background: var(--panel-2); color: var(--ink);
   border: 1px solid var(--line); border-radius: 5px;
 }
+
+/* A view's edit cards (the reviewer's edit.js): an edit to a block, beside its threads. */
+.edit-card { border-left: 3px solid var(--edit-bar); }
+.edit-card[data-state="flagged"] { border-left-color: var(--edit-flag); }
+.edit-card[data-state="accepted"], .edit-card[data-state="reverted"],
+.edit-card[data-state="reviewed"] { border-left-color: var(--line); }
+.edit-state {
+  margin-left: 2px; padding: 1px 6px; border-radius: 999px; vertical-align: 1px;
+  font: 500 10.5px/1.3 var(--sans); color: var(--ink-soft); border: 1px solid var(--line);
+}
+.edit-state[data-state="unreviewed"] { color: var(--edit-bar); border-color: var(--edit-bar); }
+.edit-state[data-state="flagged"] { color: var(--warn); border-color: var(--warn); }
+.edit-by { font-size: 11.5px; color: var(--ink-dim); margin-bottom: 6px; }
+.edit-diff {
+  margin-bottom: 6px; padding: 6px 8px; font: 12px/1.5 var(--mono); color: var(--ink);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 5px;
+}
+.edit-note { margin-bottom: 6px; color: var(--ink-soft); white-space: pre-wrap; }
+.edit-note b { color: var(--ink); font-weight: 600; }
+.edit-thread {
+  font: inherit; font-size: 12px; padding: 0; cursor: pointer;
+  color: var(--accent); background: none; border: 0; text-decoration: underline;
+}
+.thread.collapsed .edit-diff, .thread.collapsed .edit-note,
+.thread.collapsed .edit-thread-row { display: none; }
 
 /* A reply (or draft) whose thread could not be found again after a reload -- the id it was
    saved under now names a different thread, or no thread at all. The text stays visible and in

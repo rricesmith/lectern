@@ -9,10 +9,11 @@ from ...files import relative_to_root
 from ...threads.anchors import resolve as resolve_anchor
 from ...plugins import module
 from ..base import Module
+from .edits import Edits
 from .figures import slot, slug, source_slot
 from .references import resolve_references
 
-MODULE_KEYS = ("reader", "meta", "threads", "figure_roots")
+MODULE_KEYS = ("reader", "meta", "threads", "figure_roots", "editing", "edits")
 
 
 def _mark_shared(blocks) -> None:
@@ -68,6 +69,11 @@ class ReviewerModule(Module):
         if unknown:
             raise ConfigError(f"{where}.figure_roots: unknown root(s) {', '.join(unknown)}")
         self.figure_roots = [(n, ctx.roots[n]) for n in names]
+        editing = options.get("editing", False)
+        if not isinstance(editing, bool):
+            raise ConfigError(f"{where}.editing: must be true or false")
+        self.editing = editing
+        self.edits = Edits(self, options.get("edits"), f"{where}.edits")
         self.thread_store()  # validate [modules.reviewer.threads] at startup
 
     # -- catalogue: meta rows in order, then documents the meta does not name -------------
@@ -95,6 +101,15 @@ class ReviewerModule(Module):
 
     def item_ids(self) -> list:
         return [row[0] for row in self._catalog()]
+
+    def source_blocks(self, item_id: str) -> list:
+        """The reader's blocks of an item, as loaded now (each with its `source` when the reader
+        gives one); [] for a stub or an item without a document. NotFound for an unknown item."""
+        _item_id, doc, _meta = self._find(item_id)
+        loaded = self.reader.load(doc) if doc else None
+        if loaded is None or getattr(loaded, "stub", False):
+            return []
+        return list(loaded.blocks)
 
     def item_source(self, item_id: str):
         for row_id, doc, _meta in self._catalog():
@@ -129,6 +144,9 @@ class ReviewerModule(Module):
             notes = getattr(doc, "notes", 0) if doc else 0
             if notes:
                 badges.append({"kind": "notes", "count": notes})
+            edits = self.edits.unreviewed(item_id) if self.editing else 0
+            if edits:
+                badges.append({"kind": "unreviewed-edits", "count": edits})
             out.append({
                 "address": f"reviewer/{item_id}", "module": "reviewer", "id": item_id,
                 "title": str(title), "status": m["status"], "date": m["touched"],
@@ -178,12 +196,19 @@ class ReviewerModule(Module):
         # A stub is titled as items() titles it: by its reader (from the file name).
         title = (meta or {}).get("title") or (
             loaded.title if loaded is not None else doc.title if doc is not None else item_id)
+        edits = []
+        if self.editing:
+            edits = self.edits.listing(item_id, loaded.blocks if loaded is not None else [])
         return {
             "address": f"reviewer/{item_id}", "module": "reviewer", "id": item_id,
             "title": str(title), "stub": loaded is None,
             "source": self._rel(doc.source) if doc else None,
             "meta": self._meta_json(meta), "blocks": blocks, "figures": figures,
+            "editable": self.editing, "edits": edits,
         }
+
+    def routes(self) -> list:
+        return self.edits.routes()
 
     def _reference_finders(self) -> tuple:
         """(find_item, find_figure) for a document's reference placeholders.
@@ -319,8 +344,25 @@ class ReviewerModule(Module):
             return dict(lined.get(res.pid, whole), status=res.status)
         return locate
 
+    def owes(self) -> list:
+        """While editing is on, every agent owes the review of the reviewer's unreviewed edits:
+        one entry per item that has any, with their `count`."""
+        if not self.editing:
+            return []
+        agents = [p.key for p in self.ctx.people.values() if p.role == "agent"]
+        out = []
+        for item_id, doc, meta in self._catalog():
+            count = self.edits.unreviewed(item_id)
+            if not count:
+                continue
+            title = (meta or {}).get("title") or (doc.title if doc else item_id)
+            what = f"{count} unreviewed {'edit' if count == 1 else 'edits'} on {title}"
+            out.extend({"who": key, "kind": "edits", "what": what,
+                        "address": f"reviewer/{item_id}", "count": count} for key in agents)
+        return out
+
     def home_card(self) -> dict:
-        """One row per document: its status and open-thread badge."""
+        """One row per document: its status and badges."""
         rows = [{"label": f"{s['id']} {s['title']}", "detail": s["status"] or "",
                  "address": s["address"], "badges": s["badges"]} for s in self.items()]
         return {"module": "reviewer", "title": self.title, "rows": rows}
@@ -374,6 +416,7 @@ class ReviewerModule(Module):
     def check(self) -> list:
         problems = list(self.reader.check())
         problems.extend(self._line_problems())
+        problems.extend(self.edits.problems())
         problems.extend(self._figure_problems())
         problems.extend(self._reference_problems())
         if self.meta_reader is not None:

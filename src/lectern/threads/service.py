@@ -72,26 +72,36 @@ def clean_anchor(anchor, stored: bool = False):
     return out
 
 
-def refreshed(anchor, blocks):
-    """`anchor` (as stored) with `pid` and `seen` brought up to date, when it resolves
-    confidently among `blocks` ([(pid, text)]) and either changed; else None, to leave it as it
-    is. `seen` is dropped when the block's text equals the snapshot again, or is too long to
-    store. Every other field is kept as written."""
+def followed(anchor, pid, text):
+    """`anchor` (as stored) pointed at block `pid`, whose text is now `text`: `seen` becomes that
+    text, or is dropped when it equals the snapshot again or is too long to store. Every other
+    field is kept as written."""
+    new = dict(anchor, pid=pid)
+    if text == anchor.get("snapshot") or len(text) > SNAPSHOT_MAX:
+        new.pop("seen", None)
+    else:
+        new["seen"] = text
+    return new
+
+
+def _placed(anchor, blocks):
+    """The Resolution of a stored anchor among `blocks`, or None for no anchor or a hand-edited
+    one of the wrong shape."""
     try:
         clean = clean_anchor(anchor, stored=True)
     except BadRequest:
         return None
-    if clean is None or not blocks:
+    return resolve(clean, blocks) if clean is not None and blocks else None
+
+
+def refreshed(anchor, blocks):
+    """`anchor` (as stored) with `pid` and `seen` brought up to date, when it resolves
+    confidently among `blocks` ([(pid, text)]) and either changed; else None, to leave it as it
+    is (followed())."""
+    res = _placed(anchor, blocks)
+    if res is None or res.status not in CONFIDENT:
         return None
-    res = resolve(clean, blocks)
-    if res.status not in CONFIDENT:
-        return None
-    text = dict(blocks)[res.pid]
-    new = dict(anchor, pid=res.pid)
-    if text == clean.get("snapshot") or len(text) > SNAPSHOT_MAX:
-        new.pop("seen", None)
-    else:
-        new["seen"] = text
+    new = followed(anchor, res.pid, dict(blocks)[res.pid])
     return new if new != anchor else None
 
 
@@ -338,3 +348,30 @@ class ThreadService:
 
         new_sha = safewrite.update(path, sha, transform)
         return {"thread_id": str(tid), "sha": new_sha, "file": self._rel(path)}
+
+    def follow(self, address: str, blocks, pid: str, to_pid: str, to_text: str) -> int:
+        """After a write to an item's document: point the open threads that `blocks` ([(pid,
+        text)], the item's blocks before the write) place confidently on block `pid` at block
+        `to_pid`, whose text is now `to_text` (followed()). One write of the item's live thread
+        file, none when no anchor changes; every other thread keeps every byte. Returns how many
+        threads moved. A thread file that changed since it was read raises StaleError."""
+        addr, module = self._item(address)
+        path = module.thread_store().live_path(addr.item)
+        if path is None or not blocks:
+            return 0
+        text, sha = safewrite.read_file(path)
+        out, moved = text, 0
+        for index, thread in enumerate(mdstore.parse(text, self.speakers,
+                                                     closers=self.closers).threads):
+            if thread.resolved or not thread.anchor:
+                continue
+            res = _placed(thread.anchor, blocks)
+            if res is None or res.pid != pid or res.status not in CONFIDENT:
+                continue
+            new = followed(thread.anchor, to_pid, to_text)
+            if new != thread.anchor:
+                out = mdstore.set_anchor(out, index, new)
+                moved += 1
+        if moved:
+            safewrite.update(path, sha, lambda _current: out)
+        return moved

@@ -31,6 +31,32 @@ def resolve_in_root(root: Path, rel: str):
     return target
 
 
+def resolve_in_roots(project: Path, roots, rel: str):
+    """The existing file `rel` (relative to the `project` directory) names, resolved, when it
+    lies inside one of `roots` (each resolved as well, so a root that is a junction to a
+    directory elsewhere still contains its own files); else None. An absolute, drive or UNC
+    `rel` is None before any filesystem call."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel:
+        return None
+    pure = PureWindowsPath(rel)
+    if pure.drive or pure.root or rel.startswith(("/", "\\")):
+        return None
+    try:
+        target = (Path(project) / rel).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not target.is_file():
+        return None
+    for root in roots:
+        try:
+            base = Path(root).resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if target.is_relative_to(base):
+            return target
+    return None
+
+
 def relative_to_root(path, root) -> str:
     """`path` relative to `root`, for display (project file lists, the agent guide, a
     thread's `file` field). Tried in order: the unresolved paths (so a root that is itself a

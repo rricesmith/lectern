@@ -27,6 +27,7 @@ dir = "checkpoints"
 [modules.reviewer]
 enabled = true
 {{reviewer_source}}
+editing = false                    # true: the reviewer edits a block's source from the page
 
 [modules.reviewer.threads]
 live = "reviews/reviewer/{item}.md"

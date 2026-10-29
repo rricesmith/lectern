@@ -48,16 +48,14 @@ Every comment is a thread in a markdown file (see "Where things live"):
   and afterward -- archiving renumbers the remaining thread ids -- re-list
   (`{{name}} threads --json`) and pass the fresh `--sha` before replying to anything that
   could have shifted.
-- {{name}} never edits documents. When a thread asks for a change, make it in the document
-  yourself, then reply in the thread saying what changed.
+{{documents_rule}}
 - `{{name}} threads --json` gives each reviewer thread a `source`: the file and lines its
   anchor points at now (`{{name}} threads` prints them as `at <file>:<lines>`). Look there: the
   quoted text is what the page shows, which can differ from the source (rendered references,
   math, escapes). `source.status` says how sure the location is. `approximate` ("best guess")
   means the paragraph changed too much to be certain: read around it. `orphan` ("text not
   found") gives the whole document. `changed` means the commented words were edited.
-- A `*.md.lock` file next to a thread file is transient (created and removed around each
-  write); projects may add `*.md.lock` to `.gitignore`.
+{{lock_rule}}
 
 ## Commands
 
@@ -69,7 +67,7 @@ Every comment is a thread in a markdown file (see "Where things live"):
 | `python -m {{name}} threads --target reviewer/<id> --json` | one item's threads as JSON |
 | `python -m {{name}} reply <thread_id> --as {{agent}} --text "…" --sha <sha>` | reply to a thread |
 | `python -m {{name}} comment reviewer/<id> --as {{agent}} --text "…" --sha <sha> [--pid P --quote Q]` | start a thread |
-{{checkpoint_commands}}
+{{edit_commands}}{{checkpoint_commands}}
 **Pass `--sha`** (the value `threads --json` just gave you for that target) on `reply` and
 `comment` -- the recommended form for agents. Without it the CLI does a fresh read instead,
 which can silently retarget a write if the file changed underneath you (for example, threads
@@ -86,7 +84,7 @@ Trigger: the start of any working session.
 
 1. `python -m {{name}} check`; fix or report anything it lists.
 2. `python -m {{name}} threads --waiting-on {{agent}}` to see what you owe.
-{{session_checkpoints}}
+{{session_more}}
 ### Reply to waiting threads
 
 Trigger: `threads --waiting-on {{agent}}` lists anything.
@@ -97,5 +95,5 @@ Trigger: `threads --waiting-on {{agent}}` lists anything.
    (the sha from the `threads --json` you just read), saying what you changed or why you
    did not.
 
-{{figure_actions}}
+{{edit_actions}}{{figure_actions}}
 {{checkpoint_actions}}

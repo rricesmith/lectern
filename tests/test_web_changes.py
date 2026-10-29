@@ -87,3 +87,18 @@ def test_diff_colours_are_readable_in_both_themes():
         for kind in ("del", "ins"):
             ratio = _contrast(t[f"diff-{kind}-fg"], t[f"diff-{kind}-bg"])
             assert ratio >= 4.5, (kind, t, round(ratio, 2))
+
+
+def test_edit_mark_colours_are_readable_in_both_themes():
+    css = (WEB / "theme.css").read_text(encoding="utf-8")
+    blocks = re.findall(r"\{([^{}]*--edit-bar:[^{}]*)\}", css)
+    assert len(blocks) == 3                 # light, dark by preference, dark by choice
+    tokens = [dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9a-f]{6})", b)) for b in blocks]
+    assert tokens[1] == tokens[2]
+    for t in tokens:
+        for ground in ("bg", "panel"):
+            # The unreviewed chip's text is the bar's colour; the flagged bar is a bar only.
+            assert _contrast(t["edit-bar"], t[ground]) >= 4.5, (t, ground)
+            assert _contrast(t["edit-flag"], t[ground]) >= 3, (t, ground)
+        # Inserted text keeps the page's ink over the insertion's ground.
+        assert _contrast(t["ink"], t["diff-ins-bg"]) >= 4.5, t

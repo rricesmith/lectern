@@ -54,7 +54,8 @@ def test_a_round_comments_edits_and_replies(tmp_path, name):
     result = revision_round.run_round(project, seed=1, threads=9)
 
     assert json.loads((project / "round.json").read_text(encoding="utf-8")) == result
-    assert set(result) == {"seed", "rounds", "threads", "inserted", "deleted"}
+    assert set(result) == {"seed", "rounds", "threads", "inserted", "deleted", "edits"}
+    assert result["edits"] == []
     assert len(result["threads"]) == 9 and len(result["rounds"]) == 1
     listing = {t["thread_id"]: t for t in load_context(project).threads.list_threads()["threads"]}
     for t in result["threads"]:
@@ -113,3 +114,53 @@ def test_the_same_seed_gives_the_same_rounds(tmp_path, name):
     a = revision_round.run_round(sandbox(tmp_path / "a", name), seed=7, threads=6, rounds=2)
     b = revision_round.run_round(sandbox(tmp_path / "b", name), seed=7, threads=6, rounds=2)
     assert a == b
+
+
+def editing_on(project: Path) -> Path:
+    config = project / "lectern.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace(
+        "[modules.reviewer]\n", "[modules.reviewer]\nediting = true\n", 1),
+        encoding="utf-8", newline="\n")
+    return project
+
+
+@pytest.mark.parametrize("name", sorted(EXAMPLES))
+def test_reviewer_edits_are_played_after_the_comments(tmp_path, name):
+    project = editing_on(sandbox(tmp_path, name))
+    result = revision_round.run_round(project, seed=1, threads=9, rounds=2, edits=2)
+    edits = result["edits"]
+    assert len(edits) == 2
+    for e in edits:
+        assert set(e) == {"edit_id", "address", "pid", "path", "thread_id", "word",
+                          "after_text"}
+    # One in a paragraph that has a thread, one in a paragraph that has none.
+    assert edits[0]["thread_id"] and edits[1]["thread_id"] is None
+    module = load_context(project).module("reviewer")
+    for e in edits:
+        logged = {x["edit_id"]: x for x in module.edits.listing(e["address"].split("/")[1])}
+        entry = logged[e["edit_id"]]
+        assert entry["author"] == "AB" and entry["state"] == "unreviewed"
+        assert entry["after_text"] == e["after_text"]
+        assert revision_round.EDITED in e["after_text"] and e["word"] not in e["after_text"]
+    # The thread on the edited paragraph follows it, through both rounds.
+    t = next(t for t in result["threads"] if t["thread_id"] == edits[0]["thread_id"])
+    assert t["expect"] == "follows" and revision_round.EDITED in t["after"]
+    assert t["before"] != t["after"]
+    now = texts(project, {t["address"], edits[1]["address"]})
+    assert now[t["address"]].count(t["after"]) == 1
+    assert now[edits[1]["address"]].count(edits[1]["after_text"]) == 1
+
+
+def test_edits_need_editing_on(tmp_path):
+    project = sandbox(tmp_path, "markdown")
+    with pytest.raises(revision_round.SandboxError, match="editing"):
+        revision_round.run_round(project, seed=1, threads=9, edits=2)
+
+
+@pytest.mark.parametrize("name", sorted(EXAMPLES))
+def test_the_same_seed_gives_the_same_edits(tmp_path, name):
+    a = revision_round.run_round(editing_on(sandbox(tmp_path / "a", name)), seed=3, threads=6,
+                                 edits=2)
+    b = revision_round.run_round(editing_on(sandbox(tmp_path / "b", name)), seed=3, threads=6,
+                                 edits=2)
+    assert a == b and len(a["edits"]) == 2

@@ -14,6 +14,11 @@ file, or another process/CLI call) would produce.
     python thread_helper.py create <project-dir> <address> <text>
         Create a new general comment on `address` directly (bypassing the browser entirely),
         changing the target's sha on disk -- simulates a second writer racing an open draft.
+
+    python thread_helper.py replace-text <project-dir> <path> <old> <new>
+        Replace the one occurrence of `old` in the document at `path` (project-relative) --
+        simulates an agent editing the lines an open block editor holds. Only in a sandbox copy
+        (a directory holding the revision round's marker).
 """
 from __future__ import annotations
 
@@ -56,6 +61,23 @@ def create(project_dir: str, address: str, text: str) -> int:
     return 0
 
 
+def replace_text(project_dir: str, rel: str, old: str, new: str) -> int:
+    from revision_round import MARKER
+    root = Path(project_dir)
+    if not (root / MARKER).is_file():
+        print(f"{root} has no {MARKER} marker; documents are edited only in a sandbox copy",
+              file=sys.stderr)
+        return 1
+    path = root / rel
+    data = path.read_bytes()
+    if data.count(old.encode("utf-8")) != 1:
+        print(f"{old!r} does not occur exactly once in {rel}", file=sys.stderr)
+        return 1
+    path.write_bytes(data.replace(old.encode("utf-8"), new.encode("utf-8")))
+    print(rel)
+    return 0
+
+
 def main(argv: list) -> int:
     if len(argv) < 3:
         print(__doc__, file=sys.stderr)
@@ -65,6 +87,8 @@ def main(argv: list) -> int:
         return archive_first(argv[2], argv[3])
     if cmd == "create" and len(argv) == 5:
         return create(argv[2], argv[3], argv[4])
+    if cmd == "replace-text" and len(argv) == 6:
+        return replace_text(argv[2], argv[3], argv[4], argv[5])
     print(f"bad arguments for {cmd!r}: {argv[2:]}", file=sys.stderr)
     return 2
 

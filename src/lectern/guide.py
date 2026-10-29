@@ -102,15 +102,57 @@ CHECKPOINT_COMMANDS = (
 )
 
 
+DOCUMENTS_RULE = (
+    "- {{name}} never edits documents. When a thread asks for a change, make it in the document\n"
+    "  yourself, then reply in the thread saying what changed.")
+DOCUMENTS_RULE_EDITING = (
+    "- {{name}} writes a document only when the reviewer edits it from the page (see \"Review the\n"
+    "  reviewer's edits\"). When a thread asks for a change, make it in the document yourself,\n"
+    "  then reply in the thread saying what changed. Re-read a document right before you edit\n"
+    "  it: the reviewer may have changed it from the page since you last read it.")
+LOCK_RULE = (
+    "- A `*.md.lock` file next to a thread file is transient (created and removed around each\n"
+    "  write); projects may add `*.md.lock` to `.gitignore`.")
+LOCK_RULE_EDITING = (
+    "- A `*.lock` file next to a thread file or a document is transient (created and removed\n"
+    "  around each write); projects may add `*.lock` to `.gitignore`.")
+EDIT_COMMANDS = (
+    ("edits --state unreviewed", "the reviewer's edits waiting for your review, each with where "
+                                 "its block is now and a diff of its source"),
+    ('edits accept <id>... --as {agent} [--note "…"]', "accept edits; `--note` says what you "
+                                                       "fixed in them"),
+    ('edits flag <id> --as {agent} --text "…" [--quote Q]', "open a thread on an edit that "
+                                                            "needs the reviewer"),
+)
+LATEX_CHECK = ("   - that references and labels still resolve (`python -m {{name}} check` lists "
+               "any that do not);\n")
+
+
+def _edit_parts(ctx, agent: str) -> dict:
+    """The guide's text for the reviewer's edits; the text without them while editing is off."""
+    if not getattr(ctx.modules.get("reviewer"), "editing", False):
+        return {"rule": DOCUMENTS_RULE, "lock": LOCK_RULE, "session": [], "commands": "",
+                "actions": ""}
+    commands = "".join(f"| `python -m {NAME} {cmd.format(agent=agent)}` | {does} |\n"
+                       for cmd, does in EDIT_COMMANDS)
+    actions = (_template("agent-guide-reviewer-edits.md")
+               .replace("{{latex_check}}", LATEX_CHECK if source_format(ctx) == "latex" else "")
+               .replace("{{name}}", NAME)
+               .replace("{{agent}}", agent))
+    return {"rule": DOCUMENTS_RULE_EDITING, "lock": LOCK_RULE_EDITING,
+            "session": [f"`python -m {NAME} edits --state unreviewed`: the reviewer's edits to "
+                        "review."],
+            "commands": commands, "actions": actions.rstrip("\n") + "\n\n"}
+
+
 def _checkpoint_parts(ctx, agent: str) -> dict:
-    """The guide's checkpoint text; empty strings when the module is not enabled."""
+    """The guide's checkpoint text; empty when the module is not enabled. `session` holds the
+    session-start steps, unnumbered."""
     module = ctx.modules.get("checkpoints")
     if module is None:
-        return {"session": "", "commands": "", "actions": ""}
-    session = (f"3. `python -m {NAME} status`: what you owe, including approved decisions to "
-               "apply.\n"
-               f"4. `python -m {NAME} checkpoint show latest`: where the last session left "
-               "off.\n")
+        return {"session": [], "commands": "", "actions": ""}
+    session = [f"`python -m {NAME} status`: what you owe, including approved decisions to apply.",
+               f"`python -m {NAME} checkpoint show latest`: where the last session left off."]
     commands = "".join(f"| `python -m {NAME} {cmd.format(agent=agent)}` | {does} |\n"
                        for cmd, does in CHECKPOINT_COMMANDS)
     actions = (_template("agent-guide-checkpoints.md")
@@ -150,6 +192,10 @@ def render_agent_guide(ctx) -> str:
     agents = [p for p in cfg.people.values() if p.role == "agent"]
     agent = agents[0].key if agents else "AGENT"
     parts = _checkpoint_parts(ctx, agent)
+    edit = _edit_parts(ctx, agent)
+    # The first two session-start steps are in the template.
+    session = "".join(f"{n}. {step}\n"
+                      for n, step in enumerate(edit["session"] + parts["session"], 3))
     people = "\n".join(f"| `{p.key}` | {p.name} | {p.role} |" for p in cfg.people.values())
     rows = [f"| Config | `{CONFIG_FILENAME}` |"]
     if cfg.plugins is not None:
@@ -177,7 +223,11 @@ def render_agent_guide(ctx) -> str:
             rows.append(f"| {module.title}: where new thread files are created "
                         f"| `{store.create}` |")
     text = (_template("agent-guide.md")
-            .replace("{{session_checkpoints}}", parts["session"])
+            .replace("{{documents_rule}}", edit["rule"])
+            .replace("{{lock_rule}}", edit["lock"])
+            .replace("{{session_more}}", session)
+            .replace("{{edit_commands}}", edit["commands"])
+            .replace("{{edit_actions}}", edit["actions"])
             .replace("{{checkpoint_commands}}", parts["commands"])
             .replace("{{checkpoint_actions}}", parts["actions"])
             .replace("{{figure_actions}}", _figure_actions(ctx, agent))

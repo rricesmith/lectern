@@ -2,7 +2,8 @@
    records). Offsets are computed over exactly the text the server's block `text` holds: the
    block's text nodes, excluding math. span.math is skipped whole (rendered or not), and so
    are .katex-mathml and any aria-hidden subtree, as defence in depth should the KaTeX output
-   option ever change. */
+   option ever change. So is a tracked change's deleted text (del.tc-del, painted by the
+   reviewer's edit marks), which is on the page but no longer in the block. */
 import { SPAN_STATUSES, makeAnchor, pidOrdinal, quoteIn, resolveAnchor } from "./anchors.js";
 import { diff, mapRange } from "./diff.js";
 
@@ -12,6 +13,7 @@ export function blockText(el) {
     { acceptNode(node) {
         if (node.nodeType === 1) {
           if (node.classList.contains("math")) return NodeFilter.FILTER_REJECT;
+          if (node.classList.contains("tc-del")) return NodeFilter.FILTER_REJECT;
           if (node.classList.contains("katex-mathml")) return NodeFilter.FILTER_REJECT;
           if (node.hasAttribute("aria-hidden")) return NodeFilter.FILTER_REJECT;
           return NodeFilter.FILTER_SKIP;

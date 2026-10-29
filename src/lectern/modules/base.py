@@ -59,7 +59,8 @@ class Module:
 
     def owes(self) -> list:
         """What people owe on this module's items, beyond open threads:
-        [{"who", "what", "address", "kind"}] (kinds "decide" and "apply" also carry "n")."""
+        [{"who", "what", "address", "kind", ...}]. Every key but "who" reaches the status as
+        it is (kinds "decide" and "apply" carry "n", the reviewer's "edits" a "count")."""
         return []
 
     def check(self) -> list:

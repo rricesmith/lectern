@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import NAME, __version__
+from . import NAME, __version__, cli_edits
 from .address import parse_address, parse_thread_id
 from .context import load_context
 from .errors import BadRequest, LecternError, NotFound
@@ -470,6 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print the API's JSON")
     p.set_defaults(func=cmd_status)
 
+    cli_edits.add_parser(sub)
     _add_checkpoint_parser(sub)
     return parser
 

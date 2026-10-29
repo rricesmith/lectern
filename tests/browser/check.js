@@ -71,6 +71,21 @@
      (9d) a best-guess card click flashes its candidate with the dashed outline
      (9e) an orphan card click goes to the item head
      (9f) each thread's source lines are those of the block it should end on
+     (10c) the round's reviewer edits are marked, the text layer reads past the marks, and a
+           change bar opens its card                   (10a-10j: on the round copy, which has
+     (10j) the threads on an edited block still point at it            editing on; examples
+     (10a) a paragraph edited through the page (real mouse and keys) lands in its file, and         only)
+           nothing else in it changes
+     (10b) so do a heading, a caption and an equation
+     (10d) unsaved text in the editor is offered back after a reload
+     (10e) a save over lines changed underneath is a 409 with the server's message; the text
+           stays in the editor and in storage
+     (10f) Revert puts an unreviewed edit's old text back
+     (10g) an edit accepted with the CLI shows no marks after a reload
+     (10h) an edit flagged with the CLI opens a thread waiting on the reviewer, linked from its
+           card
+     (10i) the show-edits switch hides the marks and bars, keeps the cards, and is remembered
+     (10k) with editing off (the main copy): no Edit button, and the edit route refuses
      (g) under 760 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -2154,6 +2169,371 @@ async function checkRound(cdp, report) {
          { ok: off.length === 0, detail: off });
 }
 
+/* ---- editing: (10a)-(10j) on the round copy, which has editing on ---- */
+
+function runLectern(args) {
+  return new Promise((resolve, reject) => {
+    const py = spawn('python', ['-m', 'lectern', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    py.stdout.on('data', d => { out += d; });
+    py.stderr.on('data', d => { err += d; });
+    py.on('close', code => (code === 0 ? resolve(out.trim())
+                                         : reject(new Error('lectern ' + args.join(' ') + ': ' + err))));
+  });
+}
+
+/* loadAndPrepare, giving up after 20 s: a write that fails reloads nothing. */
+function reloadOn(cdp, trigger) {
+  return withTimeout(loadAndPrepare(cdp, trigger), 20000, 'the page to load again');
+}
+
+async function key(cdp, name, code, vk, modifiers = 0) {
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, modifiers });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers });
+}
+
+/* A file's lines with lines a..b (1-based) replaced by `text`'s (the example files use "\n"). */
+function withSpan(file, a, b, text) {
+  const lines = file.split('\n');
+  lines.splice(a - 1, b - a + 1, ...text.split('\n'));
+  return lines.join('\n');
+}
+
+/* A word of a block's page text that its source holds exactly once as a word (never a control
+   sequence's name): changing it changes the page and nothing else. */
+function wordToChange(pageText, source) {
+  for (const m of pageText.matchAll(/[A-Za-z]{4,}/g)) {
+    const re = new RegExp('(?<![\\\\\\w])' + m[0] + '(?!\\w)', 'g');
+    if ((source.match(re) || []).length === 1) return { word: m[0], re: re };
+  }
+  return null;
+}
+
+/* Hover a block with the real mouse, click the Edit button, and wait for the editor:
+   {src, text} (the source the editor opened with, the block's page text), or null. */
+async function openBlockEditor(cdp, pid) {
+  const at = await evaluate(cdp, `(async () => {
+    const { sleep, settle } = __rc;
+    const el = document.querySelector('.doc [data-pid="' + CSS.escape(${JSON.stringify(pid)}) + '"]');
+    if (!el) return null;
+    el.closest('section.doc-item').classList.remove('collapsed');
+    const pane = document.querySelector('.doc');
+    const r = el.getBoundingClientRect(), p = pane.getBoundingClientRect();
+    pane.scrollTop += r.top - p.top - p.height / 3;
+    await settle(pane);
+    const q = el.getBoundingClientRect();
+    return { x: q.left + Math.min(30, q.width / 2), y: q.top + Math.min(6, q.height / 2) };
+  })()`);
+  if (!at) return null;
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+  await sleep(150);
+  const button = await evaluate(cdp, `(() => {
+    const b = document.querySelector('.edit-button');
+    if (!b || b.hidden) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!button) return null;
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: button.x, y: button.y });
+  await clickReal(cdp, button.x, button.y);
+  return evaluate(cdp, `(async () => {
+    const box = await __cp.until(() => document.querySelector('.block-editor textarea'));
+    if (!box) return null;
+    const { blockText } = await import('/web/text.js');
+    const el = document.querySelector('.doc [data-pid="' + CSS.escape(${JSON.stringify(pid)}) + '"]');
+    const src = await (await fetch('/api/reviewer/source?item=' +
+      encodeURIComponent(el.closest('section.doc-item').dataset.item) + '&pid=' +
+      encodeURIComponent(${JSON.stringify(pid)}))).json();
+    return { src: src, text: blockText(el).text, value: box.value, focused: document.activeElement === box };
+  })()`);
+}
+
+/* Replace the open editor's text by typing it, then save with Ctrl+Enter and wait for the
+   reload the save makes. */
+async function typeAndSave(cdp, text) {
+  await evaluate(cdp, `(() => { const t = document.querySelector('.block-editor textarea');
+    t.focus(); t.setSelectionRange(0, t.value.length); return true; })()`);
+  await cdp.send('Input.insertText', { text });
+  await reloadOn(cdp, () => key(cdp, 'Enter', 'Enter', 13, 2));
+}
+
+/* Edit a block through the page and compare its file with the expected bytes. */
+async function editThroughPage(cdp, round, pid, change) {
+  const opened = await openBlockEditor(cdp, pid);
+  if (!opened) return { ok: false, detail: { pid, error: 'no editor opened' } };
+  const file = path.join(round.project, opened.src.path);
+  const before = fs.readFileSync(file, 'utf-8');
+  const after = change(opened.src.text, opened.text);
+  if (after === null) return { ok: false, detail: { pid, error: 'nothing to change' } };
+  await typeAndSave(cdp, after);
+  const now = fs.readFileSync(file, 'utf-8');
+  const expected = withSpan(before, opened.src.line_start, opened.src.line_end, after);
+  return { ok: opened.value === opened.src.text && opened.focused && now === expected,
+           original: opened.src.text,
+           detail: { pid, path: opened.src.path, lines: [opened.src.line_start, opened.src.line_end],
+                     opened: opened.value === opened.src.text, focused: opened.focused,
+                     file: now === expected } };
+}
+
+const upperWord = (src, text) => {
+  const w = wordToChange(text, src);
+  return w ? src.replace(w.re, w.word.toUpperCase()) : null;
+};
+
+/* What the page shows of the marks: every marked block with its text by the page's own text
+   layer against the server's, and its marks. */
+const MARKS_NOW = `(async () => {
+  const { blockText } = await import('/web/text.js');
+  const out = [];
+  for (const sec of document.querySelectorAll('section.doc-item')) {
+    const item = await (await fetch('/api/reviewer/items/' + encodeURIComponent(sec.dataset.item))).json();
+    const server = new Map(item.blocks.map((b) => [b.pid, b.text]));
+    for (const el of sec.querySelectorAll('.prose [data-edit-id]')) {
+      out.push({ pid: el.dataset.pid, edit: el.dataset.editId, state: el.dataset.editState,
+                 same: blockText(el).text === server.get(el.dataset.pid),
+                 ins: [...el.querySelectorAll('ins.tc-ins')].map((e) => e.textContent),
+                 del: [...el.querySelectorAll('del.tc-del')].map((e) => e.textContent),
+                 math: el.querySelectorAll('.tc-math').length });
+    }
+  }
+  return out;
+})()`;
+
+async function checkEditing(cdp, report) {
+  const round = JSON.parse(fs.readFileSync(roundFile, 'utf-8'));
+  // Navigating to the URL the page is on changes nothing and loads nothing: reload it.
+  const here = await evaluate(cdp, 'location.href');
+  await reloadOn(cdp, () => (here === roundUrl ? cdp.send('Page.reload')
+                                              : cdp.send('Page.navigate', { url: roundUrl })));
+  await evaluate(cdp, `(async () => { __rc.reset(); await __rc.sleep(200); return true; })()`);
+  const [onThread, alone] = round.edits;
+  const where = async (editId) => evaluate(cdp, `(async () => {
+    const item = ${JSON.stringify(editId)}.split('/')[1].split('~')[0];
+    const data = await (await fetch('/api/reviewer/items/' + encodeURIComponent(item))).json();
+    const e = data.edits.find((x) => x.edit_id === ${JSON.stringify(editId)});
+    return e ? { now: e.now, effective: e.effective, thread_now: e.thread_now } : null;
+  })()`);
+
+  // (10c) the round's two edits are marked, the text layer reads past the marks, and a
+  // change bar opens its card.
+  let marks = await evaluate(cdp, MARKS_NOW);
+  const roundMarked = round.edits.map(e => marks.find(m => m.edit === e.edit_id));
+  const barToCard = await evaluate(cdp, `(async () => {
+    const { sleep, settle } = __rc;
+    const el = document.querySelector('.prose [data-edit-id="' + CSS.escape(${JSON.stringify(alone.edit_id)}) + '"]');
+    if (!el) return { ok: false, detail: 'no marked block' };
+    const pane = document.querySelector('.doc');
+    pane.scrollTop += el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 200;
+    await settle(pane);
+    const r = el.getBoundingClientRect();
+    return { x: r.left - 12, y: r.top + 6 };
+  })()`);
+  if (barToCard.x !== undefined) {
+    await clickReal(cdp, barToCard.x, barToCard.y);
+    await sleep(250);
+  }
+  const flashed = await evaluate(cdp, `!!document.querySelector('.edit-card.flash[data-edit-id="' + CSS.escape(${JSON.stringify(alone.edit_id)}) + '"]')`);
+  report('(10c) the round\'s edits are marked; the text layer reads past the marks; a change bar opens its card',
+         { ok: roundMarked.every(m => m && m.same && m.ins.some(t => t.includes(round.edited)) &&
+                                     m.del.length > 0) && marks.every(m => m.same) && flashed,
+           detail: { roundMarked, flashed } });
+
+  // (10j) the thread on the edited paragraph still points at it.
+  const placed = await evaluate(cdp, `(async () => {
+    const { hlsOf } = __rc;
+    const card = document.querySelector('.thread[data-thread-id="' + CSS.escape(${JSON.stringify(onThread.thread_id)}) + '"]');
+    const block = document.querySelector('.prose [data-edit-id="' + CSS.escape(${JSON.stringify(onThread.edit_id)}) + '"]');
+    if (!card || !block) return { ok: false, detail: { card: !!card, block: !!block } };
+    const hls = hlsOf(card);
+    const quoted = JSON.parse(card.dataset.anchor || '{}').quote;
+    return { ok: !card.dataset.note && (!quoted || (hls.length > 0 && hls.every(h => block.contains(h)))),
+             detail: { note: card.dataset.note || null, quoted: !!quoted, hls: hls.length, block: block.dataset.pid } };
+  })()`);
+  report('(10j) the threads on an edited block still point at it', placed);
+
+  // (10a) a paragraph, through the page: the file holds the new text, and only that span.
+  const para = await evaluate(cdp, `(() => {
+    const el = [...document.querySelectorAll('.prose > p[data-pid]')].find((p) =>
+      !p.dataset.editId && !p.querySelector('.hl, .math') && p.textContent.length > 60);
+    return el ? el.dataset.pid : null;
+  })()`);
+  const a = await editThroughPage(cdp, round, para, upperWord);
+  report('(10a) a paragraph edited through the page lands in its file, nothing else changed', a);
+
+  // (10b) a heading, a caption and an equation.
+  const picks = await evaluate(cdp, `(() => {
+    const pid = (sel) => { const el = document.querySelector(sel); return el ? el.dataset.pid : null; };
+    return { heading: pid('.prose > h2[data-pid], .prose > h3[data-pid], .prose > h4[data-pid]'),
+             caption: pid('.prose figcaption [data-pid]'),
+             equation: pid('.prose .equation[data-pid]') ||
+               ([...document.querySelectorAll('.prose > p[data-pid]')].find((p) =>
+                 p.querySelector('.math[data-display="1"]') && !p.dataset.editId) || {}).dataset?.pid || null };
+  })()`);
+  const b = [];
+  for (const kind of ['heading', 'caption', 'equation']) {
+    if (!picks[kind]) { b.push({ ok: false, detail: { kind, error: 'none on the page' } }); continue; }
+    const change = kind === 'equation'
+      ? (src) => (src.includes(' = ') ? src.replace(' = ', ' \\approx ') : null)
+      : upperWord;
+    const res = await editThroughPage(cdp, round, picks[kind], change);
+    res.detail.kind = kind;
+    b.push(res);
+  }
+  const shown = await evaluate(cdp, `(() => !!document.querySelector('.math[data-tex*="approx"]'))()`);
+  report('(10b) a heading, a caption and an equation edited through the page',
+         { ok: b.every(r => r.ok) && shown, detail: { edits: b.map(r => r.detail), approx: shown } });
+  await shot(cdp, '10-edits.png');
+
+  // (10d) unsaved text in the editor is offered back after a reload.
+  const target = await evaluate(cdp, `(() => {
+    const el = [...document.querySelectorAll('.prose > p[data-pid]')].find((p) =>
+      !p.dataset.editId && !p.querySelector('.hl, .math') && p.textContent.length > 60);
+    return el ? el.dataset.pid : null;
+  })()`);
+  const opened = await openBlockEditor(cdp, target);
+  const typed = 'Unsaved words from a reload check. ';
+  let d = { ok: false, detail: 'no editor' };
+  if (opened) {
+    await evaluate(cdp, `(() => { const t = document.querySelector('.block-editor textarea');
+      t.focus(); t.setSelectionRange(0, 0); return true; })()`);
+    await cdp.send('Input.insertText', { text: typed });
+    d = await withDialogWatch(cdp, async () => {
+      await reloadOn(cdp, () => cdp.send('Page.reload'));
+      return evaluate(cdp, `(() => { const box = document.querySelector('.block-editor');
+        return { open: !!box, value: box ? box.querySelector('textarea').value.slice(0, 40) : null,
+                 restored: !!(box && box.querySelector('.restored')),
+                 hidden: !!document.querySelector('.doc [data-pid="' + CSS.escape(${JSON.stringify(target)}) + '"][hidden]') }; })()`);
+    });
+    d = { ok: d.open && d.value.startsWith(typed.slice(0, 20)) && d.restored && d.hidden, detail: d };
+  }
+  report('(10d) unsaved text in the editor is offered back after a reload', d);
+
+  // (10e) a change to the lines underneath: the save is a 409 with the server's message, and
+  // the text stays in the editor and in storage.
+  let e = { ok: false, detail: 'no editor' };
+  const open = await evaluate(cdp, `(() => { const box = document.querySelector('.block-editor');
+    return box ? box.dataset.editPid : null; })()`);
+  if (open) {
+    const src = await evaluate(cdp, `(async () => { const box = document.querySelector('.block-editor');
+      const sec = box.closest('section.doc-item');
+      return (await fetch('/api/reviewer/source?item=' + encodeURIComponent(sec.dataset.item) +
+        '&pid=' + encodeURIComponent(box.dataset.editPid))).json(); })()`);
+    const firstLine = src.text.split('\n')[0];
+    await runThreadHelper(['replace-text', round.project, src.path, firstLine, firstLine + ' (agent)']);
+    await evaluate(cdp, `(() => {
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      document.querySelector('.block-editor textarea').focus();
+      return true; })()`);
+    await key(cdp, 'Enter', 'Enter', 13, 2);
+    e = await evaluate(cdp, `(async () => {
+      const toast = await __cp.until(() => document.querySelector('.toast'));
+      const box = document.querySelector('.block-editor');
+      const stored = Object.keys(sessionStorage).some(k => k.includes(':edit:'));
+      return { toast: toast ? toast.textContent : null, open: !!box,
+               kept: !!box && box.querySelector('textarea').value.startsWith(${JSON.stringify(typed.slice(0, 20))}),
+               stored: stored };
+    })()`);
+    e = { ok: !!e.toast && e.toast.includes('changed since the page loaded') && e.open && e.kept &&
+               e.stored, detail: e };
+    // Clean up: discard the text (the editor asks; the watch answers).
+    await withDialogWatch(cdp, async () => evaluate(cdp, `(() => {
+      document.querySelector('.block-editor .cancel').click(); return true; })()`));
+  }
+  report('(10e) a save over lines changed underneath is a 409 that keeps the text', e);
+
+  // (10f) Revert an unreviewed edit: the file holds the old text again.
+  const reverted = await evaluate(cdp, `(() => {
+    const cards = [...document.querySelectorAll('.edit-card')].filter(c => c.querySelector('button.revert'));
+    const mine = cards.find(c => JSON.parse(c.dataset.anchor || '{}').pid === ${JSON.stringify(para)});
+    return mine ? mine.dataset.editId : null;
+  })()`);
+  let f = { ok: false, detail: 'no edit card with Revert for the paragraph' };
+  if (reverted && a.detail.path) {
+    const file = path.join(round.project, a.detail.path);
+    await reloadOn(cdp, () => evaluate(cdp, `(() => {
+      document.querySelector('.edit-card[data-edit-id="' + CSS.escape(${JSON.stringify(reverted)}) + '"] button.revert').click();
+      return true; })()`));
+    const span = fs.readFileSync(file, 'utf-8').split('\n')
+      .slice(a.detail.lines[0] - 1, a.detail.lines[1]).join('\n');
+    const state = await where(reverted);
+    f = { ok: span === a.original && !!state && state.effective === 'reverted',
+          detail: { edit: reverted, back: span === a.original, state } };
+  }
+  report('(10f) Revert puts an unreviewed edit\'s old text back', f);
+
+  // (10g) accepted with the CLI: after a reload its marks are gone and its card is reviewed.
+  await runLectern(['--root', round.project, 'edits', 'accept', alone.edit_id, '--as', 'AI']);
+  await reloadOn(cdp, () => cdp.send('Page.reload'));
+  const g = await evaluate(cdp, `(() => {
+    const block = document.querySelector('.prose [data-edit-id="' + CSS.escape(${JSON.stringify(alone.edit_id)}) + '"]');
+    const card = document.querySelector('.edit-card[data-edit-id="' + CSS.escape(${JSON.stringify(alone.edit_id)}) + '"]');
+    return { marked: !!block, card: !!card, hidden: !!card && card.hidden };
+  })()`);
+  report('(10g) an edit accepted with the CLI shows no marks after a reload',
+         { ok: !g.marked && g.card && g.hidden, detail: g });
+
+  // (10h) flagged with the CLI: the thread waits on the reviewer, the card links it.
+  const flagged = JSON.parse(await runLectern(['--root', round.project, 'edits', 'flag',
+    onThread.edit_id, '--as', 'AI', '--text', 'Is this change meant? (browser check)', '--json']));
+  await reloadOn(cdp, () => cdp.send('Page.reload'));
+  const h = await evaluate(cdp, `(() => {
+    const thread = document.querySelector('.thread[data-thread-id="' + CSS.escape(${JSON.stringify(flagged.thread_id)}) + '"]');
+    const card = document.querySelector('.edit-card[data-edit-id="' + CSS.escape(${JSON.stringify(onThread.edit_id)}) + '"]');
+    const block = document.querySelector('.prose [data-edit-id="' + CSS.escape(${JSON.stringify(onThread.edit_id)}) + '"]');
+    return { waiting: thread ? (thread.querySelector('.waiting') || {}).textContent || null : null,
+             link: card && card.querySelector('.edit-thread') ? card.querySelector('.edit-thread').textContent : null,
+             bar: block ? block.dataset.editState : null };
+  })()`);
+  report('(10h) an edit flagged with the CLI opens a thread waiting on the reviewer, linked from its card',
+         { ok: !!h.waiting && h.waiting.includes('AB') && !!h.link &&
+               h.link.includes(flagged.thread_id) && h.bar === 'flagged', detail: h });
+
+  // (10i) the "show edits" switch hides marks and bars, keeps the cards, and is remembered.
+  const box = await evaluate(cdp, `(() => { const r = document.querySelector('#show-edits').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await clickReal(cdp, box.x, box.y);
+  await sleep(150);
+  const off = await evaluate(cdp, `(() => ({
+    hidden: document.querySelector('.reviewer').classList.contains('edits-hidden'),
+    del: [...document.querySelectorAll('del.tc-del')].every(d => getComputedStyle(d).display === 'none'),
+    bars: [...document.querySelectorAll('.prose [data-edit-state]')].every(b => getComputedStyle(b, '::after').display === 'none'),
+    cards: document.querySelectorAll('.edit-card').length }))()`);
+  await reloadOn(cdp, () => cdp.send('Page.reload'));
+  const kept = await evaluate(cdp, `(() => ({ checked: document.querySelector('#show-edits').checked,
+    hidden: document.querySelector('.reviewer').classList.contains('edits-hidden') }))()`);
+  const box2 = await evaluate(cdp, `(() => { const r = document.querySelector('#show-edits').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await clickReal(cdp, box2.x, box2.y);
+  await sleep(150);
+  const on = await evaluate(cdp, `!document.querySelector('.reviewer').classList.contains('edits-hidden')`);
+  report('(10i) the show-edits switch hides the marks and bars, keeps the cards, and is remembered',
+         { ok: off.hidden && off.del && off.bars && off.cards > 0 && !kept.checked && kept.hidden && on,
+           detail: { off, kept, on } });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await sleep(300);
+  await shot(cdp, '10-edits-dark.png');
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+}
+
+/* (10k) the main copy has editing off: no Edit button, and the route refuses. */
+async function checkNoEditing(cdp, report) {
+  const res = await evaluate(cdp, `(async () => {
+    const { sleep } = __rc;
+    const el = document.querySelector('.prose > p[data-pid]');
+    el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await sleep(100);
+    const r = await fetch('/api/reviewer/edits', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item: 'x', pid: 'x', path: 'x', line_start: 1, line_end: 1,
+                             before: 'x', after: 'y' }) });
+    const body = await r.json();
+    return { ok: !document.querySelector('.edit-button') && !document.querySelector('#show-edits') &&
+                 r.status === 400 && /editing/.test(body.error || ''),
+             detail: { button: !!document.querySelector('.edit-button'), status: r.status, error: body.error } };
+  })()`);
+  report('(10k) with editing off: no Edit button, and the edit route refuses', res);
+}
+
 async function latexProject(cdp) {
   return evaluate(cdp, `(async () => {
     for (const s of await (await fetch('/api/reviewer/items')).json()) {
@@ -2262,6 +2642,7 @@ async function checkLatex(cdp, report) {
     await loadAndPrepare(cdp, () => cdp.send('Page.navigate', { url }));
     await shot(cdp, 'initial.png');
     for (const c of CHECKS) await run(c);
+    await checkNoEditing(cdp, report);
     await checkRealMouseComment(cdp, report);
     await checkRealMouseCardClick(cdp, report);
     await checkReload(cdp, report, '(i) pane positions survive a reload', false);
@@ -2313,12 +2694,14 @@ async function checkLatex(cdp, report) {
     await checkReferences(cdp, report);
     await checkViewer(cdp, report, modules.includes('figures'));
     await checkColumns(cdp, report);
-    // Threads after revision rounds, on their own copy (the example projects only).
+    // Threads after revision rounds, and editing, on their own copy (the example projects only).
     if (roundUrl) {
       await checkRound(cdp, report);
+      await checkEditing(cdp, report);
       await loadAndPrepare(cdp, () => cdp.send('Page.navigate', { url }));
     } else {
-      console.log('SKIP  (9a)-(9f) revision rounds run on the example projects only');
+      console.log('SKIP  (9a)-(9f), (10a)-(10j) revision rounds and editing run on the example ' +
+                  'projects only');
     }
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');

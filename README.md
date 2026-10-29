@@ -16,6 +16,14 @@ Comments follow their text as the documents are revised: a thread is found again
 paragraph's content, not its position. "Show changes" on its card shows what changed since the
 comment, and a card says so when its text was edited or can no longer be found for certain.
 
+With `editing = true` under `[modules.reviewer]` (it is off by default), the human can also
+change wording on the page: Edit opens a paragraph's source lines in its place, and Save writes
+them to the file at once, changing nothing else in it. Each edit shows as a tracked change until
+an agent reviews it with `lectern edits`. The agent accepts it, with a note when it fixed a slip,
+or flags it, which opens a thread. Until then the human can revert it. A text editor holding a
+document in an old buffer can still overwrite such an edit when it saves, so re-read a document
+before editing it by hand.
+
 Documents are markdown or LaTeX. Either way, lectern tells an agent which source lines a comment
 is about. For LaTeX, `lectern init --format latex` points the reviewer at the main file; lectern
 renders it for review (it never compiles), numbers headings, figures, tables and equations (from

@@ -17,7 +17,7 @@ def test_render_config_markdown_is_unchanged_and_latex_names_main():
     latex = render_config("T", "latex", "paper.tex")
     data = tomllib.loads(latex)
     assert data["modules"]["reviewer"] == {"enabled": True, "reader": "latex-documents",
-                                           "main": "paper.tex", "threads": {
+                                           "main": "paper.tex", "editing": False, "threads": {
                                                "live": "reviews/reviewer/{item}.md"}}
     assert "# \\label{fig:<id>} in the figure environment. Uncomment to enable." in latex
     assert tomllib.loads(render_config("T", "latex"))["modules"]["reviewer"]["main"] == \

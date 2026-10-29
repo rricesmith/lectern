@@ -6,6 +6,7 @@ import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, panelsSlotHtml, slotLabe
          tableSlotHtml } from "../../web/figure.js";
 import { installTocSplitter } from "../../web/splitter.js";
 import { flash, scrollToCenter } from "../../web/threads.js";
+import { BlockEditor } from "./edit.js";
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -153,6 +154,8 @@ const view = {
     this.wireDblclick(doc);
     this.wireFigureComments(doc);
     this.wireRefs(doc);
+    this.editor = new BlockEditor(this, ctx);
+    this.editor.install(doc);
     await ctx.imagesSettled(doc);
     if (route.item) this.scrollToItem(route.item, false);
   },
@@ -169,6 +172,12 @@ const view = {
     if (notes && notes.count) {
       const n = h("span", "count notes", String(notes.count));
       n.title = notes.count === 1 ? "1 note" : notes.count + " notes";
+      a.appendChild(n);
+    }
+    const edits = badges.find((b) => b.kind === "unreviewed-edits");
+    if (edits && edits.count) {
+      const n = h("span", "count edits", String(edits.count));
+      n.title = edits.count === 1 ? "1 unreviewed edit" : edits.count + " unreviewed edits";
       a.appendChild(n);
     }
     // replaceState, not a hash change: the page stays rendered, the URL still bookmarks.
@@ -296,9 +305,11 @@ const view = {
 
   /* A double-click on a paragraph (nothing else) comments on the whole paragraph. A browser
      selects the double-clicked word first, so drop that selection. An open draft with typed
-     text wins: the double-click was most likely to copy a word, so touch nothing. */
+     text wins: the double-click was most likely to copy a word, so touch nothing; and so does
+     a double-click in the block editor. */
   wireDblclick(doc) {
     doc.addEventListener("dblclick", (ev) => {
+      if (ev.target.closest(".block-editor")) return;
       const panel = this.ctx.panel;
       if (panel.hasTypedDraft()) return;
       const sel = window.getSelection();
@@ -375,6 +386,11 @@ const view = {
 
   threadTargets(route) {
     return figureTargets(this.items);
+  },
+
+  /* The edit cards of an item (edit.js), shown in its group with the threads. */
+  panelCards(address) {
+    return this.editor ? this.editor.cards(address) : [];
   },
 
   blocks(address) {

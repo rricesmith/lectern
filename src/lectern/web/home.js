@@ -20,7 +20,7 @@ function h(tag, cls, text) {
 }
 
 const BADGE_TITLES = { "open-threads": "open threads", "pending-decisions": "decisions to make",
-                       notes: "notes" };
+                       notes: "notes", "unreviewed-edits": "unreviewed edits" };
 
 function badgeEls(badges) {
   return (badges || []).filter((b) => b.count).map((b) => {

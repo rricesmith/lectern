@@ -1,8 +1,10 @@
-/* Fetch wrapper: JSON in and out; failures become ApiError with a message fit for a toast. */
+/* Fetch wrapper: JSON in and out; failures become ApiError with a message fit for a toast, and
+   `detail`, the server's own message, when it sent one. */
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, detail) {
     super(message);
     this.status = status;
+    this.detail = detail || null;
   }
 }
 
@@ -26,9 +28,10 @@ export async function postJSON(path, body) {
   }
   const data = await r.json().catch(() => ({}));
   if (r.status === 409) {
-    throw new ApiError(409, "The thread file changed on disk — reload before commenting.");
+    throw new ApiError(409, "The thread file changed on disk — reload before commenting.",
+                       data.error);
   }
-  if (!r.ok) throw new ApiError(r.status, "Save failed: " + (data.error || r.status));
+  if (!r.ok) throw new ApiError(r.status, "Save failed: " + (data.error || r.status), data.error);
   return data;
 }
 
