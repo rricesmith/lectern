@@ -9,6 +9,7 @@
 import { toast } from "./api.js";
 import { NO_POSITION, blockLabel, compareSortKeys, defaultHeader, quoteIn } from "./anchors.js";
 import { diff, render as renderDiff } from "./diff.js";
+import { appendInline } from "./inline.js";
 
 /* The scrollTop that centres targetRect in a scroll container; both rects viewport-relative
    {top, height}. A target taller than the container is top-aligned. Clamped at 0; the browser
@@ -162,7 +163,8 @@ export class ThreadPanel {
       div.dataset.role = person ? person.role : "";
       const who = document.createElement("b");
       who.textContent = entry.speaker;
-      div.append(who, " ", entry.text);
+      div.append(who, " ");
+      appendInline(div, entry.text);
       card.appendChild(div);
     }
     if (thread.waiting_on && thread.waiting_on.length) {
