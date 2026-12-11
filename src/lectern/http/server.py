@@ -81,8 +81,12 @@ def file_response(path: Path) -> Response:
     return Response(200, Path(path).read_bytes(), content_type_for(path))
 
 
-def make_handler(ctx):
-    from . import routes
+def make_handler(ctx, dispatch=None):
+    """A request handler serving `ctx`. `dispatch(request)` answers a request that passed the
+    Host / Origin / body checks below; the default is the project server's routes. The hub
+    passes its own, so both servers share one set of checks."""
+    if dispatch is None:
+        from .routes import dispatch
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"{NAME}/{__version__}"
@@ -138,7 +142,7 @@ def make_handler(ctx):
                 request = Request(method, parsed.path,
                                   urllib.parse.parse_qs(parsed.query, keep_blank_values=True),
                                   self.headers, body, ctx)
-                response = routes.dispatch(request)
+                response = dispatch(request)
             except LecternError as exc:
                 response = json_response({"error": str(exc)}, exc.status)
             except Exception:
@@ -179,8 +183,9 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
-def make_server(ctx, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
-    return _Server((host, port), make_handler(ctx))
+def make_server(ctx, host: str = "127.0.0.1", port: int = 0,
+                dispatch=None) -> ThreadingHTTPServer:
+    return _Server((host, port), make_handler(ctx, dispatch))
 
 
 def serve(ctx, port: int = 8765, open_browser: bool = False) -> int:

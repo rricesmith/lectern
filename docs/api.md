@@ -16,7 +16,7 @@ JSON `{"error": "message"}`.
 
 | Request | Returns |
 |---|---|
-| `GET /api/project` | `{name, title, reviewer, people: [{key, name, role}], modules: [{name, title}]}` |
+| `GET /api/project` | `{name, title, root, reviewer, people: [{key, name, role}], modules: [{name, title}]}` (`root`: the project folder's absolute path) |
 | `GET /api/status` | who owes what: `{people: [{key, name, role, owes: [{kind, what, address, count?, n?}]}]}` |
 | `GET /api/home` | `{status, cards: [card]}`: the status above plus one card per enabled module that has one, in nav order |
 | `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` (badge kinds: `open-threads`, `pending-decisions`, `notes`, `unreviewed-edits`) |
@@ -313,6 +313,37 @@ With `reader = "latex-documents"`, the reviewer's item has the same shape, with 
   cannot show inline (a PDF).
 - **Item summaries** carry a `{kind: "notes", count}` badge for the note markers in the item.
 
+## Project hub
+
+`lectern hub` (default `127.0.0.1:8760`) is a second, small server listing the projects
+registered on this computer. It starts a project's own `lectern serve` as a windowless child
+process on the project's port when asked, and stops the children it started. It applies the
+same `Host`, `Origin` and `Content-Type` rules as a project server. Its writes name a project by
+its index in the registry, never by a path, so it only ever serves folders registered from the
+CLI.
+
+The registry is `~/.lectern/projects.json` (the `LECTERN_HOME` environment variable names
+another directory): `{"projects": [{path, port}]}` in registration order. A project keeps the
+port it was given at registration, the lowest free one from 8770 up. A child's output goes to
+`~/.lectern/logs/<port>.log`, replaced on each start; the hub started by `lectern launch`
+writes to `logs/8760.log` the same way.
+
+A project counts as running when its port answers `GET /api/project` with this project's
+`root`. A port answered by anything else is reported as a conflict, and Open refuses it.
+
+| Request | Returns |
+|---|---|
+| `GET /` | the hub page |
+| `GET /hub/api/info` | `{name, role: "hub", home}` |
+| `GET /hub/api/projects` | `{name, home, projects: [{index, path, port, url, exists, title, error, state: "up"\|"down"\|"conflict", detail, started_here, owes}]}`; `title` is read from the project's config (`error` when it does not load, or `"folder not found"`); `owes` (only while it runs) is `[{key, name, count}]` from its `/api/status` |
+| `POST /hub/api/projects/<i>/open` | start the project's server unless it is up and wait for it (up to 10 s): `{url, started}`. 409 for a port held by something else, or a server that exits or does not answer (the message ends with its log) |
+| `POST /hub/api/projects/<i>/stop` | stop the server, if this hub started it: `{stopped}`. 409 when it runs but was started some other way: the hub never stops a process it did not start |
+| `POST /hub/api/projects/<i>/restart` | stop, then open (a running child keeps the lectern code it started with) |
+| `POST /hub/api/unregister/<i>` | stop its child if any, remove it from the registry: `{removed}` |
+| `POST /hub/api/shutdown` | stop every child this hub started, answer `{stopping: true}`, then stop the hub |
+
+An index out of range is a 404. Closing the hub page stops nothing.
+
 ## CLI
 
 All commands take `--root DIR` before the command name (default: the nearest directory upward
@@ -320,9 +351,15 @@ holding `lectern.toml`; for `init`, the current directory).
 
 | Command | Does |
 |---|---|
-| `lectern init [--format markdown\|latex] [--main FILE]` | write `lectern.toml` and `LECTERN.md` if absent; never overwrites. `--format latex` writes a LaTeX reviewer (`--main`: the main file; default: the only `*.tex` file there with `\documentclass`) |
+| `lectern init [--format markdown\|latex] [--main FILE] [--no-register]` | write `lectern.toml` and `LECTERN.md` if absent; never overwrites. Then registers the project with the hub (a registry that cannot be written is a warning, not a failure) unless `--no-register`. `--format latex` writes a LaTeX reviewer (`--main`: the main file; default: the only `*.tex` file there with `\documentclass`) |
 | `lectern guide [--write]` | print the agent guide (`LECTERN.md`) the current config and lectern version generate; `--write` replaces the project's guide with it (the only command that overwrites it) |
 | `lectern serve [--port N] [--open]` | run the server (default port 8765) |
+| `lectern register [DIR]` | add the project to the hub's registry (DIR: default `--root`, else the project found from the current directory; it must hold `lectern.toml`); a project already registered keeps its port. Writes only the registry, never into the project |
+| `lectern unregister [DIR]` | remove it from the registry (the folder need not exist any more); exit 1 when it was not registered |
+| `lectern projects [--json]` | the registered projects: index, port, `up`, `down`, `conflict` or `missing`, and path |
+| `lectern hub [--port 8760] [--stop]` | run the hub in this terminal (stopping its children when it exits); `--stop` asks a running hub to shut down |
+| `lectern launch [--port 8760] [--no-browser]` | open the hub in a browser, first starting it windowless and detached (it outlives the terminal) when nothing answers; exit 1 when the port is held by something else |
+| `lectern shortcut [--desktop] [--start-menu] [--startup] [--dry-run]` | Windows only: make a `lectern.lnk` that runs `pythonw -m lectern launch` (default `--desktop`); the `--startup` one runs `launch --no-browser`, starting the hub at login. `--dry-run` prints what it would make |
 | `lectern check` | validate config, readers, paths and links; exit 1 on problems. Also reports a thread file that a module's `live` pattern matches but whose item no longer exists (its threads are not shown; skipped for `{stem}` patterns), a block the reader could not place in its file (`<file>: block <pid> has no source lines`), with editing on an edit log that is not one, that belongs to no item, or whose flagged edit's thread is gone, and each problem the document reader reports itself (LaTeX: a stale `.aux`, unresolved references, cite keys in no `.bib`, text inside a figure environment, tables shown as source, unknown commands and environments, …), and a `LECTERN.md` that differs from what `lectern guide` prints (line ends aside) |
 | `lectern threads [--target A]... [--waiting-on P] [--state S] [--json]` | list threads; `--json` prints the API object; the text output adds `at <path>[:<lines>]` under each thread with a source, followed by `(best guess)` or `(text not found)` when the source's status is `approximate` or `orphan` |
 | `lectern reply THREAD_ID --as P [--text T] [--verdict approved\|rejected] [--sha SHA] [--json]` | reply, or (a reviewer) give a verdict; text beginning `APPROVED`/`REJECTED` is refused (use `--verdict`), and from anyone but a reviewer so is a `RESOLVED` note |

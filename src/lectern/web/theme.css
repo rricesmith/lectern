@@ -344,3 +344,33 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-label { color: #e7eaf0; }
 .lb-file { color: #7b8796; font: 11.5px/1.4 var(--mono); }
 .figure img, .fig-tile img { cursor: zoom-in; }
+
+/* ---- the project hub (web/hub.html, web/hub.js): a column of project cards under a top bar
+   with Shut down. Unlike the project shell, this page scrolls as a whole. ---- */
+.hub-page .hub-bar, .hub-page .hub { max-width: 860px; margin: 0 auto; padding-left: 24px;
+  padding-right: 24px; }
+.hub-bar { align-items: center; }
+.hub { display: grid; gap: 14px; padding-top: 24px; padding-bottom: 24px; }
+.hub-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.hub-title { font-weight: 600; font-size: 16px; color: var(--ink); text-decoration: none;
+  overflow-wrap: anywhere; }
+a.hub-title:hover { color: var(--accent); }
+.hub-state { margin-left: auto; font-size: 11.5px; padding: 1px 8px; border-radius: 10px;
+  border: 1px solid var(--line); color: var(--ink-dim); white-space: nowrap; }
+.hub-state[data-state="up"] { color: var(--good); border-color: var(--good); background: var(--good-bg); }
+.hub-state[data-state="conflict"], .hub-state[data-state="missing"] {
+  color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
+.hub-path { font: 12px/1.5 var(--mono); color: var(--ink-dim); margin-top: 2px;
+  overflow-wrap: anywhere; }
+.hub-project p { margin: 6px 0 0; }
+.hub-owes { font-size: 13px; color: var(--ink-soft); }
+.hub-actions { display: flex; gap: 6px; margin-top: 10px; }
+.hub-button {
+  font: inherit; font-size: 12.5px; padding: 4px 10px; cursor: pointer;
+  background: var(--panel-2); color: var(--ink-soft);
+  border: 1px solid var(--line); border-radius: 5px;
+}
+.hub-button:hover:not(:disabled) { color: var(--ink); border-color: var(--accent); }
+.hub-button:disabled { opacity: .6; cursor: default; }
+.hub-button[hidden] { display: none; }
+.hub-off p { margin: 6px 0 0; }

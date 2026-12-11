@@ -12,7 +12,12 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     project), `address.py` (`module/item` addresses and thread ids), `files.py` (file roots,
     contained resolution, `/files/` URLs), `safewrite.py`, `errors.py` (exception types carry
     their HTTP status), `status.py` (who owes what, home cards), `check.py` (`lectern check`),
-    `cli.py`, `cli_edits.py` (the `edits` commands), `http/` (server + routes).
+    `cli.py`, `cli_edits.py` (the `edits` commands), `http/` (server + routes; the handler's
+    Host / Origin / body checks take the routes as a parameter, so the hub shares them).
+  - The launcher: `registry.py` (the projects on this computer, `~/.lectern/projects.json`, or
+    under `LECTERN_HOME`, with a stable port each), `hub.py` (the hub server and its routes,
+    windowless detached children, `launch`, Windows shortcuts). Tests set `LECTERN_HOME` to a
+    temporary directory (an autouse fixture in `tests/conftest.py`).
   - `threads/` — thread format, anchors (found by content: a snapshot of the block's text and its
     last-seen text, then the quote; the pid only breaks ties), markdown store, service (a reply
     refreshes the anchor's last-seen text).
@@ -28,7 +33,7 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     `checkpoints/` (records, home card), `figures/` (manifest, image resolution).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
-  - `web/` — shell, home page, API client, thread panel, shared text layer `text.js` (with
+  - `web/` — shell, home page, the hub page (`hub.html`, `hub.js`), API client, thread panel, shared text layer `text.js` (with
     `locateAnchor`, where a thread points on the page), anchors mirror, the word diff `diff.js`
     ("Show changes"), figure slot and card renderer `figure.js`, column handles `splitter.js`,
     the figure viewer `lightbox.js`, KaTeX glue `math.js`, theme, vendored KaTeX.

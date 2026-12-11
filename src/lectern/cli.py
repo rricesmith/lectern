@@ -383,9 +383,106 @@ def cmd_init(args) -> int:
     guide = root / AGENT_GUIDE_FILENAME
     if guide.exists():
         print(f"{AGENT_GUIDE_FILENAME} exists; left unchanged")
+    else:
+        guide.write_text(render_agent_guide(load_context(config)), encoding="utf-8",
+                         newline="\n")
+        print(f"wrote {AGENT_GUIDE_FILENAME} (generated from {CONFIG_FILENAME})")
+    if args.register:
+        # The project is made either way; a registry that cannot be written only warns.
+        try:
+            _register(root)
+        except (LecternError, OSError) as exc:
+            print(f"warning: not registered with the hub ({exc}); run `{NAME} register` "
+                  "later", file=sys.stderr)
+    return 0
+
+
+# -- the registry, the hub and the launcher ------------------------------------------------
+
+def _register(directory) -> None:
+    from . import registry
+    entry, added = registry.register(directory)
+    verb = "registered" if added else "already registered"
+    print(f"{verb}: {entry['path']} (port {entry['port']})")
+
+
+def _project_dir(args) -> Path:
+    """The folder a registry command names: DIR, else --root, else the project found upward
+    from the current directory."""
+    from .config import find_config
+    if args.dir:
+        return Path(args.dir)
+    if args.root:
+        return Path(args.root)
+    return find_config(Path.cwd()).parent
+
+
+def cmd_register(args) -> int:
+    _register(_project_dir(args))
+    return 0
+
+
+def cmd_unregister(args) -> int:
+    from . import registry
+    directory = _project_dir(args)
+    removed = registry.unregister(directory)
+    if removed is None:
+        print(f"not registered: {Path(directory).resolve()}")
+        return 1
+    print(f"unregistered: {removed['path']} (port {removed['port']} is free again)")
+    return 0
+
+
+def cmd_projects(args) -> int:
+    from . import registry
+    from .hub import probe
+    rows = []
+    for n, entry in enumerate(registry.load()):
+        exists = Path(entry["path"]).is_dir()
+        state, detail = probe(entry["port"], entry["path"]) if exists else ("missing", "")
+        rows.append({"index": n, "path": entry["path"], "port": entry["port"],
+                     "state": state, "detail": detail})
+    if args.json:
+        _dump({"projects": rows, "registry": str(registry.registry_path())})
         return 0
-    guide.write_text(render_agent_guide(load_context(config)), encoding="utf-8", newline="\n")
-    print(f"wrote {AGENT_GUIDE_FILENAME} (generated from {CONFIG_FILENAME})")
+    if not rows:
+        print(f"no projects registered ({registry.registry_path()}); run `{NAME} register` in "
+              "a project")
+    for row in rows:
+        print(f"{row['index']}  {row['port']}  {row['state']:<8}  {row['path']}"
+              + (f"  ({row['detail']})" if row["detail"] else ""))
+    return 0
+
+
+def cmd_hub(args) -> int:
+    from .hub import run_hub, stop_hub
+    if args.stop:
+        if stop_hub(args.port):
+            print(f"the hub on port {args.port} is shutting down (and the servers it started)")
+            return 0
+        print(f"no hub answers on port {args.port}")
+        return 1
+    return run_hub(args.port)
+
+
+def cmd_launch(args) -> int:
+    from .hub import launch
+    return launch(args.port, open_browser=not args.no_browser)
+
+
+def cmd_shortcut(args) -> int:
+    from .hub import make_shortcut, shortcut_plan
+    if sys.platform != "win32":
+        raise BadRequest("shortcuts are made on Windows only; elsewhere, run "
+                         f"`python -m {NAME} launch` (or point a launcher of your own at it)")
+    where = [key for key in ("desktop", "start_menu", "startup") if getattr(args, key)]
+    for plan in shortcut_plan(where or ["desktop"]):
+        line = f"{plan['path']} -> {plan['target']} {plan['arguments']}"
+        if args.dry_run:
+            print(f"would create {line}")
+        else:
+            make_shortcut(plan)
+            print(f"created {line}")
     return 0
 
 
@@ -417,6 +514,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="what the documents are written in (default: markdown)")
     p.add_argument("--main", help="LaTeX: the main file, relative to the project (default: the "
                                   "only *.tex file here with \\documentclass)")
+    p.add_argument("--no-register", dest="register", action="store_false",
+                   help="do not add the project to this computer's project hub")
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("guide", help="print the agent guide this config generates")
@@ -472,7 +571,50 @@ def build_parser() -> argparse.ArgumentParser:
 
     cli_edits.add_parser(sub)
     _add_checkpoint_parser(sub)
+    _add_hub_parsers(sub)
     return parser
+
+
+def _add_hub_parsers(sub) -> None:
+    from .hub import HUB_PORT
+    p = sub.add_parser("register", help="add a project to this computer's project hub")
+    p.add_argument("dir", nargs="?", help="the project folder (default: --root, else the "
+                                          "project found from the current directory)")
+    p.set_defaults(func=cmd_register)
+
+    p = sub.add_parser("unregister", help="remove a project from the hub (its files are "
+                                          "untouched)")
+    p.add_argument("dir", nargs="?", help="the project folder (it need not exist any more)")
+    p.set_defaults(func=cmd_unregister)
+
+    p = sub.add_parser("projects", help="list the registered projects, their ports and "
+                                        "whether each is running")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_projects)
+
+    p = sub.add_parser("hub", help="run the project hub (in this terminal)")
+    p.add_argument("--port", type=int, default=HUB_PORT)
+    p.add_argument("--stop", action="store_true",
+                   help="shut down the running hub and the servers it started")
+    p.set_defaults(func=cmd_hub)
+
+    p = sub.add_parser("launch", help="open the project hub in a browser, starting it "
+                                      "(windowless, in the background) when it is not running")
+    p.add_argument("--port", type=int, default=HUB_PORT)
+    p.add_argument("--no-browser", dest="no_browser", action="store_true",
+                   help="only make sure the hub is running")
+    p.set_defaults(func=cmd_launch)
+
+    p = sub.add_parser("shortcut", help="Windows: make shortcuts that run `launch` (default: "
+                                        "--desktop)")
+    p.add_argument("--desktop", action="store_true", help="on the desktop")
+    p.add_argument("--start-menu", dest="start_menu", action="store_true",
+                   help="in the Start menu")
+    p.add_argument("--startup", action="store_true",
+                   help="in the Startup folder: start the hub at login, without a browser")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true",
+                   help="print what would be made, make nothing")
+    p.set_defaults(func=cmd_shortcut)
 
 
 def main(argv=None) -> int:

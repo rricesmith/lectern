@@ -50,6 +50,21 @@ pointed at the folder, for working on lectern itself):
 
 Everything lectern knows is in plain files under your project. It binds 127.0.0.1 only.
 
+### Every project from one page
+
+`lectern init` also registers the project on this computer (`python -m lectern register` does it
+for a project made earlier). Then:
+
+    python -m lectern launch             # opens the project hub at http://127.0.0.1:8760/
+    python -m lectern shortcut           # Windows: a desktop shortcut that does the same
+                                         # (--start-menu; --startup starts the hub at login)
+
+The hub lists every registered project. Open starts that project's server in the background on
+its own port (8770 and up, kept from registration, so a bookmark keeps working) and goes there;
+no terminal has to stay open. Stop and Restart act on it (Restart picks up an updated lectern);
+Shut down stops every server the hub started, then the hub. Closing a browser tab stops nothing.
+`python -m lectern projects` lists the projects and whether each is running.
+
 The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Agents working in a
 project read the `LECTERN.md` that `lectern init` writes there. Working on lectern itself:
 [AGENTS.md](AGENTS.md).

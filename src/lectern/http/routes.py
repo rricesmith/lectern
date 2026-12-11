@@ -58,6 +58,7 @@ def _project(ctx):
     return json_response({
         "name": NAME,
         "title": ctx.config.title,
+        "root": str(ctx.root),
         "reviewer": ctx.config.reviewer.key,
         "people": [p.to_json() for p in ctx.people.values()],
         "modules": [{"name": m.name, "title": m.title} for m in ctx.modules.values()],

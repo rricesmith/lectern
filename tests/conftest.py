@@ -3,6 +3,17 @@ from pathlib import Path
 
 import pytest
 
+from lectern.registry import HOME_ENV
+
+
+@pytest.fixture(autouse=True)
+def lectern_home(tmp_path, monkeypatch) -> Path:
+    """Every test gets its own registry home, so none ever reads or writes the real one
+    (`~/.lectern`). Child processes inherit it through the environment."""
+    home = tmp_path / "lectern-home"
+    monkeypatch.setenv(HOME_ENV, str(home))
+    return home
+
 NOTES_CONFIG = """\
 [project]
 title = "Notes test"

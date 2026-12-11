@@ -17,10 +17,11 @@ def served(notes_project):
 
 
 def test_project_and_items(served):
-    ctx, port, _ = served
+    ctx, port, notes_project = served
     status, body = get_json(port, "/api/project")
     assert status == 200
     assert body["title"] == "Notes test" and body["name"] == "lectern"
+    assert body["root"] == str(notes_project.resolve())
     assert body["reviewer"] == "AB"
     assert body["people"][1] == {"key": "AI", "name": "Assistant", "role": "agent"}
     assert body["modules"] == [{"name": "notes", "title": "Notes"}]
