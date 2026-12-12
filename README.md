@@ -22,6 +22,15 @@ Everything lives in files in your project, and it runs locally (127.0.0.1 only).
     performed: what was done (with evidence), decisions for you to approve or reject, and who owes
     what next.
 
+## Design choices
+
+- Only humans choose when to close threads
+- Agents review all human edits for catching prose mistakes and comment when edits change the
+  shape or direction of the content
+- Comments are attached to text, not position
+- Files act as the only database, so everything is readable and versioned with git
+- Runs locally with nothing beyond Python
+
 ## Examples
 
 A chapter excerpt in the reviewer: comment threads in the panel on the right, an agent's reply
@@ -37,7 +46,7 @@ The home page opens on the latest checkpoint, with its decisions and who owes wh
 
 Needs Python 3.11 or later.
 
-    python -m pip install <path-to-lectern>
+    python -m pip install git+https://github.com/rricesmith/lectern
     cd <your project>
     python -m lectern init        # writes lectern.toml and LECTERN.md (never overwrites);
                                   # --format latex for a LaTeX project
