@@ -24,11 +24,14 @@ def test_init_in_an_empty_directory(tmp_path, capsys):
     assert main(["--root", str(project), "init"]) == 0
     out = capsys.readouterr().out
     assert "wrote lectern.toml" in out and "wrote LECTERN.md" in out
+    assert "wrote figures/manifest.md" in out
     config = (project / "lectern.toml").read_bytes()
     assert b"\r\n" not in config
     assert b'title = "fresh project"' in config
     ctx = load_context(project)
-    assert list(ctx.modules) == ["checkpoints", "reviewer"]
+    assert list(ctx.modules) == ["checkpoints", "reviewer", "figures"]
+    assert ctx.module("reviewer").editing is True and list(ctx.people) == ["HM", "AI"]
+    assert ctx.module("figures").item_ids() == []   # the starter manifest has no entries
     assert check_project(ctx) == []
     guide = (project / "LECTERN.md").read_text(encoding="utf-8")
     assert "python -m lectern threads --waiting-on AI" in guide

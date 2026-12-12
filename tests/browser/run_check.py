@@ -106,6 +106,7 @@ def round_copy(source: Path, dest: Path, out: Path, seed: int) -> Path:
     text = config.read_text(encoding="utf-8")
     if "[modules.reviewer]\n" not in text:
         raise SystemExit(f"{config}: no [modules.reviewer] table to turn editing on in")
+    text = text.replace("editing = false\n", "", 1)
     config.write_text(text.replace("[modules.reviewer]\n", "[modules.reviewer]\nediting = true\n",
                                    1), encoding="utf-8", newline="\n")
     result = run_round(dest, seed=seed, threads=10, rounds=2, edits=2)

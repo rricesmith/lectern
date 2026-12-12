@@ -13,13 +13,13 @@ PAPER = "% a comment: \\documentclass{fake}\n\\documentclass{article}\n\\begin{d
 def test_render_config_markdown_is_unchanged_and_latex_names_main():
     markdown = render_config("T")
     assert 'reader = "markdown-documents"\ndocuments = "docs/*.md"\nexclude = []\n' in markdown
-    assert "# **Figure <id>**. Uncomment to enable." in markdown
+    assert "# **Figure <id>**. Set enabled = false to hide it." in markdown
     latex = render_config("T", "latex", "paper.tex")
     data = tomllib.loads(latex)
     assert data["modules"]["reviewer"] == {"enabled": True, "reader": "latex-documents",
-                                           "main": "paper.tex", "editing": False, "threads": {
+                                           "main": "paper.tex", "editing": True, "threads": {
                                                "live": "reviews/reviewer/{item}.md"}}
-    assert "# \\label{fig:<id>} in the figure environment. Uncomment to enable." in latex
+    assert "# \\label{fig:<id>} in the figure environment. Set enabled = false to hide it." in latex
     assert tomllib.loads(render_config("T", "latex"))["modules"]["reviewer"]["main"] == \
         "main.tex"
 
@@ -41,8 +41,7 @@ def test_init_latex_finds_the_main_file(tmp_path, capsys):
     assert ctx.module("reviewer").item("front")["blocks"][0]["text"] == "Hi."
     guide = (tmp_path / "LECTERN.md").read_text(encoding="utf-8")
     assert "| Reviewer: main file | `paper.tex` |" in guide and "## Documents" in guide
-    assert "2. Include it with `\\includegraphics` from a path under one of the file roots." \
-        in guide
+    assert "Add or update its entry in the figure manifest (`figures/manifest.md`)" in guide
 
 
 def test_init_latex_without_a_single_main(tmp_path, capsys):

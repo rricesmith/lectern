@@ -69,7 +69,7 @@ class ReviewerModule(Module):
         if unknown:
             raise ConfigError(f"{where}.figure_roots: unknown root(s) {', '.join(unknown)}")
         self.figure_roots = [(n, ctx.roots[n]) for n in names]
-        editing = options.get("editing", False)
+        editing = options.get("editing", True)
         if not isinstance(editing, bool):
             raise ConfigError(f"{where}.editing: must be true or false")
         self.editing = editing

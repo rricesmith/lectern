@@ -53,6 +53,15 @@ def render_config(title: str, fmt: str = "markdown", main: str | None = None) ->
             .replace("{{figure_cite}}", cite))
 
 
+# Where the starter config puts the figure manifest; `init` writes an empty one there.
+FIGURE_MANIFEST = "figures/manifest.md"
+
+
+def render_figure_manifest() -> str:
+    """The starter figure manifest: a heading and one example entry inside a comment."""
+    return _template("figure-manifest.md")
+
+
 def source_format(ctx) -> str:
     """"latex" when the reviewer reads LaTeX, else "markdown"."""
     reviewer = ctx.modules.get("reviewer")

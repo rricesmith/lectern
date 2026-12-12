@@ -343,7 +343,7 @@ def test_the_latex_guide_checks_references_and_labels(example_latex_project):
 
 
 @pytest.mark.parametrize("fmt", ["markdown", "latex"])
-def test_the_starter_config_writes_editing_off(fmt):
+def test_the_starter_config_writes_editing_on(fmt):
     text = render_config("A project", fmt, "main.tex")
-    assert "\nediting = false" in text
-    assert tomllib.loads(text)["modules"]["reviewer"]["editing"] is False
+    assert "\nediting = true" in text
+    assert tomllib.loads(text)["modules"]["reviewer"]["editing"] is True

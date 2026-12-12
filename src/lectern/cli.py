@@ -363,7 +363,8 @@ def find_main(root: Path):
 
 def cmd_init(args) -> int:
     from .config import AGENT_GUIDE_FILENAME, CONFIG_FILENAME
-    from .guide import render_agent_guide, render_config
+    from .guide import (FIGURE_MANIFEST, render_agent_guide, render_config,
+                        render_figure_manifest)
     root = Path(args.root) if args.root else Path.cwd()
     if not root.is_dir():
         raise BadRequest(f"{root} is not a directory")
@@ -380,6 +381,13 @@ def cmd_init(args) -> int:
         config.write_text(render_config(root.resolve().name, args.format, main),
                           encoding="utf-8", newline="\n")
         print(f"wrote {CONFIG_FILENAME}")
+        # The starter config enables the figures module; give it an empty manifest to start
+        # from, so `check` has nothing to report (never overwrites one that exists).
+        manifest = root / FIGURE_MANIFEST
+        if not manifest.exists():
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(render_figure_manifest(), encoding="utf-8", newline="\n")
+            print(f"wrote {FIGURE_MANIFEST}")
     guide = root / AGENT_GUIDE_FILENAME
     if guide.exists():
         print(f"{AGENT_GUIDE_FILENAME} exists; left unchanged")

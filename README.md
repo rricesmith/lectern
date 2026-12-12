@@ -55,12 +55,15 @@ find the threads waiting on them, reply, review edits and write a checkpoint.
 
 ## How it works
 
-- **Threads** are markdown files next to your documents (`**RR:** …` / `**CC:** …`). Only the
+- **People**: `lectern.toml` names who takes part, and every comment, reply and edit is
+  recorded under one of their keys. The starter config has `HM` (the human reviewer: whatever
+  you do on the page is written as them) and `AI` (the agent); rename them as you like.
+- **Threads** are markdown files next to your documents (`**HM:** …` / `**AI:** …`). Only the
   human closes a thread (Approve or Reject on the page); an agent replies and the thread waits on
   the human again. A thread is found again by its paragraph's content, not its position, and
   "Show changes" on its card shows what changed since the comment.
-- **Edits**: with `editing = true` under `[modules.reviewer]` (off by default), Edit opens a
-  paragraph's source lines in place and Save writes them to the file. Each edit shows as a tracked
+- **Edits**: Edit opens a paragraph's source lines in place and Save writes them to the file
+  (`editing = false` under `[modules.reviewer]` makes the page read-only). Each edit shows as a tracked
   change until an agent reviews it with `lectern edits`: it accepts it, with a note when it fixed
   a slip, or flags it, which opens a thread. Until then the human can revert it.
 - **Checkpoints**: an agent writes one at the end of a session (`lectern checkpoint new`). The
@@ -69,9 +72,10 @@ find the threads waiting on them, reply, review edits and write a checkpoint.
 - **LaTeX**: `lectern init --format latex` points the reviewer at the main file. Lectern renders
   it for review (it never compiles), numbers headings, figures, tables and equations (from the
   last compile's `.aux` when it is up to date), and resolves references and citations.
-- **Figures**: an optional `figures` module keeps a manifest of the project's figures (a
-  reference image, candidates and a final pick), cited from documents as `**Figure <id>**`
-  (markdown) or by `\label{fig:<id>}` (LaTeX).
+- **Figures**: the `figures` module keeps a manifest of the project's figures (a reference
+  image, candidates and a final pick), cited from documents as `**Figure <id>**` (markdown) or
+  by `\label{fig:<id>}` (LaTeX). `init` writes an empty manifest at `figures/manifest.md` for the
+  agent to fill in.
 
 The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Working on lectern itself:
 [AGENTS.md](AGENTS.md).

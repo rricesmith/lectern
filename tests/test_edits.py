@@ -25,8 +25,8 @@ def today(monkeypatch):
 def configure(root, under="editing = true\n", tail=""):
     """`under` added below [modules.reviewer] in the project's config, `tail` at its end."""
     config = root / "lectern.toml"
-    text = config.read_text(encoding="utf-8").replace("[modules.reviewer]\n",
-                                                      "[modules.reviewer]\n" + under, 1)
+    text = config.read_text(encoding="utf-8").replace("editing = false\n", "", 1)
+    text = text.replace("[modules.reviewer]\n", "[modules.reviewer]\n" + under, 1)
     config.write_text(text + ("\n" + tail if tail else ""), encoding="utf-8", newline="\n")
     return root
 
@@ -82,9 +82,11 @@ PHOTOS_LINE = ("Photographs are taken on the hour from the first of October to t
 
 # -- config ----------------------------------------------------------------------------------
 
-def test_editing_is_off_by_default_and_the_log_has_a_default_place(example_project):
+def test_editing_is_on_by_default_and_the_log_has_a_default_place(example_project):
+    config = example_project / "lectern.toml"
+    config.write_text(config.read_text("utf-8").replace("editing = false\n", ""), "utf-8")
     module = reviewer(example_project)
-    assert module.editing is False
+    assert module.editing is True
     assert module.edits.log_path("02") == example_project / "reviews" / "edits" / "02.json"
 
 

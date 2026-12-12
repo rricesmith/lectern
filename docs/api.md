@@ -168,11 +168,11 @@ manifest id is normal.
 
 ## Editing (reviewer)
 
-Off by default. With
+On by default (`editing = false` makes the page read-only). The settings:
 
 ```toml
 [modules.reviewer]
-editing = true
+editing = true                        # the default
 
 [modules.reviewer.edits]
 log = "reviews/edits/{item}.json"     # the default; {item} and {stem} as for threads
@@ -351,7 +351,7 @@ holding `lectern.toml`; for `init`, the current directory).
 
 | Command | Does |
 |---|---|
-| `lectern init [--format markdown\|latex] [--main FILE] [--no-register]` | write `lectern.toml` and `LECTERN.md` if absent; never overwrites. Then registers the project with the hub (a registry that cannot be written is a warning, not a failure) unless `--no-register`. `--format latex` writes a LaTeX reviewer (`--main`: the main file; default: the only `*.tex` file there with `\documentclass`) |
+| `lectern init [--format markdown\|latex] [--main FILE] [--no-register]` | write `lectern.toml` and `LECTERN.md` if absent, and with a new config an empty figure manifest at `figures/manifest.md`; never overwrites. Then registers the project with the hub (a registry that cannot be written is a warning, not a failure) unless `--no-register`. `--format latex` writes a LaTeX reviewer (`--main`: the main file; default: the only `*.tex` file there with `\documentclass`) |
 | `lectern guide [--write]` | print the agent guide (`LECTERN.md`) the current config and lectern version generate; `--write` replaces the project's guide with it (the only command that overwrites it) |
 | `lectern serve [--port N] [--open]` | run the server (default port 8765) |
 | `lectern register [DIR]` | add the project to the hub's registry (DIR: default `--root`, else the project found from the current directory; it must hold `lectern.toml`); a project already registered keeps its port. Writes only the registry, never into the project |

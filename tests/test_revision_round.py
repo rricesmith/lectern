@@ -119,7 +119,7 @@ def test_the_same_seed_gives_the_same_rounds(tmp_path, name):
 def editing_on(project: Path) -> Path:
     config = project / "lectern.toml"
     config.write_text(config.read_text(encoding="utf-8").replace(
-        "[modules.reviewer]\n", "[modules.reviewer]\nediting = true\n", 1),
+        "editing = false\n", "editing = true\n", 1),
         encoding="utf-8", newline="\n")
     return project
 

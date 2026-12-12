@@ -4,9 +4,10 @@
 title = {{title}}
 # plugins = ".{{name}}/plugins"     # *.py files here may register readers or modules
 
-# People: the keys are the speaker labels in thread files (**ME:**, **AI:**).
-# Exactly one person has role "reviewer"; comments made in the browser are written as them.
-[people.ME]
+# People: the keys are the speaker labels in thread files (**HM:**, **AI:**), so every comment
+# and edit is attributed to one of them. Exactly one person has role "reviewer" (the human);
+# comments and edits made in the browser are written as them. Rename the keys as you like.
+[people.HM]
 name = "Your Name"
 role = "reviewer"
 
@@ -27,16 +28,16 @@ dir = "checkpoints"
 [modules.reviewer]
 enabled = true
 {{reviewer_source}}
-editing = false                    # true: the reviewer edits a block's source from the page
+editing = true                     # false: the page is read-only (comments only)
 
 [modules.reviewer.threads]
 live = "reviews/reviewer/{item}.md"
 
 # Figures: a manifest of the project's figures (reference | current), cited from documents as
-# {{figure_cite}}. Uncomment to enable.
-# [modules.figures]
-# enabled = true
-# manifest = "figures/manifest.md"
+# {{figure_cite}}. Set enabled = false to hide it.
+[modules.figures]
+enabled = true
+manifest = "figures/manifest.md"
 # reference_label = "Reference"
 # current_label = "Current"
 # scan = ["project:figures"]

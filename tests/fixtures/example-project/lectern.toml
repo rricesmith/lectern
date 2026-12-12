@@ -26,6 +26,7 @@ source = "journal.md"
 live = "checkpoints/{item}-review.md"
 
 [modules.reviewer]
+editing = false
 enabled = true
 reader = "markdown-documents"
 documents = "docs/*.md"
