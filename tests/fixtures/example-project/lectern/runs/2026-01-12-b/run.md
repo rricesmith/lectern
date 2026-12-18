@@ -23,7 +23,7 @@ Find the full-ice threshold that onset dates are least sensitive to.
 
 ## Inputs
 
-- `project:data/stations.csv`
+- `project:data/stations.csv` sha256 fedcba9876543210
 
 ## Config
 
@@ -48,3 +48,8 @@ Find the full-ice threshold that onset dates are least sensitive to.
 ## Conclusions
 
 - Onset dates move by under one day across 0.85-0.95; 0.9 is safe.
+
+## Checks
+
+- [AI 2026-01-15] The station list gained two rows after this run; the sweep reads
+  neither of them. Basis: `project:data/stations.csv` sha256 6147d0d87d5e1320.

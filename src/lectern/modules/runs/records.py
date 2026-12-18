@@ -250,3 +250,233 @@ def build_blocks(run: Run) -> list:
                         "tag": "p" if name in TEXT else "span", "html": block_html,
                         "text": html_text(block_html), "section": name, "index": i})
     return out
+
+
+# -- fingerprints, code state, probes and checks inside a record ---------------------------
+#
+# A bullet's backticked references each own the text after them, up to the next reference or a
+# ';'. In that text `sha256 <hex>` is the reference's fingerprint; after a `repo@commit` (a Code
+# bullet) "clean" or "dirty, diff sha256 <hex>" is the state of the work tree; a reference
+# preceded by the word "probe" is a probe command, and the text after its ':' is its value:
+#
+#   - `analysis@3f2a9c1e8b04` (clean)
+#   - tracked: `analysis:scripts/sweep.py`, `analysis:src/classify/`
+#   - `data:stations.csv` sha256 51c0a7d29be1f00e
+#   - probe `python --version`: Python 3.12.4
+#
+# A check (the Checks section) is a bullet `[<who> <date>] <text>`, optionally ending in the
+# reviewer's verdict `[approved <who> <date>]` or `[rejected <who> <date>: <reason>]`. Its text
+# may carry a basis in the same notation; an approved check's basis replaces the record's own
+# fingerprints for those references.
+
+FP_RE = re.compile(r"\bsha256[ :]([0-9a-fA-F]{8,64})\b")
+COMMIT_REF_RE = re.compile(r"^([A-Za-z0-9._-]+)@([0-9a-fA-F]{7,40})$")
+CHECK_RE = re.compile(r"^\[([A-Za-z][A-Za-z0-9_-]*) (\d{4}-\d{2}-\d{2})\]\s*(.*)$")
+VERDICT_RE = re.compile(r"\s*\[(approved|rejected) ([A-Za-z][A-Za-z0-9_-]*) "
+                        r"(\d{4}-\d{2}-\d{2})(?::\s*([^\]]*))?\]\s*$")
+FINGERPRINTED = ("Inputs", "Config", "Environment", "Outputs")
+
+
+def segments(text: str) -> list:
+    """[(ref, before, after)] for each backticked reference of a line: `before` is the text
+    since the previous reference, `after` the text up to the next one, cut at the first ';'."""
+    found = list(CODE_RE.finditer(text))
+    out = []
+    for i, m in enumerate(found):
+        start = found[i - 1].end() if i else 0
+        end = found[i + 1].start() if i + 1 < len(found) else len(text)
+        after = text[m.end():end].split(";", 1)[0]
+        out.append((m.group(1).strip(), text[start:m.start()], after))
+    return out
+
+
+def fingerprint_of(after: str) -> str:
+    m = FP_RE.search(after)
+    return m.group(1).lower() if m else ""
+
+
+@dataclass
+class Basis:
+    """What a run's result rests on: {root: (commit, diff digest or "")} for code, the tracked
+    paths of each code root, {ref: fingerprint} for files, {command: value} for probes."""
+    code: dict = field(default_factory=dict)
+    tracked: dict = field(default_factory=dict)
+    files: dict = field(default_factory=dict)
+    probes: dict = field(default_factory=dict)
+
+    def empty(self) -> bool:
+        return not (self.code or self.files or self.probes)
+
+
+def read_line(text: str, basis: Basis, sections=None) -> None:
+    """Adds what one line pins down to `basis`."""
+    for ref, before, after in segments(text):
+        if before.rstrip().lower().endswith("probe"):
+            value = after.lstrip().lstrip(":").strip().rstrip(".,")
+            if value:
+                basis.probes[ref] = value
+            continue
+        m = COMMIT_REF_RE.match(ref)
+        if m:
+            state = after.lower()
+            digest = fingerprint_of(after) if "dirty" in state else ""
+            basis.code[m.group(1)] = (m.group(2).lower(), digest)
+            continue
+        fp = fingerprint_of(after)
+        if fp:
+            basis.files[ref] = fp
+
+
+def basis_of(run: Run, include_checks: bool = True) -> Basis:
+    """The record's own basis, with every approved check's basis laid over it in order."""
+    basis = Basis()
+    for text in run.lists.get("Code", []):
+        if text.lower().startswith("tracked:"):
+            continue
+        read_line(text, basis)
+    for section in ("Inputs", "Config", "Environment"):
+        for text in run.lists.get(section, []):
+            read_line(text, basis)
+    for text in run.lists.get("Code", []):
+        if not text.lower().startswith("tracked:"):
+            continue
+        for ref in refs(text):
+            root, sep, rel = ref.partition(":")
+            if sep and root in basis.code:
+                basis.tracked.setdefault(root, []).append(rel.strip() or ".")
+            elif not sep and basis.code:
+                basis.tracked.setdefault(next(iter(basis.code)), []).append(ref)
+    if include_checks:
+        for check in checks(run):
+            if check["verdict"] == "approved":
+                read_line(check["text"], basis)
+    return basis
+
+
+def outputs_of(run: Run) -> list:
+    """[(ref, fingerprint or "")] of the Outputs bullets."""
+    out = []
+    for text in run.lists.get("Outputs", []):
+        for ref, before, after in segments(text):
+            if not COMMIT_REF_RE.match(ref) and not URL_LIKE.match(ref):
+                out.append((ref, fingerprint_of(after)))
+    return out
+
+
+URL_LIKE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
+
+
+def checks(run: Run) -> list:
+    """The Checks bullets that follow the check grammar, numbered from 1:
+    [{n, by, date, text, verdict, decided_by, decided_date, reason, index}]; `index` is the
+    bullet's position in the section."""
+    out = []
+    for index, text in enumerate(run.lists.get("Checks", [])):
+        m = CHECK_RE.match(text)
+        if not m:
+            continue
+        body = m.group(3)
+        verdict = VERDICT_RE.search(body)
+        entry = {"n": len(out) + 1, "by": m.group(1), "date": m.group(2), "index": index,
+                 "verdict": None, "decided_by": None, "decided_date": None, "reason": None}
+        if verdict:
+            body = body[:verdict.start()]
+            entry.update(verdict=verdict.group(1), decided_by=verdict.group(2),
+                         decided_date=verdict.group(3),
+                         reason=(verdict.group(4) or "").strip() or None)
+        entry["text"] = body.strip()
+        out.append(entry)
+    return out
+
+
+# -- edits lectern makes to a record: each changes the lines it names and nothing else ------
+def _newline(text: str) -> str:
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def _section_span(lines: list, name: str):
+    """(heading index, end index) of a `## name` section, or None."""
+    start = None
+    for i, line in enumerate(lines):
+        c = _content(line)
+        if start is None:
+            if c.strip() == f"## {name}":
+                start = i
+        elif HEADING_RE.match(c):
+            return start, i
+    return (start, len(lines)) if start is not None else None
+
+
+def append_bullet(text: str, section: str, bullet: str) -> str:
+    """`- bullet` as the last item of `section`, which is added at the end when missing."""
+    nl = _newline(text)
+    lines = split_lines(text)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += nl
+    span = _section_span(lines, section)
+    if span is None:
+        if lines and _content(lines[-1]).strip():
+            lines.append(nl)
+        lines.extend([f"## {section}{nl}", nl, f"- {bullet}{nl}"])
+        return "".join(lines)
+    start, end = span
+    last = start
+    for i in range(start + 1, end):
+        if _content(lines[i]).strip():
+            last = i
+    if last == start:
+        lines[start + 1:start + 1] = [nl, f"- {bullet}{nl}"]
+    else:
+        lines.insert(last + 1, f"- {bullet}{nl}")
+    return "".join(lines)
+
+
+def append_to_check(text: str, n: int, suffix: str) -> str:
+    """`suffix` added to the last line of check `n` (as checks() numbers them)."""
+    run = parse(text, "x")
+    found = [c for c in checks(run) if c["n"] == n]
+    if not found:
+        raise ValueError(f"no check {n}")
+    index = found[0]["index"]
+    lines = split_lines(text)
+    start, end = _section_span(lines, "Checks")
+    bullet, last = -1, None
+    for i in range(start + 1, end):
+        raw = _content(lines[i])
+        if raw.startswith("- "):
+            bullet += 1
+            if bullet > index:
+                break
+            if bullet == index:
+                last = i
+        elif raw.strip() and raw[0] in " \t" and bullet == index:
+            last = i
+    if last is None:
+        raise ValueError(f"no check {n}")
+    line = lines[last]
+    ending = line[len(_content(line)):]
+    lines[last] = _content(line).rstrip() + " " + suffix + ending
+    return "".join(lines)
+
+
+def set_front(text: str, key: str, value) -> str:
+    """The front-matter line `key: value` set (added before the closing '---' when missing),
+    or removed when `value` is None."""
+    nl = _newline(text)
+    lines = split_lines(text)
+    if not lines or _content(lines[0]).lstrip("\ufeff") != "---":
+        raise ValueError("no front matter")
+    for j in range(1, len(lines)):
+        c = _content(lines[j])
+        if c == "---":
+            if value is not None:
+                lines.insert(j, f"{key}: {value}{nl}")
+            return "".join(lines)
+        m = FRONT_LINE_RE.match(c)
+        if m and m.group(1) == key:
+            if value is None:
+                del lines[j]
+            else:
+                lines[j] = f"{key}: {value}" + lines[j][len(c):]
+            return "".join(lines)
+    raise ValueError("front matter: no closing '---' line")

@@ -17,7 +17,7 @@ Draw the onset map for the results with the 0.9 threshold.
 
 ## Inputs
 
-- `project:data/stations.csv`
+- `project:data/stations.csv` sha256 0123456789abcdef
 
 ## Config
 
@@ -25,7 +25,7 @@ Draw the onset map for the results with the 0.9 threshold.
 
 ## Outputs
 
-- `figures:current/onset-map.png`
+- `figures:current/onset-map.png` sha256 771c41028426a4c9
 
 ## Conclusions
 

@@ -12,7 +12,8 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     project), `address.py` (`module/item` addresses and thread ids), `files.py` (file roots,
     contained resolution, `/files/` URLs), `safewrite.py`, `errors.py` (exception types carry
     their HTTP status), `status.py` (who owes what, the home page's data), `check.py` (`lectern check`),
-    `cli.py`, `cli_edits.py` (the `edits` commands), `http/` (server + routes; the handler's
+    `cli.py`, `cli_edits.py` (the `edits` commands), `cli_runs.py` (`run` and the `runs`
+    commands), `http/` (server + routes; the handler's
     Host / Origin / body checks take the routes as a parameter, so the hub shares them).
   - The launcher: `registry.py` (the projects on this computer, `~/.lectern/projects.json`, or
     under `LECTERN_HOME`, with a stable port each), `hub.py` (the hub server and its routes,
@@ -32,8 +33,12 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
     `checkpoints/` (records, Activity entries, the decision buttons on the home page),
     `figures/` (manifest, image resolution),
-    `runs/` (run records: `records.py`, the format and the page's blocks; `reader.py`, the
-    `markdown-runs` reader; `module.py`, items, the home tile, Activity and `check`).
+    `runs/` (run records: `records.py`, the format, the page's blocks, fingerprints and checks
+    in a record, and the edits lectern makes to one; `reader.py`, the `markdown-runs` reader;
+    `fingerprint.py`, file hashes with their cache in `.lectern/cache/`, read-only git and
+    probes; `freshness.py`, whether a run still stands; `runner.py`, `lectern run`;
+    `module.py`, items, owes, checks, status, figure links, the home tile, Activity and
+    `check`).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
   - `web/` — shell, home page (tiles, "Your turn", Activity, module cards), the hub page (`hub.html`, `hub.js`), API client, thread panel, shared text layer `text.js` (with
@@ -72,6 +77,10 @@ Never point a development run at an adopting project's own files.
 - Runtime: Python ≥ 3.11, stdlib + `Markdown` only (dev: `pytest`). Browser: plain ES modules, no
   build step, no CDN, no network access at runtime.
 - Files are the database: never keep state that is not on disk.
+- The roots a project reads (code repositories, data) are read-only: lectern never writes a
+  file, a git ref or an index refresh there. Git is called with `--no-optional-locks` and read
+  commands only. Lectern's own files stay in the project, under `lectern/` or `.lectern/`
+  (`.lectern/cache/` is disposable and ignores itself in git).
 - A document is written only by an edit the reviewer makes on the page, through
   `modules/reviewer/edits.py`: matched by the text it replaces, atomic, logged for the agent to
   review, and only while the project has `editing = true`. Every other change to a document is
@@ -130,7 +139,9 @@ or curly quotes.
   page's Activity list), `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines;
   the thread `source` field is null for a module without it) and
   `source_locators(item_ids)` (the same for many items at once, returning
-  `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is
+  `{item_id: locate(anchor)}`; the thread service prefers it when present). `background()` returns
+  `[(seconds, job)]` that `lectern serve` runs on daemon threads, once at start and then every
+  `seconds` (the runs module's probes). The name `home` is
   reserved. A card is drawn from its generic `rows` unless the module's `view.js` exports
   `async homeCard(el, card, ctx)`, which may return thread-panel hooks (`threadTargets`,
   `locate`, `orderKey`, `selectionAnchor`, `reveal`); the home page shows its thread panel only

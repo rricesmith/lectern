@@ -140,7 +140,10 @@ def test_items_newest_first(ctx):
     kept = items[1]
     assert kept["metrics"] == [["shift per step (days)", "0.6"], ["unusable fraction", "0.21"]]
     assert kept["params"] == [["threshold", "0.80-0.95"], ["seed", "17"]]
-    assert kept["badges"] == [{"kind": "open-threads", "count": 1}]
+    assert kept["badges"] == [{"kind": "open-threads", "count": 1},
+                              {"kind": "stale", "state": "stale"}]
+    assert kept["fresh"] == {"state": "stale", "reasons": 2, "pending": True}
+    assert items[2]["fresh"] is None          # only kept and key runs are assessed
 
 
 def test_a_directory_without_a_record_or_a_file_beside_them_is_not_a_run(ctx, example_project):

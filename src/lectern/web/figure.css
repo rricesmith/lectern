@@ -50,3 +50,9 @@
   gap: 8px; padding: 0; list-style: none; }
 .fig-path { display: block; font: 10.5px/1.4 var(--mono); word-break: break-all;
   user-select: all; }
+/* The runs a figure links to; a stale run's figure says so. */
+.fig-runs { display: inline-flex; gap: 6px; align-items: baseline; font-size: 11.5px; }
+.fig-run { color: var(--ink-soft); }
+.fig-stale { margin-left: 3px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--warn);
+  color: var(--warn); font-size: 10.5px; }
+.fig-card-runs { margin-top: 2px; }

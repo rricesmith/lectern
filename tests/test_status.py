@@ -78,6 +78,10 @@ def test_status_for_the_example_project(example_project):
          "n": 2},
         {"kind": "declared", "what": "send the station list to the co-author.",
          "address": CP},
+        {"kind": "approve-check",
+         "what": "Approve check on Cover sweep, thresholds 0.80-0.95: The station list gained "
+                 "two rows after this run; the sweep reads neither of them.",
+         "address": "runs/2026-01-12-b", "n": 1},
     ]
     assert ai["owes"] == [
         {"kind": "threads", "what": "1 thread on Onset series extended", "address": CP,
@@ -94,6 +98,9 @@ def test_status_for_the_example_project(example_project):
          "address": CP, "n": 3},
         {"kind": "declared", "what": "regenerate the cover figure with the new reference period.",
          "address": CP},
+        {"kind": "check-run", "what": "Check run Onset map, 2025 season "
+                                      "(project:data/stations.csv changed since the run)",
+         "address": "runs/2026-01-14-a"},
     ]
 
 

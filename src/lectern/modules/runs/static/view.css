@@ -102,3 +102,37 @@
 @media (max-width: 760px) {
   .run-page { height: auto; overflow: visible; padding: 0; }
 }
+
+/* Freshness: whether what a run rests on moved since it ran. */
+.run-fresh {
+  display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 9px;
+  font-size: 11px; line-height: 17px; border: 1px solid var(--warn);
+  color: var(--warn); white-space: nowrap;
+}
+.run-fresh[data-state="missing"] { border-color: var(--stop); color: var(--stop); }
+.run-fresh[data-state="unknown"] { border-color: var(--line); color: var(--ink-dim); }
+.run-fresh[data-state="pending"] { border-color: var(--accent); color: var(--accent); }
+.run-freshness {
+  margin: 10px 0 16px; padding: 10px 14px; border-radius: 8px;
+  border: 1px solid var(--line); border-left: 4px solid var(--line); background: var(--panel);
+}
+.run-freshness[data-state="current"] { border-left-color: var(--good); }
+.run-freshness[data-state="stale"] { border-left-color: var(--warn); }
+.run-freshness[data-state="missing"] { border-left-color: var(--stop); }
+.run-freshness[data-state="pending"] { border-left-color: var(--accent); }
+.run-fresh-head { margin: 0; }
+.run-reasons { margin: 6px 0 0; padding-left: 18px; }
+.run-reason-row[data-state="missing"] code { color: var(--stop); }
+.run-outputs-moved, .run-fresh-hint { margin: 6px 0 0; color: var(--ink-dim); font-size: 13px; }
+.run-pending { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.run-pending-label { font-weight: 600; }
+.run-verdict { display: inline-flex; gap: 6px; margin-left: 6px; }
+.run-reason-box { display: flex; gap: 6px; width: 100%; margin-top: 4px; }
+.run-reason-box .run-reason { flex: 1; }
+.run-approve { background: var(--good); color: #fff; border: 0; border-radius: 4px; padding: 2px 10px; cursor: pointer; }
+.run-reject, .run-reject-confirm { background: transparent; color: var(--stop); border: 1px solid currentColor; border-radius: 4px; padding: 1px 9px; cursor: pointer; }
+.run-cancel { background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 1px 9px; cursor: pointer; }
+.run-status-box { display: inline-flex; gap: 4px; }
+.run-status-select, .run-replaced-by { font: inherit; font-size: 12px; }
+.run-log { font-size: 12px; }
+.owes-list .run-verdict { margin-left: 8px; }

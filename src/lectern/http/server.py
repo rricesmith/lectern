@@ -10,6 +10,8 @@ import json
 import mimetypes
 import socket
 import sys
+import threading
+import time
 import traceback
 import urllib.parse
 import webbrowser
@@ -188,6 +190,29 @@ def make_server(ctx, host: str = "127.0.0.1", port: int = 0,
     return _Server((host, port), make_handler(ctx, dispatch))
 
 
+def start_background(ctx) -> list:
+    """Start each module's background jobs (`background()` -> [(seconds, job)]) on daemon
+    threads: each job runs once now, then every `seconds`. A failing job is reported and
+    retried at its next turn; it never stops the server."""
+    threads = []
+    for module in ctx.modules.values():
+        jobs = getattr(module, "background", None)
+        for seconds, job in (jobs() if jobs else []):
+            def loop(seconds=seconds, job=job, name=module.name):
+                while True:
+                    try:
+                        job()
+                    except Exception as exc:          # noqa: BLE001 - reported, then retried
+                        print(f"{NAME}: {name}: background job failed: {exc!r}",
+                              file=sys.stderr)
+                    time.sleep(seconds)
+            thread = threading.Thread(target=loop, daemon=True,
+                                      name=f"{module.name}-background")
+            thread.start()
+            threads.append(thread)
+    return threads
+
+
 def serve(ctx, port: int = 8765, open_browser: bool = False) -> int:
     try:
         srv = make_server(ctx, port=port)
@@ -198,6 +223,7 @@ def serve(ctx, port: int = 8765, open_browser: bool = False) -> int:
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"{NAME} serving {ctx.config.title} on {url}  (project: {ctx.root})")
     print("Ctrl-C to stop.")
+    start_background(ctx)
     if open_browser:
         webbrowser.open(url)
     try:

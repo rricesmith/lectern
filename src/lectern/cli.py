@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import NAME, __version__, cli_edits
+from . import NAME, __version__, cli_edits, cli_runs
 from .address import parse_address, parse_thread_id
 from .context import load_context
 from .errors import BadRequest, LecternError, NotFound
@@ -172,7 +172,8 @@ def cmd_status(args) -> int:
         if not person["owes"]:
             print("    nothing")
         for owe in person["owes"]:
-            where = owe["address"] + (f", decision {owe['n']}" if "n" in owe else "")
+            noun = "check" if owe.get("kind") == "approve-check" else "decision"
+            where = owe["address"] + (f", {noun} {owe['n']}" if "n" in owe else "")
             print(f"    {owe['what']}  ({where})")
     return 0
 
@@ -579,6 +580,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     cli_edits.add_parser(sub)
     _add_checkpoint_parser(sub)
+    cli_runs.add_parser(sub)
     _add_hub_parsers(sub)
     return parser
 

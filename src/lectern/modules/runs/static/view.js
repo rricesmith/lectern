@@ -7,7 +7,11 @@
    A run's page draws its record: every paragraph and bullet is a block carrying its pid, so
    anchored comments work as in the reviewer (../../web/text.js). A bullet's references sit
    outside its block, so a comment anchors to the text alone; an output image shows below its
-   list and opens in the figure viewer. */
+   list and opens in the figure viewer. Above the record, its freshness: whether what the run
+   rests on (code, inputs, config files, probes) moved since, and a proposed check with Approve
+   and Reject. The status menu marks a run kept, key or superseded.
+
+   oweActions gives a proposed check the same Approve and Reject on the home page. */
 import { NO_POSITION, pidOrdinal, threadSortKey } from "../../web/anchors.js";
 import { anchorFromSelection, blockAnchor, locateAnchor, sectionBlocks } from "../../web/text.js";
 
@@ -44,6 +48,103 @@ export function when(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(iso || "");
   if (!m || +m[2] < 1 || +m[2] > 12) return iso || "";
   return String(+m[3]) + " " + MONTHS[+m[2] - 1] + " " + m[1] + (m[4] ? " " + m[4] : "");
+}
+
+export const CONFLICT_TOAST = "This run's record changed on disk \u2014 showing the current " +
+  "version.";
+const FRESH_WORDS = { current: "current", stale: "stale", missing: "input missing",
+                      unknown: "partly checked", unchecked: "pins nothing down" };
+const FRESH_TITLES = {
+  current: "Nothing this run rests on has changed since it ran.",
+  stale: "Something this run rests on changed since it ran: check whether the result stands.",
+  missing: "An input this run read is gone.",
+  unknown: "Some of what this run rests on could not be compared.",
+  unchecked: "The record names no commit, fingerprinted input or probe, so it cannot go stale.",
+};
+
+function button(cls, label) {
+  const b = h("button", cls, label);
+  b.type = "button";
+  return b;
+}
+
+/* The word for a summary's freshness: null when there is nothing to say. */
+export function freshWord(fresh) {
+  if (!fresh) return null;
+  if (fresh.pending) return "check proposed";
+  if (fresh.state === "current" || fresh.state === "unchecked") return null;
+  return FRESH_WORDS[fresh.state] || fresh.state;
+}
+
+function freshChip(fresh) {
+  const word = freshWord(fresh);
+  if (!word) return null;
+  const c = h("span", "run-fresh", word);
+  c.dataset.state = fresh.pending ? "pending" : fresh.state;
+  c.title = fresh.pending ? "A check waits for the reviewer." : FRESH_TITLES[fresh.state] || "";
+  return c;
+}
+
+/* Approves or rejects check n of a run. The run is read again first: unless check n is still
+   undecided with the text that was shown, nothing is written and the page is redrawn. */
+async function decideCheck(ctx, id, n, text, body, buttons) {
+  if (buttons.some((b) => b.disabled)) return;
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const item = await ctx.api.get("/api/runs/items/" + encodeURIComponent(id));
+    const c = (item.checks || []).find((x) => x.n === n);
+    if (!c || c.verdict || c.text !== text) {
+      ctx.toast(CONFLICT_TOAST);
+      await ctx.refresh();
+      return;
+    }
+    await ctx.api.post("/api/runs/" + encodeURIComponent(id) + "/checks/" + n,
+                       Object.assign({ sha: item.sha }, body));
+  } catch (e) {
+    buttons.forEach((b) => { b.disabled = false; });
+    ctx.toast(e.status === 409 ? CONFLICT_TOAST : e.message);
+    if (e.status === 409) await ctx.refresh();
+    return;
+  }
+  await ctx.refresh();
+}
+
+/* Approve and Reject for check n, appended to `host` (Reject asks for an optional reason). */
+function verdictButtons(ctx, host, id, n, text) {
+  const box = h("span", "run-verdict");
+  const approve = button("run-approve", "Approve");
+  const reject = button("run-reject", "Reject");
+  approve.addEventListener("click", () => decideCheck(ctx, id, n, text,
+                                                      { verdict: "approved" }, [approve, reject]));
+  reject.addEventListener("click", () => {
+    if (host.querySelector(".run-reason-box")) return;
+    const row = h("div", "run-reason-box");
+    const input = h("input", "run-reason");
+    input.type = "text";
+    input.placeholder = "reason (optional)";
+    const confirm = button("run-reject-confirm", "Reject");
+    const cancel = button("run-cancel", "Cancel");
+    confirm.addEventListener("click", () => decideCheck(
+      ctx, id, n, text, { verdict: "rejected", reason: input.value.trim() || null },
+      [approve, reject, confirm]));
+    cancel.addEventListener("click", () => row.remove());
+    input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") confirm.click(); });
+    row.append(input, confirm, cancel);
+    host.appendChild(row);
+    input.focus({ preventScroll: true });
+  });
+  box.append(approve, reject);
+  host.appendChild(box);
+}
+
+/* The home page's hook: a proposed check on a run gets Approve and Reject. */
+export async function oweActions(li, owe, ctx) {
+  if (owe.kind !== "approve-check") return;
+  await ensureStylesheet(CSS_HREF);
+  const id = owe.address.slice(owe.address.indexOf("/") + 1);
+  const item = await ctx.api.get("/api/runs/items/" + encodeURIComponent(id));
+  const c = (item.checks || []).find((x) => x.n === owe.n && !x.verdict);
+  if (c) verdictButtons(ctx, li, id, c.n, c.text);
 }
 
 function chip(status) {
@@ -102,7 +203,11 @@ function seriesTable(group, ctx) {
       cell.appendChild(c);
     }
     tr.appendChild(cell);
-    tr.appendChild(h("td")).appendChild(chip(run.status));
+    const statusCell = h("td");
+    statusCell.appendChild(chip(run.status));
+    const fresh = freshChip(run.fresh);
+    if (fresh) statusCell.append(" ", fresh);
+    tr.appendChild(statusCell);
     const pick = (pairs, name) => {
       const found = (pairs || []).find((p) => p[0] === name);
       return found ? found[1] : "";
@@ -160,6 +265,8 @@ class RunView {
     art.appendChild(this.header());
     const links = this.links();
     if (links) art.appendChild(links);
+    const fresh = this.freshness();
+    if (fresh) art.appendChild(fresh);
     const blocks = new Map(item.blocks.map((b) => [b.section + ":" + b.index, b]));
     for (const name of SECTIONS) {
       const sec = this.section(name, blocks);
@@ -188,12 +295,116 @@ class RunView {
       head.appendChild(exit);
     }
     if (item.author) head.appendChild(h("span", "run-author", "by " + item.author));
+    if (item.log) {
+      const log = h("a", "run-log", "log");
+      log.href = "/api/runs/" + encodeURIComponent(item.id) + "/log";
+      log.target = "_blank";
+      log.rel = "noopener";
+      log.title = "the program's console output";
+      head.appendChild(log);
+    }
+    if (item.source) head.appendChild(this.statusMenu());
     const comment = h("button", "run-comment", "Comment on this run");
     comment.type = "button";
     comment.addEventListener("click", () => this.ctx.panel.openDraft(
       { address: item.address, anchor: null, key: NO_POSITION.slice() }));
     head.appendChild(comment);
     return head;
+  }
+
+  /* The status menu: choosing "superseded" asks which run replaced this one. */
+  statusMenu() {
+    const item = this.item;
+    const box = h("span", "run-status-box");
+    const select = h("select", "run-status-select");
+    select.title = "mark this run";
+    for (const s of ["scratch", "kept", "key", "failed", "superseded"]) {
+      const o = h("option", null, s);
+      o.value = s;
+      if (s === item.status) o.selected = true;
+      select.appendChild(o);
+    }
+    const save = async (body) => {
+      select.disabled = true;
+      try {
+        await this.ctx.api.post("/api/runs/" + encodeURIComponent(item.id) + "/status",
+                                Object.assign({ sha: item.sha }, body));
+      } catch (e) {
+        select.disabled = false;
+        this.ctx.toast(e.status === 409 ? CONFLICT_TOAST : e.message);
+        if (e.status !== 409) return;
+      }
+      await this.ctx.refresh();
+    };
+    select.addEventListener("change", async () => {
+      const old = box.querySelector(".run-replaced-by");
+      if (old) old.remove();
+      if (select.value !== "superseded") {
+        save({ status: select.value });
+        return;
+      }
+      const runs = (await this.ctx.api.get("/api/runs/items")).filter((r) => r.id !== item.id);
+      const pick = h("select", "run-replaced-by");
+      pick.appendChild(h("option", null, "replaced by\u2026")).value = "";
+      for (const r of runs) {
+        const o = h("option", null, r.id + " \u00b7 " + r.title);
+        o.value = r.id;
+        pick.appendChild(o);
+      }
+      pick.addEventListener("change", () => {
+        if (pick.value) save({ status: "superseded", superseded_by: pick.value });
+      });
+      box.appendChild(pick);
+    });
+    box.appendChild(select);
+    return box;
+  }
+
+  /* Whether the run still stands, and why not: what moved, outputs that are no longer the
+     run's, and a check waiting for the reviewer. */
+  freshness() {
+    const fresh = this.item.freshness;
+    if (!fresh || (fresh.state === "unchecked" && !fresh.pending)) return null;
+    const box = h("section", "run-freshness");
+    box.dataset.state = fresh.pending ? "pending" : fresh.state;
+    const head = h("p", "run-fresh-head");
+    const word = h("strong", null, fresh.state === "current" ? "Current"
+      : (FRESH_WORDS[fresh.state] || fresh.state).replace(/^./, (c) => c.toUpperCase()));
+    head.append(word, " \u2014 " + (FRESH_TITLES[fresh.state] || ""));
+    box.appendChild(head);
+    if (fresh.reasons.length) {
+      const ul = h("ul", "run-reasons");
+      for (const r of fresh.reasons) {
+        const li = h("li", "run-reason-row");
+        li.dataset.state = r.state;
+        li.dataset.kind = r.kind;
+        li.append(h("code", null, r.ref), " " + r.detail);
+        ul.appendChild(li);
+      }
+      box.appendChild(ul);
+    }
+    const moved = fresh.outputs.filter((o) => o.state === "changed" || o.state === "missing");
+    if (moved.length) {
+      const p = h("p", "run-outputs-moved");
+      p.append("Outputs no longer this run's: ");
+      moved.forEach((o, i) => {
+        if (i) p.append(", ");
+        p.append(h("code", null, o.ref), " (" + o.state + ")");
+      });
+      box.appendChild(p);
+    }
+    if (fresh.pending) {
+      const p = fresh.pending;
+      const row = h("div", "run-pending");
+      row.append(h("span", "run-pending-label", "Check " + p.n + " by " + p.by + ": "),
+                 h("span", "run-pending-text", p.text));
+      verdictButtons(this.ctx, row, this.item.id, p.n, p.text);
+      box.appendChild(row);
+    } else if (fresh.state === "stale" || fresh.state === "missing") {
+      box.appendChild(h("p", "run-fresh-hint", "Waiting for a rerun, or for a check from " +
+                        "the agent saying why the result still stands."));
+    }
+    return box;
   }
 
   /* "Superseded by" and "Replaces": the runs this one is chained to. */

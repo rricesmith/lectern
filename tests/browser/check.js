@@ -51,6 +51,11 @@
      (11b) a run's page: every block's text is the server's, its threads highlight their
            block, output images load, and a superseded run links to the run that replaced it
      (11c) a double-click comment on a run's line lands in the thread file and the panel
+     (11d) freshness: a stale kept run is flagged on the list and explained on its page; a
+           proposed check has Approve and Reject on the home page, and approving it on the
+           run's page writes the verdict and redraws the page
+     (11e) a figure made by a run links to it, with the run's staleness, on the figure's page
+           and its slot in the document
      (4a) every block's text on the page is the server's text      (4a, 4c, 4e: only when the
                                                                       reviewer reads LaTeX)
      (4c) a double-click on an equation opens a draft on that equation
@@ -1696,6 +1701,104 @@ async function checkRunComment(cdp, report) {
   }
 }
 
+async function checkRunFreshness(cdp, report) {
+  const name = '(11d) freshness: stale runs flagged and explained; a check approved from the page';
+  try {
+    const pick = await evaluate(cdp, `(async () => {
+      const items = await (await fetch('/api/runs/items')).json();
+      const stale = items.filter(i => i.fresh && ['stale', 'missing'].includes(i.fresh.state));
+      const pending = items.find(i => i.fresh && i.fresh.pending);
+      return { stale: stale.map(i => i.id), pending: pending ? pending.id : null };
+    })()`);
+    if (!pick.stale.length && !pick.pending) {
+      console.log('SKIP  ' + name + '  no kept run is stale here');
+      return;
+    }
+    const detail = { pick };
+    await go(cdp, '#/runs');
+    const list = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.run-page tr.run-row'));
+      return [...document.querySelectorAll('.run-page tr.run-row')]
+        .filter(tr => tr.querySelector('.run-fresh')).map(tr => tr.dataset.id);
+    })()`);
+    detail.flagged = list;
+    let ok = pick.stale.every(id => list.includes(id));
+    for (const id of pick.stale.filter(i => i !== pick.pending).slice(0, 1)) {
+      await go(cdp, '#/runs/' + id);
+      detail.page = await evaluate(cdp, `(async () => {
+        const box = await __cp.until(() => document.querySelector('.run-record .run-freshness'));
+        const item = await (await fetch('/api/runs/items/' + encodeURIComponent(${JSON.stringify(id)}))).json();
+        return { state: box && box.dataset.state, rows: box ? box.querySelectorAll('.run-reason-row').length : -1,
+                 expected: item.freshness.reasons.length, want: item.freshness.state };
+      })()`);
+      ok = ok && detail.page.state === detail.page.want && detail.page.rows === detail.page.expected;
+    }
+    if (pick.pending) {
+      await go(cdp, '#/home');
+      detail.home = await evaluate(cdp, `(async () => {
+        const li = await __cp.until(() => document.querySelector('.owes-list li[data-kind="approve-check"]'), 3000);
+        await __cp.until(() => li && li.querySelector('.run-approve'), 3000);
+        return { entry: !!li, buttons: !!(li && li.querySelector('.run-approve') && li.querySelector('.run-reject')) };
+      })()`);
+      ok = ok && detail.home.entry && detail.home.buttons;
+      await go(cdp, '#/runs/' + pick.pending);
+      // Approving redraws the page in place (no reload): wait for the buttons to go.
+      detail.approved = await evaluate(cdp, `(async () => {
+        const b = await __cp.until(() => document.querySelector('.run-freshness .run-pending .run-approve'));
+        if (!b) return { verdict: null, buttons: -1 };
+        b.click();
+        await __cp.until(() => !document.querySelector('.run-freshness .run-approve') &&
+                               document.querySelector('.run-record'), 5000);
+        const item = await (await fetch('/api/runs/items/' + encodeURIComponent(${JSON.stringify(pick.pending)}))).json();
+        const box = document.querySelector('.run-record .run-freshness');
+        return { verdict: item.checks[item.checks.length - 1].verdict, pending: item.freshness.pending,
+                 shown: box ? box.dataset.state : null, state: item.freshness.state,
+                 buttons: document.querySelectorAll('.run-freshness .run-approve').length };
+      })()`);
+      const a = detail.approved;
+      ok = ok && a.verdict === 'approved' && !a.pending && a.buttons === 0 &&
+        (a.shown === a.state || (a.shown === null && a.state === 'unchecked'));
+    }
+    report(name, { ok, detail });
+    await shot(cdp, '11d-fresh.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkFigureRuns(cdp, report) {
+  const name = "(11e) a figure made by a run links to it, with the run's staleness";
+  try {
+    const pick = await evaluate(cdp, `(async () => {
+      const items = await (await fetch('/api/figures/items')).json();
+      const f = items.find(i => i.runs && i.runs.length);
+      return f ? { id: f.id, runs: f.runs } : null;
+    })()`);
+    if (!pick) { console.log('SKIP  ' + name + '  no figure links to a run here'); return; }
+    await go(cdp, '#/figures/' + pick.id);
+    const page = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.fig-item .fig-runs'));
+      return [...document.querySelectorAll('.fig-item .fig-run')].map(a => ({
+        href: a.getAttribute('href'), stale: !!(a.nextElementSibling && a.nextElementSibling.classList.contains('fig-stale')) }));
+    })()`);
+    const want = pick.runs.map(r => ({ href: '#/runs/' + encodeURIComponent(r.id),
+                                       stale: r.state === 'stale' || r.state === 'missing' }));
+    let ok = JSON.stringify(page) === JSON.stringify(want);
+    const detail = { page, want };
+    await go(cdp, '#/reviewer');
+    detail.slot = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('figure.manifest'));
+      const slot = document.querySelector('figure.manifest a.fig-id[href="#/figures/${encodeURIComponent(pick.id)}"]');
+      const fig = slot && slot.closest('figure.manifest');
+      return fig ? fig.querySelectorAll('.fig-run').length : null;
+    })()`);
+    ok = ok && (detail.slot === null || detail.slot === want.length);
+    report(name, { ok, detail });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 /* ----------------------------------------------------------------------- figures
    These navigate by hash, same as the checkpoint checks above; go() re-renders in place when the
    route is already current. Only run when the project enables the figures module (see the
@@ -2870,8 +2973,10 @@ async function checkLatex(cdp, report) {
       await checkRunsList(cdp, report);
       await checkRunPage(cdp, report);
       await checkRunComment(cdp, report);
+      await checkRunFreshness(cdp, report);
+      if (modules.includes('figures')) await checkFigureRuns(cdp, report);
     } else {
-      console.log('SKIP  (11a)-(11c) the runs module is not enabled in this project');
+      console.log('SKIP  (11a)-(11e) the runs module is not enabled in this project');
     }
     // LaTeX documents, where the reviewer reads them.
     if (await latexProject(cdp)) {

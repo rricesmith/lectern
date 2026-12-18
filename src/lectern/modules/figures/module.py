@@ -89,11 +89,15 @@ class FiguresModule(Module):
         def text(value):
             return caption_html(value) if value else None
 
+        runs_module = self.ctx.modules.get("runs")
+        runs = (runs_module.figure_runs(entry.made_by, [final] + candidates)
+                if runs_module is not None and hasattr(runs_module, "figure_runs") else [])
+
         return {"id": entry.id, "title": entry.title, "status": entry.status, "key": entry.key,
                 "line": entry.line, "labels": dict(self.labels), "reference": reference,
                 "candidates": candidates, "final": final, "current": current,
                 "made_by": text(entry.made_by), "to_make": text(entry.to_make),
-                "notes": text(entry.notes), "problems": problems}
+                "notes": text(entry.notes), "runs": runs, "problems": problems}
 
     def lookup(self):
         """For one request: parse the manifest once, resolve an entry the first time it is asked
@@ -151,7 +155,10 @@ class FiguresModule(Module):
             "thumb": {"reference": fig["reference"][0] if fig["reference"] else None,
                       "current": current[0] if current else None},
             "problems": len(fig["problems"]),
-            "badges": [{"kind": "open-threads", "count": count}] if count else [],
+            "runs": [{k: r[k] for k in ("id", "status", "state", "how")} for r in fig["runs"]],
+            "badges": ([{"kind": "open-threads", "count": count}] if count else []) + (
+                [{"kind": "stale-run"}] if any(r["state"] in ("stale", "missing")
+                                               for r in fig["runs"]) else []),
         }
 
     def items(self) -> list:

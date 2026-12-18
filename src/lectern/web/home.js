@@ -28,16 +28,19 @@ function h(tag, cls, text) {
 }
 
 const BADGE_TITLES = { "open-threads": "open threads", "pending-decisions": "decisions to make",
-                       notes: "notes", "unreviewed-edits": "unreviewed edits" };
+                       notes: "notes", "unreviewed-edits": "unreviewed edits",
+                       stale: "stale", "stale-run": "made by a stale run" };
 
 /* What each kind of owed entry is called on a person's tile: [one, many]. */
 const OWE_NOUNS = { threads: ["thread", "threads"], decide: ["decision", "decisions"],
                     apply: ["to apply", "to apply"], declared: ["task", "tasks"],
-                    edits: ["edit to review", "edits to review"] };
+                    edits: ["edit to review", "edits to review"],
+                    "check-run": ["run to check", "runs to check"],
+                    "approve-check": ["check to approve", "checks to approve"] };
 
 /* A glyph per kind of owed entry; a kind not listed gets a dot. */
 const OWE_ICONS = { threads: "\u{1F4AC}", decide: "?", apply: "\u2713", declared: "\u2022",
-                    edits: "\u270E" };
+                    edits: "\u270E", "check-run": "!", "approve-check": "?" };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
                 "Dec"];
