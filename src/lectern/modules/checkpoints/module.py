@@ -1,4 +1,5 @@
-"""The checkpoints module: one record per working session, the latest on the home page.
+"""The checkpoints module: one record per working session, each one an entry in the home page's
+Activity list (the decisions waiting on the reviewer are on its "Your turn" list).
 
 Items come from the main reader (`reader`, default markdown-checkpoints, the writable one) and
 from optional read-only history readers ([[modules.checkpoints.history]]) that show older logs
@@ -232,16 +233,19 @@ class CheckpointsModule(Module):
                     "kind": "declared"} for o in latest.owes)
         return out
 
-    def home_card(self) -> dict:
-        pairs = self._collect()[0]
-        try:
-            latest = self.item(LATEST)
-        except NotFound:
-            latest = None
-        others = [pair for pair in pairs if latest is None or pair[0].id != latest["id"]]
-        recent = [self._summary(rec) for rec, _rdr in others[:5]]
-        return {"module": "checkpoints", "title": "Latest checkpoint", "checkpoint": latest,
-                "recent": recent}
+    def activity(self) -> list:
+        """One entry per record, history included: its date, title, author and the first
+        paragraph of its summary; a record of the main reader not yet acknowledged is "new"."""
+        out = []
+        for rec, rdr in self._collect()[0]:
+            paragraphs = records.summary_paragraphs(rec.summary)
+            entry = {"date": rec.date, "kind": "checkpoint", "title": rec.title,
+                     "address": f"checkpoints/{rec.id}", "by": rec.author,
+                     "summary": paragraphs[0] if paragraphs else ""}
+            if not rec.history and rdr is self.reader and not rec.acknowledged:
+                entry["badge"] = "new"
+            out.append(entry)
+        return out
 
     def check(self) -> list:
         problems = list(self.reader.check())

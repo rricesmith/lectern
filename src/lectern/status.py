@@ -4,9 +4,10 @@ Per person, in [people] order: open threads waiting on them (grouped by item, in
 list_threads returns items), then whatever each enabled module's owes() says they owe (e.g.
 checkpoint decisions to make or to apply). Read from disk on every call.
 
-A module's owes() or home_card() may raise: the failure is logged to stderr and isolated so the
-other modules still render. status() collects such failures into `errors` (used by owes());
-home() turns a failing home_card() into an error card in its place, at the same position.
+A module's owes(), home_card() or activity() may raise: the failure is logged to stderr and
+isolated so the other modules still render. status() collects such failures into `errors` (used
+by owes()); home() turns a failing home_card() into an error card in its place, at the same
+position, and a failing activity() into one error entry in the Activity list.
 """
 from __future__ import annotations
 
@@ -69,7 +70,29 @@ def status(ctx) -> dict:
     return {"people": people, "errors": errors}
 
 
+ACTIVITY_LIMIT = 12
+
+
+def activity(ctx, limit: int = ACTIVITY_LIMIT) -> list:
+    """Every module's activity(), newest first (by date; modules in nav order break ties),
+    at most `limit` entries. A module whose activity() fails gives one entry of kind "error"
+    instead, listed first."""
+    errors, dated = [], []
+    for name, module in ctx.modules.items():
+        entries, err = _call(name, module.activity)
+        if err is not None:
+            errors.append({"date": "", "kind": "error", "module": name,
+                           "title": f"{module.title}: {err['error']}", "address": name})
+            continue
+        for entry in entries:
+            dated.append(dict(entry, module=name))
+    dated.sort(key=lambda e: str(e.get("date") or ""), reverse=True)    # stable: nav order
+    return errors + dated[:limit]
+
+
 def home(ctx) -> dict:
+    """The home page: whose turn it is (`you`, the reviewer's key, and the status), the
+    module cards in nav order and the Activity list."""
     cards = []
     for name, module in ctx.modules.items():
         card, err = _call(name, module.home_card)
@@ -77,4 +100,5 @@ def home(ctx) -> dict:
             cards.append({"module": name, "title": module.title, "error": err["error"]})
         elif card is not None:
             cards.append(card)
-    return {"status": status(ctx), "cards": cards}
+    return {"you": ctx.config.reviewer.key, "status": status(ctx), "cards": cards,
+            "activity": activity(ctx)}

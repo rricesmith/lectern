@@ -38,9 +38,10 @@ waiting on the reviewer, and a reviewer's edit shown as a tracked change until t
 
 ![The reviewer: a LaTeX document with its thread panel](docs/images/reviewer.png)
 
-The home page opens on the latest checkpoint, with its decisions and who owes what.
+The home page: counts across the top, then what waits on you (decisions approve or reject in
+place), the latest activity, and the documents and figures.
 
-![The home page: the latest checkpoint and who owes what](docs/images/checkpoint.png)
+![The home page: tiles, "Your turn", Activity and the module cards](docs/images/home.png)
 
 ## Quick start
 

@@ -63,10 +63,10 @@ def post_json(port, path, obj, headers=None):
         return status, None
 
 
-# -- a module whose owes()/home_card() can be told to fail, for the decision-2 isolation tests --
+# -- a module whose owes()/home_card()/activity() can be told to fail, for the isolation tests --
 
 BROKEN_MODULE_PLUGIN = '''\
-"""A module whose owes()/home_card() fail on request, for the decision-2 isolation tests."""
+"""A module whose owes()/home_card()/activity() fail on request, for the isolation tests."""
 from lectern.modules.base import Module
 from lectern.plugins import module
 
@@ -91,12 +91,17 @@ class BrokenModule(Module):
         if "home_card" in self.options.get("fail", []):
             raise ValueError("boom")
         return {"module": "broken", "title": "Broken", "rows": []}
+
+    def activity(self):
+        if "activity" in self.options.get("fail", []):
+            raise ValueError("boom")
+        return []
 '''
 
 
 def with_broken_module(project, fail):
     """Add the BrokenModule plugin to `project` (a copy of example_project) and load it,
-    configured to fail the hooks named in `fail` ("owes", "home_card")."""
+    configured to fail the hooks named in `fail` ("owes", "home_card", "activity")."""
     (project / ".lectern" / "plugins" / "broken.py").write_text(BROKEN_MODULE_PLUGIN,
                                                                 encoding="utf-8")
     cfg = project / "lectern.toml"

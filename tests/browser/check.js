@@ -28,10 +28,10 @@
      (w) a stale create-sha 409 refreshes and retries, posting exactly once
      (x) a reply whose thread got archived away restores as an unsent notice, not misplaced
      (y) a reply box's Cancel button clears it, and it does not return after a reload
-     (2a) the home page renders the latest checkpoint, the status panel and the reviewer card
-     (2b) Acknowledge persists across a reload                 (2b-2h: only when the project
-     (2c) Approve moves a decision from the reviewer's owes     enables the checkpoints module)
-          to the agent's
+     (2a) the home page renders the tiles, "Your turn", Activity and the reviewer card
+     (2b) Acknowledge on the latest record persists across a    (2b-2h: only when the project
+          reload, and its Activity entry is no longer new        enables the checkpoints module)
+     (2c) Approve on "Your turn" moves a decision from the reviewer's owes to the agent's
      (2h) a 409 on a checkpoint write shows the checkpoint toast and re-renders
      (2d) Reject with a reason writes the reason
      (2e) a double-click comment on a record line lands in the thread file and the panel
@@ -1252,36 +1252,45 @@ async function go(cdp, hash) {
 }
 
 async function checkHome(cdp, report) {
-  const name = '(2a) the home page renders the latest checkpoint, the status panel and the reviewer card';
+  const name = '(2a) the home page renders the tiles, "Your turn", Activity and the reviewer card';
   try {
     await go(cdp, '#/');
     const res = await evaluate(cdp, `(async () => {
       await __cp.until(() => document.querySelector('.home .status-card'));
       const project = await (await fetch('/api/project')).json();
       const names = project.modules.map(m => m.name);
+      const you = project.reviewer;
+      const people = [you].concat(project.people.map(p => p.key).filter(k => k !== you));
       const detail = {
+        tiles: [...document.querySelectorAll('.home-tiles .tile[data-person]')].map(t => t.dataset.person),
         cols: [...document.querySelectorAll('.status-card .owes-col')].map(c => c.dataset.person),
-        people: project.people.map(p => p.key),
+        youOpen: !!document.querySelector('.status-card div.owes-col[data-person="' + you + '"]'),
+        othersFolded: [...document.querySelectorAll('.status-card details.owes-col')].every(d => !d.open),
+        people,
         homeNav: !!document.querySelector('.modnav a[data-module="home"].here'),
+        activity: !!document.querySelector('.home .activity-card'),
       };
-      let ok = JSON.stringify(detail.cols) === JSON.stringify(detail.people) && detail.homeNav;
+      let ok = JSON.stringify(detail.cols) === JSON.stringify(people) &&
+        JSON.stringify(detail.tiles) === JSON.stringify(people) && detail.youOpen &&
+        detail.othersFolded && detail.homeNav && detail.activity;
       if (names.includes('reviewer')) {
         const card = document.querySelector('.home section.card[data-module="reviewer"]');
         detail.reviewerRows = card ? card.querySelectorAll('.card-rows li').length : 0;
-        ok = ok && detail.reviewerRows > 0;
+        detail.reviewerTile = !!document.querySelector('.home-tiles a.tile[data-module="reviewer"][href="#/reviewer"]');
+        ok = ok && detail.reviewerRows > 0 && detail.reviewerTile;
       }
       if (names.includes('checkpoints')) {
         const latest = await __cp.item('latest');
-        const main = document.querySelector('.home > .home-main');
-        const rec = main && main.querySelector('article.cp-record.compact');
-        detail.latest = latest.id;
-        detail.shown = rec ? rec.dataset.id : null;
-        detail.folded = rec ? [...rec.querySelectorAll('details.cp-section')].map(d => d.dataset.section) : [];
-        detail.panelGroup = !!document.querySelector('#thread-panel .thread-group[data-address="' + latest.address + '"]');
-        detail.highlights = rec ? rec.querySelectorAll('.hl').length : 0;
-        ok = ok && main.dataset.module === 'checkpoints' && detail.shown === latest.id &&
-          JSON.stringify(detail.folded) === '["done","next","commits"]' && detail.panelGroup;
+        const first = document.querySelector('.activity li[data-kind="checkpoint"] a.act-title');
+        detail.latest = latest.address;
+        detail.firstCheckpoint = first ? first.getAttribute('href') : null;
+        detail.oldCard = !!document.querySelector('.home section.card[data-module="checkpoints"]');
+        ok = ok && detail.firstCheckpoint === '#/' + latest.address && !detail.oldCard;
       }
+      // No card holds commentable text, so the page has no thread panel.
+      detail.noPanel = document.body.classList.contains('no-panel') &&
+        getComputedStyle(document.getElementById('thread-panel')).display === 'none';
+      ok = ok && detail.noPanel;
       return { ok, detail };
     })()`);
     report(name, res);
@@ -1292,12 +1301,13 @@ async function checkHome(cdp, report) {
 }
 
 async function checkAcknowledge(cdp, report) {
-  const name = '(2b) Acknowledge persists across a reload';
+  const name = '(2b) Acknowledge persists across a reload, and the Activity entry is no longer new';
   try {
-    await go(cdp, '#/');
+    const latest = await evaluate(cdp, `__cp.item('latest').then(i => i.id)`);
+    await go(cdp, '#/checkpoints/' + latest);
     const clicked = await evaluate(cdp, `(async () => {
-      const btn = await __cp.until(() => document.querySelector('.home-main .cp-ack'));
-      if (!btn) return { ok: false, detail: 'no Acknowledge button on the home card' };
+      const btn = await __cp.until(() => document.querySelector('.cp-page .cp-ack'));
+      if (!btn) return { ok: false, detail: 'no Acknowledge button on the latest record' };
       document.body.dataset.ready = '';
       btn.click();
       return { ok: true };
@@ -1307,7 +1317,7 @@ async function checkAcknowledge(cdp, report) {
     await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
     const res = await evaluate(cdp, `(async () => {
       const project = await (await fetch('/api/project')).json();
-      const head = await __cp.until(() => document.querySelector('.home-main .cp-head'));
+      const head = await __cp.until(() => document.querySelector('.cp-page .cp-head'));
       const chip = head && head.querySelector('.cp-chip');
       const item = await __cp.item('latest');
       const detail = { chip: chip ? chip.dataset.state : null,
@@ -1315,6 +1325,16 @@ async function checkAcknowledge(cdp, report) {
       return { ok: detail.chip === 'acknowledged' && !detail.button && !!item.acknowledged &&
         item.acknowledged.by === project.reviewer, detail };
     })()`);
+    if (res.ok) {
+      await go(cdp, '#/');
+      const home = await evaluate(cdp, `(async () => {
+        const item = await __cp.item('latest');
+        const a = await __cp.until(() => document.querySelector('.activity a.act-title[href="#/' + item.address + '"]'));
+        return { found: !!a, badge: !!(a && a.parentElement.querySelector('.act-badge')) };
+      })()`);
+      res.detail.home = home;
+      res.ok = home.found && !home.badge;
+    }
     report(name, res);
   } catch (e) {
     report(name, { ok: false, detail: String(e) });
@@ -1322,16 +1342,19 @@ async function checkAcknowledge(cdp, report) {
 }
 
 async function checkApprove(cdp, report) {
-  const name = "(2c) Approve moves a decision out of the reviewer's owes and into the agent's";
+  const name = "(2c) Approve on \"Your turn\" moves a decision out of the reviewer's owes and into the agent's";
   try {
     await go(cdp, '#/');
     const setup = await evaluate(cdp, `(async () => {
       const project = await (await fetch('/api/project')).json();
       const agent = (project.people.find(p => p.role === 'agent') || {}).key;
       const latest = await __cp.item('latest');
-      const li = await __cp.until(() => document.querySelector('.home-main li.cp-decision[data-state="proposed"]'));
-      if (!li || !agent) return { ok: false, detail: 'no proposed decision on the home card, or no agent' };
-      const n = li.dataset.n, href = '#/' + latest.address;
+      const href = '#/' + latest.address;
+      const li = await __cp.until(() => [...document.querySelectorAll(
+        '.status-card .owes-col[data-person="' + project.reviewer + '"] li[data-kind="decide"]')]
+        .find(x => x.querySelector('a').getAttribute('href') === href && x.querySelector('.cp-approve')));
+      if (!li || !agent) return { ok: false, detail: 'no decision with Approve on "Your turn", or no agent' };
+      const n = li.dataset.n;
       const count = (person, kind) => __cp.owes(person).filter(o => o.kind === kind && o.n === n && o.href === href).length;
       const before = { reviewer: count(project.reviewer, 'decide'), agent: count(agent, 'apply') };
       document.body.dataset.ready = '';
@@ -1342,10 +1365,12 @@ async function checkApprove(cdp, report) {
     await waitReady(cdp);
     const res = await evaluate(cdp, `(async () => {
       const n = ${JSON.stringify(setup.n)}, href = ${JSON.stringify(setup.href)};
+      await __cp.until(() => document.querySelector('.home .status-card'));
       const count = (person, kind) => __cp.owes(person).filter(o => o.kind === kind && o.n === n && o.href === href).length;
-      const li = await __cp.until(() => document.querySelector('.home-main li.cp-decision[data-n="' + n + '"]'));
+      const item = await __cp.item('latest');
+      const d = item.decisions.find(x => String(x.n) === n);
       return { detail: { reviewer: count(${JSON.stringify(setup.reviewer)}, 'decide'),
-        agent: count(${JSON.stringify(setup.agent)}, 'apply'), state: li ? li.dataset.state : null } };
+        agent: count(${JSON.stringify(setup.agent)}, 'apply'), state: d ? d.state : null } };
     })()`);
     res.detail.before = setup.before;
     res.ok = setup.before.reviewer === 1 && setup.before.agent === 0 &&

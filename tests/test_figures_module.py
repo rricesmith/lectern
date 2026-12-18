@@ -314,6 +314,8 @@ def test_home_card(project):
                     "Key": "1", "Problems": rows["Problems"]}
     assert int(rows["Problems"]) >= 3
     assert all(r["address"] == "figures" for r in card["rows"])
+    assert card["tile"] == {"label": "Figures", "value": "1/3",
+                            "detail": "final · 1 to make · 1 candidate"}
 
 
 def test_check(project):

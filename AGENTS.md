@@ -11,7 +11,7 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
   - Core: `config.py`, `plugins.py` (reader and module registry), `context.py` (the loaded
     project), `address.py` (`module/item` addresses and thread ids), `files.py` (file roots,
     contained resolution, `/files/` URLs), `safewrite.py`, `errors.py` (exception types carry
-    their HTTP status), `status.py` (who owes what, home cards), `check.py` (`lectern check`),
+    their HTTP status), `status.py` (who owes what, the home page's data), `check.py` (`lectern check`),
     `cli.py`, `cli_edits.py` (the `edits` commands), `http/` (server + routes; the handler's
     Host / Origin / body checks take the routes as a parameter, so the hub shares them).
   - The launcher: `registry.py` (the projects on this computer, `~/.lectern/projects.json`, or
@@ -30,10 +30,11 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     `latex-documents` reader: `lexer.py`, `macros.py`, `mathenv.py` (display math for KaTeX),
     `convert.py` (the engine), `handlers.py` (what each command and environment does),
     `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
-    `checkpoints/` (records, home card), `figures/` (manifest, image resolution).
+    `checkpoints/` (records, Activity entries, the decision buttons on the home page),
+    `figures/` (manifest, image resolution).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
-  - `web/` — shell, home page, the hub page (`hub.html`, `hub.js`), API client, thread panel, shared text layer `text.js` (with
+  - `web/` — shell, home page (tiles, "Your turn", Activity, module cards), the hub page (`hub.html`, `hub.js`), API client, thread panel, shared text layer `text.js` (with
     `locateAnchor`, where a thread points on the page), anchors mirror, the word diff `diff.js`
     ("Show changes"), figure slot and card renderer `figure.js`, column handles `splitter.js`,
     the figure viewer `lightbox.js`, KaTeX glue `math.js`, theme, vendored KaTeX.
@@ -122,14 +123,18 @@ or curly quotes.
   are its `COMMANDS` and `ENVIRONMENTS` class attributes, which a plugin subclass may extend.
 - Module: subclass `modules.base.Module`, decorate with `@module`, set `name`, `title`,
   `default_enabled`, `static_dir` (holding `view.js`), implement `items()` and `item(id)`.
-  Optional: `owes()` (entries for `lectern status`), `home_card()` (a card for the home page),
-  `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines;
+  Optional: `owes()` (entries for `lectern status`), `home_card()` (a card for the home page,
+  optionally with a `tile` for its row of tiles), `activity()` (dated entries for the home
+  page's Activity list), `routes()`, `check()`, `source_location(item_id, anchor)` (a thread's source file and lines;
   the thread `source` field is null for a module without it) and
   `source_locators(item_ids)` (the same for many items at once, returning
   `{item_id: locate(anchor)}`; the thread service prefers it when present). The name `home` is
   reserved. A card is drawn from its generic `rows` unless the module's `view.js` exports
   `async homeCard(el, card, ctx)`, which may return thread-panel hooks (`threadTargets`,
-  `locate`, `orderKey`, `selectionAnchor`, `reveal`). A view may give the thread panel cards of
+  `locate`, `orderKey`, `selectionAnchor`, `reveal`); the home page shows its thread panel only
+  when some card returns targets. A `view.js` that exports `async oweActions(li, owe, ctx)` adds
+  controls to its module's entries on the home page's "Your turn" list (the checkpoints'
+  Approve and Reject). A view may give the thread panel cards of
   its own with `panelCards(address)` → `[{el, key, closed}]` (the reviewer's edit cards): they
   sort with the item's threads by `key`, and a card with `closed` set waits behind a "show
   <closed> (N)" toggle, as a resolved thread does.

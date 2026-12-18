@@ -105,6 +105,8 @@ async function show(route) {
   viewEl.replaceChildren();
   const ctx = makeCtx();
   await view.render(viewEl, route, ctx);
+  // The home page has no thread panel unless one of its cards holds commentable text.
+  document.body.classList.toggle("no-panel", name === "home" && !view.threadTargets(route).length);
   await panel.show(view, route, ctx);
   restorePanes();
   const primary = document.querySelector("[data-primary-pane]");

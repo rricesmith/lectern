@@ -25,12 +25,35 @@ def test_a_failing_home_card_is_isolated(example_project):
     data = home(ctx)
     assert data["status"]["errors"] == []
     modules = [c["module"] for c in data["cards"]]
-    assert modules == ["checkpoints", "reviewer", "figures", "broken"]
+    assert modules == ["reviewer", "figures", "broken"]
     broken_card = data["cards"][modules.index("broken")]
     assert broken_card == {"module": "broken", "title": "Broken", "error": "ValueError: boom"}
-    # the other cards are intact
-    assert data["cards"][0]["checkpoint"]["id"] == "2026-01-12-a"
-    assert data["cards"][1]["title"] == "Reviewer"
+    # the other cards, and the activity, are intact
+    assert data["cards"][0]["title"] == "Reviewer"
+    assert data["activity"][0]["address"] == CP
+
+
+def test_a_failing_activity_is_isolated(example_project, capsys):
+    ctx = with_broken_module(example_project, ["activity"])
+    entries = home(ctx)["activity"]
+    assert entries[0] == {"date": "", "kind": "error", "module": "broken",
+                          "title": "Broken: ValueError: boom", "address": "broken"}
+    assert [e["address"] for e in entries[1:3]] == [CP, "checkpoints/2026-01-10-a"]
+    assert "boom" in capsys.readouterr().err
+
+
+def test_activity_is_newest_first_and_capped(example_project):
+    ctx = load_context(example_project)
+    ctx.modules["reviewer"].activity = lambda: [
+        {"date": f"2026-01-{d:02d}", "kind": "edit", "title": f"Edit {d}",
+         "address": "reviewer/01"} for d in range(1, 21)]
+    entries = home(ctx)["activity"]
+    assert len(entries) == 12
+    dates = [e["date"] for e in entries]
+    assert dates == sorted(dates, reverse=True)
+    # a tie keeps nav order: the checkpoint before the edit of the same day
+    assert [e["module"] for e in entries if e["date"] == "2026-01-12"] == [
+        "checkpoints", "reviewer"]
 
 
 def test_no_failures_yields_an_empty_errors_list(example_project):
@@ -78,22 +101,23 @@ def test_a_project_without_checkpoints_still_has_status_and_home(notes_project):
         {"key": "AI", "name": "Assistant", "role": "agent", "owes": []}], "errors": []}
     ctx.threads.create("notes/alpha", text="Question?", author="AB", sha="")
     data = home(ctx)
-    assert data["cards"] == []
+    assert data["cards"] == [] and data["activity"] == [] and data["you"] == "AB"
     assert data["status"]["people"][1]["owes"] == [
         {"kind": "threads", "what": "1 thread on Alpha", "address": "notes/alpha", "count": 1}]
 
 
 def test_home_cards_in_nav_order(example_project):
     data = home(load_context(example_project))
-    assert [c["module"] for c in data["cards"]] == ["checkpoints", "reviewer", "figures"]
-    review = data["cards"][1]
+    assert [c["module"] for c in data["cards"]] == ["reviewer", "figures"]
+    review = data["cards"][0]
     assert review["title"] == "Reviewer"
     assert review["rows"][0] == {"label": "01 Overview", "detail": "drafting",
                                  "address": "reviewer/01",
                                  "badges": [{"kind": "open-threads", "count": 3}]}
     assert [r["label"] for r in review["rows"]] == ["01 Overview", "02 Methods", "03 Results",
                                                     "04 Discussion", "05 Appendix"]
-    assert data["cards"][0]["checkpoint"]["id"] == "2026-01-12-a"
+    assert review["tile"] == {"label": "Documents", "value": "5", "detail": "8 open threads"}
+    assert data["cards"][1]["tile"]["label"] == "Figures"
 
 
 def test_status_and_home_over_http(example_project):
@@ -102,7 +126,7 @@ def test_status_and_home_over_http(example_project):
         code, body = get_json(port, "/api/status")
         assert code == 200 and [p["key"] for p in body["people"]] == ["AB", "AI"]
         code, body = get_json(port, "/api/home")
-        assert code == 200 and set(body) == {"status", "cards"}
+        assert code == 200 and set(body) == {"you", "status", "cards", "activity"}
 
 
 def test_home_is_a_reserved_module_name(notes_project):

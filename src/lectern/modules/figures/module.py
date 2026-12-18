@@ -255,7 +255,11 @@ class FiguresModule(Module):
         }
         rows = [{"label": label, "detail": str(n), "address": "figures", "badges": []}
                 for label, n in counts.items() if n]
-        return {"module": "figures", "title": self.title, "rows": rows}
+        parts = ["final"] + [f"{counts[k]} {k.lower()}" for k in ("To make", "Candidate")
+                             if counts[k]]
+        tile = {"label": "Figures", "value": f"{counts['Final']}/{len(entries)}",
+                "detail": " · ".join(parts)}
+        return {"module": "figures", "title": self.title, "rows": rows, "tile": tile}
 
     def check(self) -> list:
         problems = list(self.reader.check())

@@ -1,4 +1,4 @@
-/* The checkpoints views: the list, one record, and the compact record on the home card. */
+/* The checkpoints views: the list and one record; the decision buttons on the home page. */
 .cp-page {
   height: 100%; min-height: 0;
   overflow-y: auto;
@@ -38,25 +38,25 @@
   font: 600 20px/1.3 var(--sans); margin: 0; flex: 1 1 auto; min-width: 0;
   overflow-wrap: anywhere;
 }
-.cp-record.compact .cp-title { font-size: 17px; }
 .cp-title .cp-date { font-weight: 400; }
 .cp-title a { color: var(--ink); text-decoration: none; }
 .cp-author { font-size: 12px; color: var(--ink-dim); }
-.cp-record button {
+.cp-record button, .owe-actions button, .owes-list .cp-reason-box button {
   font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer;
   background: var(--panel-2); color: var(--ink-soft);
   border: 1px solid var(--line); border-radius: 5px;
 }
-.cp-record button:disabled { opacity: .6; cursor: default; }
-.cp-record .cp-ack, .cp-record .cp-approve { color: var(--good); border-color: var(--good); }
-.cp-record .cp-reject, .cp-record .cp-reject-confirm { color: var(--stop); border-color: var(--stop); }
+.cp-record button:disabled, .owes-list button:disabled { opacity: .6; cursor: default; }
+.cp-record .cp-ack, .cp-record .cp-approve, .owes-list .cp-approve { color: var(--good); border-color: var(--good); }
+.cp-record .cp-reject, .cp-record .cp-reject-confirm, .owes-list .cp-reject,
+.owes-list .cp-reason-box .cp-reject-confirm { color: var(--stop); border-color: var(--stop); }
+.owe-actions { display: inline-flex; gap: 6px; flex: none; }
 
 .cp-section { margin: 0 0 14px; }
 .cp-section-title {
   font: 600 11.5px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase;
   color: var(--ink-dim); margin: 0 0 6px;
 }
-details.cp-section > summary { cursor: pointer; }
 .cp-summary p { margin: 0 0 .6em; font: 16px/1.6 var(--serif); }
 .cp-items { margin: 0; padding-left: 1.4em; font-size: 14.5px; }
 .cp-items li { margin-bottom: 6px; overflow-wrap: anywhere; }
@@ -74,10 +74,7 @@ details.cp-section > summary { cursor: pointer; }
 .cp-record .math { font-family: var(--mono); font-size: .93em; }
 .cp-record .cite { color: var(--ink-dim); font-size: .85em; }
 
-.cp-card-head { display: flex; align-items: baseline; gap: 12px; }
-.cp-card-head .card-title { margin-right: auto; }
-.cp-all { font-size: 12.5px; }
-.cp-recent { margin-top: 16px; }
+
 
 @media (max-width: 760px) {
   .cp-page { height: auto; overflow: visible; padding: 0; }

@@ -362,10 +362,40 @@ class ReviewerModule(Module):
         return out
 
     def home_card(self) -> dict:
-        """One row per document: its status and badges."""
+        """One row per document: its status and badges; the tile counts the documents and
+        what is open on them."""
+        items = self.items()
         rows = [{"label": f"{s['id']} {s['title']}", "detail": s["status"] or "",
-                 "address": s["address"], "badges": s["badges"]} for s in self.items()]
-        return {"module": "reviewer", "title": self.title, "rows": rows}
+                 "address": s["address"], "badges": s["badges"]} for s in items]
+        totals = {}
+        for s in items:
+            for badge in s["badges"]:
+                totals[badge["kind"]] = totals.get(badge["kind"], 0) + badge["count"]
+        parts = [f"{totals[kind]} {noun if totals[kind] == 1 else noun + 's'}"
+                 for kind, noun in (("open-threads", "open thread"),
+                                    ("unreviewed-edits", "unreviewed edit"))
+                 if totals.get(kind)]
+        tile = {"label": "Documents", "value": str(len(items)),
+                "detail": " · ".join(parts) or "nothing open"}
+        return {"module": "reviewer", "title": self.title, "rows": rows, "tile": tile}
+
+    def activity(self) -> list:
+        """While editing is on: the reviewer's edits from the page, one entry per item, day
+        and author, with how many there were."""
+        if not self.editing:
+            return []
+        out = []
+        for item_id, doc, meta in self._catalog():
+            groups = {}
+            for entry in self.edits.entries(item_id):
+                key = (entry.get("date") or "", entry.get("author") or "")
+                groups[key] = groups.get(key, 0) + 1
+            title = (meta or {}).get("title") or (doc.title if doc else item_id)
+            for (date, author), count in groups.items():
+                out.append({"date": date, "kind": "edit", "title": title,
+                            "address": f"reviewer/{item_id}", "by": author,
+                            "detail": f"{count} {'edit' if count == 1 else 'edits'}"})
+        return out
 
     def _figure_problems(self) -> list:
         """Images of reader-placed (LaTeX) figures that cannot be shown, and figures whose

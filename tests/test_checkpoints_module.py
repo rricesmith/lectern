@@ -114,8 +114,7 @@ def test_latest_alias(ctx, example_project):
     (example_project / "journal.md").unlink()
     with pytest.raises(NotFound):
         cp.item("latest")
-    assert cp.home_card() == {"module": "checkpoints", "title": "Latest checkpoint",
-                              "checkpoint": None, "recent": []}
+    assert cp.home_card() is None and cp.activity() == []
 
 
 def test_owes(ctx):
@@ -135,29 +134,30 @@ def test_owes(ctx):
     assert ctx.module("reviewer").owes() == []
 
 
-def test_home_card(ctx):
-    card = ctx.module("checkpoints").home_card()
-    assert card["module"] == "checkpoints" and card["title"] == "Latest checkpoint"
-    assert card["checkpoint"]["id"] == LATEST and set(card["checkpoint"]) == ITEM_KEYS
-    recent_ids = [s["id"] for s in card["recent"]]
-    assert recent_ids == ["2026-01-10-a", "journal-2026-01-05",
-                          "journal-2025-12-20", "journal-2025-12-15"]
-    assert LATEST not in recent_ids and len(card["recent"]) <= 5
+def test_no_home_card(ctx):
+    """Checkpoints have no card of their own: each is an Activity entry, and the decisions
+    are on the reviewer's "Your turn" list."""
+    assert ctx.module("checkpoints").home_card() is None
 
 
-def test_home_card_recent_summarizes_only_the_five_it_keeps(ctx, example_project, monkeypatch):
-    journal = example_project / "journal.md"
-    extra = "".join(f"\n## 2025-11-0{d} — Extra entry {d}\n\nNote.\n" for d in range(1, 5))
-    journal.write_text(journal.read_text(encoding="utf-8") + extra, encoding="utf-8")
-    ctx2 = load_context(example_project)
-    cp = ctx2.module("checkpoints")
-    calls = []
-    original = cp._summary
-    monkeypatch.setattr(cp, "_summary", lambda rec: (calls.append(rec.id), original(rec))[1])
-    card = cp.home_card()
-    assert len(calls) == 5
-    recent_ids = [s["id"] for s in card["recent"]]
-    assert LATEST not in recent_ids and len(recent_ids) <= 5
+def test_activity(ctx):
+    entries = ctx.module("checkpoints").activity()
+    assert [e["address"] for e in entries] == [
+        f"checkpoints/{LATEST}", "checkpoints/2026-01-10-a", "checkpoints/journal-2026-01-05",
+        "checkpoints/journal-2025-12-20", "checkpoints/journal-2025-12-15"]
+    assert entries[0] == {
+        "date": "2026-01-12", "kind": "checkpoint", "title": "Onset series extended",
+        "address": f"checkpoints/{LATEST}", "by": "AI", "badge": "new",
+        "summary": "Extended the onset series and rewrote the results paragraph on the trend. "
+                   "Two choices about the reference period need a decision."}
+    # history items and acknowledged records are never "new"
+    assert [e.get("badge") for e in entries[2:]] == [None, None, None]
+
+
+def test_activity_drops_the_badge_once_acknowledged(ctx):
+    cp = ctx.module("checkpoints")
+    cp.acknowledge(LATEST, "AB", cp.item(LATEST)["sha"])
+    assert "badge" not in cp.activity()[0]
 
 
 def test_the_anchored_checkpoint_thread(ctx):

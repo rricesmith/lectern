@@ -43,13 +43,16 @@ def test_view_contract():
     view = (STATIC / "view.js").read_text(encoding="utf-8")
     for member in ("async render(", "threadTargets(", "locate(", "orderKey(",
                    "selectionAnchor(", "reveal(", "export default view",
-                   "export async function homeCard("):
+                   "export async function oweActions("):
         assert member in view, member
     record = (STATIC / "record.js").read_text(encoding="utf-8")
     assert "This checkpoint changed on disk — showing the current version." in record
+    for needle in ("CONFLICT_TOAST", "e.status === 409", "ctx.refresh()", "cp-approve",
+                   "cp-reject-confirm", '"Decide: " + d.text !== owe.what'):
+        assert needle in view, needle
     for needle in ("ctx.refresh()", '"../../web/text.js"', '"../../web/anchors.js"',
                    "cp-ack", "cp-approve", "cp-reject", "cp-reject-confirm", "cp-comment",
-                   '"details"', "e.status === 409", "hasTypedDraft()", "openDraft("):
+                   "e.status === 409", "hasTypedDraft()", "openDraft("):
         assert needle in record, needle
     css = (STATIC / "view.css").read_text(encoding="utf-8")
     page = re.search(r"\.cp-page \{([^}]*)\}", css)

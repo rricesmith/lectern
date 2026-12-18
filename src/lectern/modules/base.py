@@ -54,8 +54,17 @@ class Module:
         return self._store
 
     def home_card(self):
-        """A card for the home page ({module, title, ...}), or None for no card."""
+        """A card for the home page ({module, title, ...}), or None for no card. A card may
+        carry a "tile" ({label, value, detail}): a number for the row of tiles across the top
+        of the home page, linking to the module."""
         return None
+
+    def activity(self) -> list:
+        """Dated things that happened on this module's items, for the home page's Activity
+        list: [{"date", "kind", "title", "address", ...}], any order. `date` is ISO
+        (YYYY-MM-DD, optionally with a time); optional keys: "by" (a person key), "summary"
+        (a line or two of text) and "badge" (a short word such as "new")."""
+        return []
 
     def owes(self) -> list:
         """What people owe on this module's items, beyond open threads:

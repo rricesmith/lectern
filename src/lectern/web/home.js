@@ -1,15 +1,23 @@
-/* The home page (core). The first card is drawn full width; below it, a grid of the status
-   panel ("Who owes what", one column per person) and the remaining cards. Cards come from
-   GET /api/home in nav order. A module whose view.js exports homeCard(el, card, ctx) draws
-   its own card and may return thread-panel hooks {threadTargets, locate, orderKey,
-   selectionAnchor, reveal}; this view merges them, so such a card keeps anchored comments and
-   click-sync here too. Any other card is drawn from its generic `rows`.
+/* The home page (core), from GET /api/home:
 
-   A module's owes()/home_card() can fail server-side; such a card arrives as
-   {module, title, error} and is rendered as a generic error card, no import attempted (decision
-   2 of checkpoint 2026-09-26-a). A module's own homeCard() can also throw client-side after a
-   successful home_card(); that is caught in runHomeCard() and the error is shown inside the
-   card the module had already started drawing. Either way the rest of the home page renders. */
+   - a row of tiles: one per person (what waits on them, by kind; the reviewer's reads
+     "Waiting on you"), then one per module card that carries a `tile`, linking to the module;
+   - on the left, "Your turn": what waits on the reviewer, with every other person folded
+     below it; then Activity, every module's dated entries, newest first;
+   - on the right, the module cards in nav order.
+
+   An owed entry is a link to its item. When its module's view.js exports
+   oweActions(li, owe, ctx), that adds controls to the entry (the checkpoints' Approve and
+   Reject on a decision). A module whose view.js exports homeCard(el, card, ctx) draws its own
+   card and may return thread-panel hooks {threadTargets, locate, orderKey, selectionAnchor,
+   reveal}; this view merges them, so such a card keeps anchored comments and click-sync here
+   too. Any other card is drawn from its generic `rows`.
+
+   A module's owes()/home_card()/activity() can fail server-side; such a card arrives as
+   {module, title, error} and is drawn as an error card with no import attempted, and failed
+   activity as one entry of kind "error". A module's own homeCard() or oweActions() can also
+   throw client-side; that is caught and shown in place. Either way the rest of the page
+   renders. */
 import { NO_POSITION } from "./anchors.js";
 
 function h(tag, cls, text) {
@@ -22,6 +30,18 @@ function h(tag, cls, text) {
 const BADGE_TITLES = { "open-threads": "open threads", "pending-decisions": "decisions to make",
                        notes: "notes", "unreviewed-edits": "unreviewed edits" };
 
+/* What each kind of owed entry is called on a person's tile: [one, many]. */
+const OWE_NOUNS = { threads: ["thread", "threads"], decide: ["decision", "decisions"],
+                    apply: ["to apply", "to apply"], declared: ["task", "tasks"],
+                    edits: ["edit to review", "edits to review"] };
+
+/* A glyph per kind of owed entry; a kind not listed gets a dot. */
+const OWE_ICONS = { threads: "\u{1F4AC}", decide: "?", apply: "\u2713", declared: "\u2022",
+                    edits: "\u270E" };
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                "Dec"];
+
 function badgeEls(badges) {
   return (badges || []).filter((b) => b.count).map((b) => {
     const span = h("span", "count", String(b.count));
@@ -29,6 +49,43 @@ function badgeEls(badges) {
     span.title = BADGE_TITLES[b.kind] || b.kind;
     return span;
   });
+}
+
+/* "2026-01-12" (or with a time after it) -> "12 Jan 2026"; anything else as it is. */
+export function formatDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  if (!m || +m[2] < 1 || +m[2] > 12) return iso || "";
+  return String(+m[3]) + " " + MONTHS[+m[2] - 1] + " " + m[1];
+}
+
+/* How many things an owed entry stands for: a threads entry counts its threads. */
+function oweCount(owe) {
+  return typeof owe.count === "number" && owe.count > 0 ? owe.count : 1;
+}
+
+/* A person's tile: the number of things waiting on them and a breakdown by kind. */
+export function personTile(person, you) {
+  const counts = new Map();
+  let total = 0;
+  for (const owe of person.owes) {
+    const n = oweCount(owe);
+    total += n;
+    counts.set(owe.kind, (counts.get(owe.kind) || 0) + n);
+  }
+  const parts = [...counts].map(([kind, n]) => {
+    const noun = OWE_NOUNS[kind] || [kind, kind];
+    return n + " " + noun[n === 1 ? 0 : 1];
+  });
+  return { label: person.key === you ? "Waiting on you" : "Waiting on " + person.name,
+           value: String(total), detail: parts.join(" \u00B7 ") || "nothing" };
+}
+
+function tileEl(tile, href) {
+  const el = h(href ? "a" : "div", "card tile");
+  if (href) el.href = href;
+  el.append(h("span", "tile-label", tile.label), h("span", "tile-value", tile.value),
+            h("span", "tile-detail", tile.detail || ""));
+  return el;
 }
 
 /* The generic card: a title and one linked row per item. */
@@ -44,6 +101,7 @@ export function renderRows(el, card, ctx) {
     const li = h("li");
     const a = h("a", "row-label", row.label);
     a.href = ctx.link(row.address);
+    a.title = row.label;
     li.appendChild(a);
     if (row.detail) li.appendChild(h("span", "row-detail", row.detail));
     li.append(...badgeEls(row.badges));
@@ -52,67 +110,156 @@ export function renderRows(el, card, ctx) {
   el.appendChild(list);
 }
 
-/* "Who owes what": one column per person, each owed thing linking to its item. */
-export function renderStatus(el, status, ctx) {
-  el.appendChild(h("h2", "card-title", "Who owes what"));
-  const cols = h("div", "owes-cols");
-  for (const person of status.people) {
-    const col = h("div", "owes-col");
-    col.dataset.person = person.key;
-    const head = h("h3", null, person.key + " ");
-    head.appendChild(h("span", "owes-name", person.name + " · " + person.role));
-    col.appendChild(head);
-    if (!person.owes.length) {
-      col.appendChild(h("p", "owes-none", "Nothing owed."));
-    } else {
-      const list = h("ul", "owes-list");
-      for (const owe of person.owes) {
-        const li = h("li");
-        li.dataset.kind = owe.kind;
-        if (owe.n !== undefined) li.dataset.n = String(owe.n);
-        const a = h("a", null, owe.what);
-        a.href = ctx.link(owe.address);
-        li.appendChild(a);
-        list.appendChild(li);
-      }
-      col.appendChild(list);
-    }
-    cols.appendChild(col);
+/* The Activity list: one entry per dated thing, newest first, as the server ordered them. */
+export function renderActivity(el, entries, ctx) {
+  el.appendChild(h("h2", "card-title", "Activity"));
+  if (!entries.length) {
+    el.appendChild(h("p", "card-empty", "Nothing yet."));
+    return;
   }
-  el.appendChild(cols);
+  const list = h("ol", "activity");
+  for (const entry of entries) {
+    const li = h("li");
+    li.dataset.kind = entry.kind;
+    li.dataset.module = entry.module || "";
+    if (entry.kind === "error") {
+      li.appendChild(h("p", "card-error", entry.title));
+      list.appendChild(li);
+      continue;
+    }
+    const meta = [formatDate(entry.date), entry.kind, entry.by].filter(Boolean);
+    li.appendChild(h("div", "act-meta", meta.join(" \u00B7 ")));
+    const line = h("div", "act-line");
+    const a = h("a", "act-title", entry.title);
+    a.href = ctx.link(entry.address);
+    line.appendChild(a);
+    if (entry.detail) line.appendChild(h("span", "act-detail", entry.detail));
+    if (entry.badge) {
+      const badge = h("span", "act-badge", entry.badge);
+      badge.dataset.badge = entry.badge;
+      line.appendChild(badge);
+    }
+    li.appendChild(line);
+    if (entry.summary) li.appendChild(h("p", "act-summary", entry.summary));
+    list.appendChild(li);
+  }
+  el.appendChild(list);
 }
 
 const home = {
   ctx: null,
   hooks: [],
   owner: new Map(),
+  views: new Map(),
 
   async render(el, route, ctx) {
     this.ctx = ctx;
     this.hooks = [];
     this.owner = new Map();
+    this.views = new Map();
     const data = await ctx.api.get("/api/home");
+    const people = data.status.people;
+    const you = data.you;
+    const cards = data.cards || [];
     const page = h("div", "home");
     page.dataset.scrollKey = "home";
     page.dataset.primaryPane = "";
     page.tabIndex = -1;
     el.appendChild(page);
-    const cards = data.cards || [];
-    if (cards.length) {
-      const main = h("section", "card home-main");
-      page.appendChild(main);
-      await this.renderCard(main, cards[0], ctx);
+
+    const tiles = h("div", "home-tiles");
+    const ordered = people.filter((p) => p.key === you).concat(people.filter((p) => p.key !== you));
+    for (const person of ordered) {
+      const tile = tileEl(personTile(person, you), null);
+      tile.dataset.person = person.key;
+      tiles.appendChild(tile);
     }
-    const grid = h("div", "home-grid");
-    page.appendChild(grid);
-    const status = h("section", "card status-card");
-    renderStatus(status, data.status, ctx);
-    grid.appendChild(status);
-    for (const card of cards.slice(1)) {
+    for (const card of cards) {
+      if (!card.tile || card.error) continue;
+      const tile = tileEl(card.tile, ctx.link(card.module));
+      tile.dataset.module = card.module;
+      tiles.appendChild(tile);
+    }
+    page.appendChild(tiles);
+
+    const cols = h("div", "home-cols");
+    const left = h("div", "home-col");
+    const right = h("div", "home-col");
+    cols.append(left, right);
+    page.appendChild(cols);
+
+    const turn = h("section", "card status-card");
+    left.appendChild(turn);
+    await this.renderTurn(turn, ordered, you, ctx);
+    const activity = h("section", "card activity-card");
+    renderActivity(activity, data.activity || [], ctx);
+    left.appendChild(activity);
+
+    for (const card of cards) {
       const section = h("section", "card");
-      grid.appendChild(section);
+      right.appendChild(section);
       await this.renderCard(section, card, ctx);
     }
+  },
+
+  /* "Your turn": the reviewer's list open, then one folded list per other person. Each
+     person's list is an .owes-col carrying their key. */
+  async renderTurn(el, people, you, ctx) {
+    el.appendChild(h("h2", "card-title", "Your turn"));
+    for (const person of people) {
+      const mine = person.key === you;
+      const col = h(mine ? "div" : "details", "owes-col");
+      col.dataset.person = person.key;
+      if (!mine) {
+        const n = person.owes.reduce((sum, o) => sum + oweCount(o), 0);
+        col.appendChild(h("summary", "owes-who",
+                          "Waiting on " + person.name + " (" + n + ")"));
+      }
+      if (!person.owes.length) {
+        col.appendChild(h("p", "owes-none", mine ? "Nothing waits on you." : "Nothing owed."));
+      } else {
+        const list = h("ul", "owes-list");
+        for (const owe of person.owes) list.appendChild(await this.oweRow(owe, ctx));
+        col.appendChild(list);
+      }
+      el.appendChild(col);
+    }
+  },
+
+  async oweRow(owe, ctx) {
+    const li = h("li");
+    li.dataset.kind = owe.kind;
+    if (owe.n !== undefined) li.dataset.n = String(owe.n);
+    const icon = h("span", "owe-icon", OWE_ICONS[owe.kind] || "\u00B7");
+    icon.setAttribute("aria-hidden", "true");
+    const a = h("a", "owe-what", owe.what);
+    a.href = ctx.link(owe.address);
+    a.title = owe.what;
+    li.append(icon, a);
+    const mod = await this.view(owe.address.split("/")[0]);
+    if (mod && typeof mod.oweActions === "function") {
+      try {
+        await mod.oweActions(li, owe, ctx);
+      } catch (e) {
+        console.error(e);
+        li.appendChild(h("span", "card-error", String((e && e.message) || e)));
+      }
+    }
+    return li;
+  },
+
+  /* A module's view.js, imported once per render; null for a module without one. */
+  async view(name) {
+    if (!this.views.has(name)) {
+      let mod = null;
+      try {
+        mod = await import("/modules/" + encodeURIComponent(name) + "/view.js");
+      } catch (e) {
+        mod = null;
+      }
+      this.views.set(name, mod);
+    }
+    return this.views.get(name);
   },
 
   async renderCard(el, card, ctx) {

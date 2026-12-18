@@ -183,17 +183,42 @@ def test_home_card_error_isolation(tmp_path):
     assert out["okChildCount"] == 1
 
 
+HOME_HELPERS = """
+const { formatDate, personTile } = await import("./web/home.js");
+const owes = [{ kind: "threads", count: 3 }, { kind: "threads", count: 2 },
+              { kind: "decide", n: 1 }, { kind: "decide", n: 2 }, { kind: "declared" },
+              { kind: "custom" }];
+process.stdout.write(JSON.stringify({
+  dates: [formatDate("2026-01-12"), formatDate("2025-12-05T14:41"), formatDate("soon"),
+          formatDate("2026-13-01"), formatDate("")],
+  mine: personTile({ key: "AB", name: "A. Researcher", owes }, "AB"),
+  theirs: personTile({ key: "AI", name: "Assistant", owes: [] }, "AB"),
+}));
+"""
+
+
+def test_home_tiles_and_dates(tmp_path):
+    out = run_node(tmp_path, HOME_HELPERS)
+    assert out["dates"] == ["12 Jan 2026", "5 Dec 2025", "soon", "2026-13-01", ""]
+    assert out["mine"] == {"label": "Waiting on you", "value": "9",
+                           "detail": "5 threads · 2 decisions · 1 task · 1 custom"}
+    assert out["theirs"] == {"label": "Waiting on Assistant", "value": "0",
+                             "detail": "nothing"}
+
+
 def test_shell_routes_home_and_offers_refresh():
     js = (WEB / "shell.js").read_text(encoding="utf-8")
     assert '"/web/home.js"' in js and "refresh" in js
     assert '{ name: "home", title: "Home" }' in js
     home = (WEB / "home.js").read_text(encoding="utf-8")
     for member in ("async render(", "threadTargets(", "locate(", "orderKey(",
-                   "selectionAnchor(", "reveal(", "homeCard", "Who owes what",
-                   "export default home"):
+                   "selectionAnchor(", "reveal(", "homeCard", "oweActions", "Your turn",
+                   "Activity", "export default home"):
         assert member in home, member
     css = (WEB / "theme.css").read_text(encoding="utf-8")
-    assert "overflow-y: auto" in rule(css, ".home") and ".home-grid" in css
+    assert "overflow-y: auto" in rule(css, ".home") and ".home-cols" in css
+    assert ".home-tiles" in css and "body.no-panel" in css
+    assert 'classList.toggle("no-panel"' in js
 
 
 def test_home_and_text_are_served(example_project):

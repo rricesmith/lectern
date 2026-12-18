@@ -1,8 +1,8 @@
-/* The checkpoints views: the list (#/checkpoints), one record (#/checkpoints/<id>, where
-   <id> may be `latest`), and the home page's main card (homeCard). All records are drawn by
-   RecordView (record.js). */
+/* The checkpoints views: the list (#/checkpoints) and one record (#/checkpoints/<id>, where
+   <id> may be `latest`), both drawn by RecordView (record.js); and oweActions, the Approve and
+   Reject buttons on a decision in the home page's "Your turn" list. */
 import { NO_POSITION } from "../../web/anchors.js";
-import { CSS_HREF, RecordView, ensureStylesheet, listRow } from "./record.js";
+import { CONFLICT_TOAST, CSS_HREF, RecordView, ensureStylesheet, listRow } from "./record.js";
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -44,7 +44,7 @@ const view = {
     const back = h("p", "cp-back");
     back.appendChild(allLink(null));
     page.appendChild(back);
-    this.record = new RecordView(ctx, item, { compact: false });
+    this.record = new RecordView(ctx, item);
     page.appendChild(this.record.render());
     this.record.finish();
   },
@@ -72,27 +72,70 @@ const view = {
 
 export default view;
 
-/* The home page's card: the latest checkpoint, compact (Done, Next and Commits folded), then
-   the recent ones. Returns the record's hooks so comments work on the home page too. */
-export async function homeCard(el, card, ctx) {
+function button(cls, label) {
+  const b = h("button", cls, label);
+  b.type = "button";
+  return b;
+}
+
+/* Decides one decision from the home page. The owed entry was read when the page was drawn,
+   so the record is read again first: unless decision n is still proposed with the text the
+   reviewer saw, nothing is written and the page shows the current state. The write carries the
+   record's sha, as on the record page. */
+async function decide(ctx, owe, body, buttons) {
+  if (buttons.some((b) => b.disabled)) return;
+  buttons.forEach((b) => { b.disabled = true; });
+  const id = owe.address.slice(owe.address.indexOf("/") + 1);
+  const base = "/api/checkpoints/" + encodeURIComponent(id);
+  try {
+    const item = await ctx.api.get("/api/checkpoints/items/" + encodeURIComponent(id));
+    const d = (item.decisions || []).find((x) => x.n === owe.n);
+    if (!d || d.state !== "proposed" || "Decide: " + d.text !== owe.what) {
+      ctx.toast(CONFLICT_TOAST);
+      await ctx.refresh();
+      return;
+    }
+    await ctx.api.post(base + "/decisions/" + owe.n, Object.assign({ sha: item.sha }, body));
+  } catch (e) {
+    buttons.forEach((b) => { b.disabled = false; });
+    if (e.status === 409) {
+      ctx.toast(CONFLICT_TOAST);
+      await ctx.refresh();
+    } else {
+      ctx.toast(e.message);
+    }
+    return;
+  }
+  await ctx.refresh();
+}
+
+/* The home page's hook for an owed entry of this module: a decision to make gets Approve and
+   Reject (Reject asks for an optional reason first, as on the record page). */
+export async function oweActions(li, owe, ctx) {
+  if (owe.kind !== "decide") return;
   await ensureStylesheet(CSS_HREF);
-  const head = h("header", "cp-card-head");
-  head.append(h("h2", "card-title", card.title), allLink("cp-all"));
-  el.appendChild(head);
-  if (!card.checkpoint) {
-    el.appendChild(h("p", "cp-none", "No checkpoints yet."));
-    return null;
-  }
-  const record = new RecordView(ctx, card.checkpoint, { compact: true });
-  el.appendChild(record.render());
-  if (card.recent && card.recent.length) {
-    const recent = h("div", "cp-recent");
-    recent.appendChild(h("h3", "cp-section-title", "Earlier"));
-    const list = h("ol", "cp-list");
-    card.recent.forEach((s) => list.appendChild(listRow(ctx, s)));
-    recent.appendChild(list);
-    el.appendChild(recent);
-  }
-  record.finish();
-  return record;
+  const box = h("span", "owe-actions");
+  const approve = button("cp-approve", "Approve");
+  const reject = button("cp-reject", "Reject");
+  approve.addEventListener("click", () => decide(ctx, owe, { verdict: "approved" },
+                                                 [approve, reject]));
+  reject.addEventListener("click", () => {
+    if (li.querySelector(".cp-reason-box")) return;
+    const reason = h("div", "cp-reason-box");
+    const input = h("input", "cp-reason");
+    input.type = "text";
+    input.placeholder = "reason (optional)";
+    const confirm = button("cp-reject-confirm", "Reject");
+    const cancel = button("cp-cancel", "Cancel");
+    confirm.addEventListener("click", () => decide(
+      ctx, owe, { verdict: "rejected", reason: input.value.trim() || null },
+      [approve, reject, confirm]));
+    cancel.addEventListener("click", () => reason.remove());
+    input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") confirm.click(); });
+    reason.append(input, confirm, cancel);
+    li.appendChild(reason);
+    input.focus({ preventScroll: true });
+  });
+  box.append(approve, reject);
+  li.appendChild(box);
 }
