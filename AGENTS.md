@@ -31,7 +31,9 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     `convert.py` (the engine), `handlers.py` (what each command and environment does),
     `tables.py`, `graphics.py`, `auxfile.py`, `bib.py`, `nodes.py`, `sources.py`, `reader.py`),
     `checkpoints/` (records, Activity entries, the decision buttons on the home page),
-    `figures/` (manifest, image resolution).
+    `figures/` (manifest, image resolution),
+    `runs/` (run records: `records.py`, the format and the page's blocks; `reader.py`, the
+    `markdown-runs` reader; `module.py`, items, the home tile, Activity and `check`).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
   - `web/` — shell, home page (tiles, "Your turn", Activity, module cards), the hub page (`hub.html`, `hub.js`), API client, thread panel, shared text layer `text.js` (with

@@ -18,7 +18,7 @@ JSON `{"error": "message"}`.
 |---|---|
 | `GET /api/project` | `{name, title, root, reviewer, people: [{key, name, role}], modules: [{name, title}]}` (`root`: the project folder's absolute path) |
 | `GET /api/status` | who owes what: `{people: [{key, name, role, owes: [{kind, what, address, count?, n?}]}]}` |
-| `GET /api/home` | `{you, status, cards: [card], activity: [entry]}`: `you` is the reviewer's key; the status above; one card per enabled module that has one, in nav order (a card may carry `tile: {label, value, detail}`, shown in the row of tiles and linking to the module); `activity`, at most 12 dated entries from every module, newest first: `{date, kind, title, address, module, by?, detail?, summary?, badge?}` (kinds: `checkpoint`, one per record, `badge: "new"` until it is acknowledged; `edit`, the reviewer's edits from the page, one per item, day and author; `error`, a module whose activity failed, listed first) |
+| `GET /api/home` | `{you, status, cards: [card], activity: [entry]}`: `you` is the reviewer's key; the status above; one card per enabled module that has one, in nav order (a card may carry `tile: {label, value, detail}`, shown in the row of tiles and linking to the module); `activity`, at most 12 dated entries from every module, newest first: `{date, kind, title, address, module, by?, detail?, summary?, badge?}` (kinds: `checkpoint`, one per record, `badge: "new"` until it is acknowledged; `edit`, the reviewer's edits from the page, one per item, day and author; `run`, a kept, key or superseded run, while scratch and failed runs fold into one entry per day and series; `error`, a module whose activity failed, listed first) |
 | `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` (badge kinds: `open-threads`, `pending-decisions`, `notes`, `unreviewed-edits`) |
 | `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, module, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text, source, shared?, in_figure?}], figures: [...], editable, edits: [Edit]}`, see "Editing" for the last two; a block's `source` is `{path, line_start, line_end}`, the project-relative file and 1-based inclusive lines it was rendered from (lines null where the reader could not place it, which `lectern check` reports), and `shared: true` marks a block whose lines overlap another block's; see "LaTeX documents" for `in_figure` and the LaTeX slots) |
 | `GET /api/threads?target=A&target=B&waiting_on=P&state=open\|resolved\|all` | `{threads: [Thread], targets: [{address, file, sha}]}` (no `target`: every item of every module) |
@@ -165,6 +165,41 @@ manifest id is normal.
 | Request | Returns |
 |---|---|
 | `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; stops after listing 5000 unclaimed images, with `truncated: true` past the cap) |
+
+## Runs
+
+The `runs` module reads a record per run of a simulation, test, sweep, benchmark or data job,
+written by the agent, never by lectern. The `markdown-runs` reader (option `dir`, default
+`"lectern/runs"`, relative to the project root) reads `<dir>/<id>/run.md`; the format is the
+"Record a run" action in the project's `LECTERN.md`. A run's threads default to
+`<dir>/<id>-review.md`. The module only reads: it never writes a record, and it never writes
+into the code or data its records point at.
+
+**Summary item** (`GET /api/runs/items`, newest first):
+
+```
+{address, module: "runs", id, title, date, started, series | null,
+ status: scratch|kept|key|failed|superseded, author | null,
+ params: [[name, value]], metrics: [[name, value]], badges}
+```
+
+`params` and `metrics` are the Config and Metrics bullets written `name: value`.
+
+**Full item** (`GET /api/runs/items/<id>`): the summary plus
+
+```
+{finished, exit, superseded_by: {id, title | null} | null, replaces: [{id, title}],
+ source, sha,
+ lists: {<section>: [{text, refs: [{ref, kind, href | null, exists, image, root | null}]}]},
+ blocks: [{pid, tag, html, text, section, index}]}
+```
+
+`refs` are a bullet's backticked parts: `root:path` (a file under a configured root; `href` is
+its `/files/` URL, `image` marks an image), `repo@sha`, a URL or an address. `blocks` is the text
+layer anchored comments attach to (pids `<id>-p<n>`). The home card's tile counts kept and key
+runs, and its rows are the series. `lectern check` reports a `superseded_by` that is not a run, a
+superseded run without one, an `author` that is not a person, and a `root:path` in Inputs, Config
+or Outputs with an unknown root or no file.
 
 ## Editing (reviewer)
 

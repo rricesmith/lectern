@@ -351,6 +351,7 @@ details.owes-col[open] .owes-who { margin-bottom: 4px; }
   border-radius: 50%; background: var(--panel); border: 2px solid var(--accent);
 }
 .activity li[data-kind="edit"]::before { border-color: var(--good); }
+.activity li[data-kind="run"]::before { border-color: var(--accent-2); }
 .activity li[data-kind="error"]::before { border-color: var(--warn); }
 .act-meta { font-size: 12px; color: var(--ink-dim); }
 .act-line { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 14px; }

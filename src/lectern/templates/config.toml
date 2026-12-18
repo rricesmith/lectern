@@ -41,3 +41,8 @@ manifest = "figures/manifest.md"
 # reference_label = "Reference"
 # current_label = "Current"
 # scan = ["project:figures"]
+
+# Runs: one record per run of a simulation, test or data job, written by the agent under dir.
+# [modules.runs]
+# enabled = true
+# dir = "lectern/runs"

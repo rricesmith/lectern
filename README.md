@@ -86,6 +86,12 @@ find the threads waiting on them, reply, review edits and write a checkpoint.
   image, candidates and a final pick), cited from documents as `**Figure <id>**` (markdown) or
   by `\label{fig:<id>}` (LaTeX). `init` writes an empty manifest at `figures/manifest.md` for the
   agent to fill in.
+- **Runs**: the `runs` module lists the records the agent keeps of each simulation, test, sweep
+  or data job (`lectern/runs/<id>/run.md`: purpose, command, code commit, inputs, config,
+  outputs, metrics, assumptions, conclusions), grouped by series with their parameters and
+  metrics side by side. Mark a run kept, key, failed or superseded; comment on a run's
+  assumptions and conclusions as on a document. Lectern only reads the code and data a run
+  points at.
 
 The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Working on lectern itself:
 [AGENTS.md](AGENTS.md).

@@ -95,5 +95,5 @@ Trigger: `threads --waiting-on {{agent}}` lists anything.
    (the sha from the `threads --json` you just read), saying what you changed or why you
    did not.
 
-{{edit_actions}}{{figure_actions}}
+{{edit_actions}}{{figure_actions}}{{run_actions}}
 {{checkpoint_actions}}

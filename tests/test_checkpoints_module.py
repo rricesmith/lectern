@@ -40,7 +40,7 @@ def ctx(example_project):
 
 
 def test_module_order_and_items(ctx):
-    assert list(ctx.modules) == ["checkpoints", "reviewer", "figures"]
+    assert list(ctx.modules) == ["checkpoints", "reviewer", "figures", "runs"]
     items = ctx.module("checkpoints").items()
     assert [i["id"] for i in items] == [LATEST, "2026-01-10-a", "journal-2026-01-05",
                                         "journal-2025-12-20", "journal-2025-12-15"]
@@ -253,4 +253,5 @@ def test_checkpoints_over_http(ctx):
         assert status == 200 and item["id"] == LATEST and item["blocks"]
         assert get_json(port, "/api/checkpoints/items/2026-01-01-z")[0] == 404
         status, project = get_json(port, "/api/project")
-        assert [m["name"] for m in project["modules"]] == ["checkpoints", "reviewer", "figures"]
+        assert [m["name"] for m in project["modules"]] == ["checkpoints", "reviewer", "figures",
+                                                            "runs"]

@@ -46,6 +46,11 @@
           unclaimed images                                   (3a-3e: only when the project
      (3e) a figure's own page: columns, fields, its thread group   enables the figures module)
      (3f) the home page has the figures card
+     (11a) the runs list: one table per series, kept and key  (11a-11c: only when the project
+           runs shown, the rest behind "Show more"                    enables the runs module)
+     (11b) a run's page: every block's text is the server's, its threads highlight their
+           block, output images load, and a superseded run links to the run that replaced it
+     (11c) a double-click comment on a run's line lands in the thread file and the panel
      (4a) every block's text on the page is the server's text      (4a, 4c, 4e: only when the
                                                                       reviewer reads LaTeX)
      (4c) a double-click on an equation opens a draft on that equation
@@ -1539,6 +1544,158 @@ async function checkList(cdp, report) {
   }
 }
 
+/* ------------------------------------------------------------------------- runs */
+
+async function checkRunsList(cdp, report) {
+  const name = '(11a) the runs list: one table per series, kept and key shown, the rest folded';
+  try {
+    await go(cdp, '#/runs');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.run-page'));
+      const items = await (await fetch('/api/runs/items')).json();
+      if (!items.length) return { skip: 'this project records no runs' };
+      const series = [];
+      for (const i of items) if (!series.includes(i.series)) series.push(i.series);
+      const expected = series.filter(Boolean).concat(series.filter(s => !s));
+      const sections = [...document.querySelectorAll('.run-page section.run-series')];
+      const detail = { sections: sections.map(s => s.dataset.series), expected };
+      let ok = JSON.stringify(detail.sections) === JSON.stringify(expected);
+      const visible = (tr) => getComputedStyle(tr).display !== 'none';
+      const rows = () => [...document.querySelectorAll('.run-page tr.run-row')];
+      const kept = new Set(['kept', 'key']);
+      detail.before = rows().filter(visible).map(tr => tr.dataset.id);
+      ok = ok && JSON.stringify(detail.before) ===
+        JSON.stringify(expected.flatMap(s => items.filter(i => i.series === s && kept.has(i.status)).map(i => i.id)));
+      document.querySelectorAll('.run-page .run-more').forEach(b => b.click());
+      detail.after = rows().filter(visible).length;
+      ok = ok && detail.after === items.length;
+      // every metric a run reports is a column of its series' table, up to three
+      const metric = items.find(i => i.metrics.length);
+      if (metric) {
+        const sec = sections.find(s => s.dataset.series === metric.series);
+        const heads = [...sec.querySelectorAll('th.run-metric')].map(th => th.textContent);
+        detail.metricHeads = heads;
+        ok = ok && heads.includes(metric.metrics[0][0]);
+      }
+      return { ok, detail };
+    })()`);
+    if (res.skip) { console.log('SKIP  ' + name + '  ' + res.skip); return; }
+    report(name, res);
+    await shot(cdp, '11a-runs.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkRunPage(cdp, report) {
+  const name = "(11b) a run's page: block text, highlights, output images, the superseded link";
+  try {
+    const pick = await evaluate(cdp, `(async () => {
+      const items = await (await fetch('/api/runs/items')).json();
+      const full = await Promise.all(items.map(i => fetch('/api/runs/items/' + encodeURIComponent(i.id)).then(r => r.json())));
+      const threads = await (await fetch('/api/threads')).json();
+      const anchored = threads.threads.filter(t => t.address.startsWith('runs/') && t.anchor && t.state === 'open');
+      const withImages = full.find(r => (r.lists.Outputs || []).some(e => e.refs.some(x => x.image)));
+      const old = full.find(r => r.superseded_by);
+      const target = anchored.length ? anchored[0].address.slice(5) : (withImages || full[0] || {}).id;
+      return { target, images: withImages ? withImages.id : null, old: old ? old.id : null,
+               replacedBy: old ? old.superseded_by.id : null };
+    })()`);
+    if (!pick.target) { console.log('SKIP  ' + name + '  this project records no runs'); return; }
+    const detail = {};
+    let ok = true;
+    await go(cdp, '#/runs/' + pick.target);
+    const page = await evaluate(cdp, `(async () => {
+      const rec = await __cp.until(() => document.querySelector('.run-page article.run-record'));
+      await __cp.until(() => document.querySelector('#thread-panel .thread'), 2000);
+      const item = await (await fetch('/api/runs/items/' + encodeURIComponent(${JSON.stringify(pick.target)}))).json();
+      const shown = rec.querySelectorAll('[data-pid]');
+      const { blockText } = await import('/web/text.js');
+      const mismatched = item.blocks.filter(b => {
+        const el = rec.querySelector('[data-pid="' + b.pid + '"]');
+        return !el || blockText(el).text !== b.text;
+      }).map(b => b.pid);
+      const threads = await (await fetch('/api/threads?target=' + encodeURIComponent(item.address))).json();
+      const open = threads.threads.filter(t => t.state === 'open' && t.anchor);
+      const highlighted = open.filter(t => {
+        const el = rec.querySelector('[data-pid="' + t.anchor.pid + '"]');
+        return el && el.querySelector('.hl');
+      }).length;
+      return { blocks: item.blocks.length, shown: shown.length, mismatched, open: open.length,
+               highlighted, group: !!document.querySelector('#thread-panel .thread-group[data-address="' + item.address + '"]') };
+    })()`);
+    detail.page = page;
+    ok = page.blocks > 0 && page.shown === page.blocks && !page.mismatched.length &&
+      page.highlighted === page.open && page.group;
+    if (pick.images) {
+      await go(cdp, '#/runs/' + pick.images);
+      const images = await evaluate(cdp, `(async () => {
+        await __cp.until(() => document.querySelector('.run-record'));
+        const imgs = [...document.querySelectorAll('.run-record .run-images img')];
+        await __cp.until(() => imgs.every(i => i.complete), 3000);
+        return { count: imgs.length, loaded: imgs.filter(i => i.naturalWidth > 0).length };
+      })()`);
+      detail.images = images;
+      ok = ok && images.count > 0 && images.loaded === images.count;
+    }
+    if (pick.old) {
+      await go(cdp, '#/runs/' + pick.old);
+      const chain = await evaluate(cdp, `(async () => {
+        const p = await __cp.until(() => document.querySelector('.run-record .run-chain[data-kind="superseded-by"] a'));
+        return p ? p.getAttribute('href') : null;
+      })()`);
+      detail.chain = chain;
+      ok = ok && chain === '#/runs/' + pick.replacedBy;
+    }
+    report(name, { ok, detail });
+    await shot(cdp, '11b-run.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkRunComment(cdp, report) {
+  const name = "(11c) a double-click comment on a run's line lands in the thread file and the panel";
+  const TEXT = 'a double-click comment on a run line (check 11c)';
+  try {
+    const id = await evaluate(cdp, `fetch('/api/runs/items').then(r => r.json()).then(i => i.length ? i[0].id : null)`);
+    if (!id) { console.log('SKIP  ' + name + '  this project records no runs'); return; }
+    const address = 'runs/' + id;
+    await go(cdp, '#/' + address);
+    const setup = await evaluate(cdp, `(async () => {
+      const blocks = await __cp.until(() => [...document.querySelectorAll('.run-record [data-pid]')]);
+      const block = blocks[blocks.length - 1];
+      if (!block) return { ok: false, detail: 'no block on the run page' };
+      block.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const draft = await __cp.until(() => document.querySelector('#thread-panel .thread.draft'));
+      if (!draft) return { ok: false, detail: 'the double-click opened no draft' };
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TEXT)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, pid: block.dataset.pid, draftAddress: draft.dataset.address,
+               draftPid: draft.dataset.targetPid };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await loadAndPrepare(cdp, () => evaluate(cdp,
+      `(() => { document.querySelector('#thread-panel .thread.draft .save').click(); return true; })()`));
+    const res = await evaluate(cdp, `(async () => {
+      const data = await (await fetch('/api/threads?target=' + encodeURIComponent(${JSON.stringify(address)}))).json();
+      const onDisk = data.threads.filter(t => t.entries.length &&
+        t.entries[t.entries.length - 1].text === ${JSON.stringify(TEXT)});
+      const card = await __cp.until(() => [...document.querySelectorAll('#thread-panel .thread')]
+        .find(c => c.textContent.includes(${JSON.stringify(TEXT)})));
+      return { detail: { onDisk: onDisk.length, pid: onDisk.length ? onDisk[0].anchor.pid : null,
+        inPanel: !!card } };
+    })()`);
+    res.detail.expected = setup;
+    res.ok = setup.draftAddress === address && setup.draftPid === setup.pid &&
+      res.detail.onDisk === 1 && res.detail.pid === setup.pid && res.detail.inPanel;
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 /* ----------------------------------------------------------------------- figures
    These navigate by hash, same as the checkpoint checks above; go() re-renders in place when the
    route is already current. Only run when the project enables the figures module (see the
@@ -2707,6 +2864,14 @@ async function checkLatex(cdp, report) {
       await checkFiguresHomeCard(cdp, report);
     } else {
       console.log('SKIP  (3a)-(3f) the figures module is not enabled in this project');
+    }
+    // The runs views, where the project enables the runs module.
+    if (modules.includes('runs')) {
+      await checkRunsList(cdp, report);
+      await checkRunPage(cdp, report);
+      await checkRunComment(cdp, report);
+    } else {
+      console.log('SKIP  (11a)-(11c) the runs module is not enabled in this project');
     }
     // LaTeX documents, where the reviewer reads them.
     if (await latexProject(cdp)) {

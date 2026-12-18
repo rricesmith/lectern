@@ -25,12 +25,12 @@ def test_a_failing_home_card_is_isolated(example_project):
     data = home(ctx)
     assert data["status"]["errors"] == []
     modules = [c["module"] for c in data["cards"]]
-    assert modules == ["reviewer", "figures", "broken"]
+    assert modules == ["reviewer", "figures", "runs", "broken"]
     broken_card = data["cards"][modules.index("broken")]
     assert broken_card == {"module": "broken", "title": "Broken", "error": "ValueError: boom"}
     # the other cards, and the activity, are intact
     assert data["cards"][0]["title"] == "Reviewer"
-    assert data["activity"][0]["address"] == CP
+    assert CP in [e["address"] for e in data["activity"]]
 
 
 def test_a_failing_activity_is_isolated(example_project, capsys):
@@ -38,7 +38,8 @@ def test_a_failing_activity_is_isolated(example_project, capsys):
     entries = home(ctx)["activity"]
     assert entries[0] == {"date": "", "kind": "error", "module": "broken",
                           "title": "Broken: ValueError: boom", "address": "broken"}
-    assert [e["address"] for e in entries[1:3]] == [CP, "checkpoints/2026-01-10-a"]
+    assert [e["address"] for e in entries[1:4]] == ["runs/2026-01-14-a",
+                                                    "runs/2026-01-12-b", CP]
     assert "boom" in capsys.readouterr().err
 
 
@@ -87,6 +88,8 @@ def test_status_for_the_example_project(example_project):
          "count": 1},
         {"kind": "threads", "what": "1 thread on Discussion", "address": "reviewer/04",
          "count": 1},
+        {"kind": "threads", "what": "1 thread on Cover sweep, thresholds 0.80-0.95",
+         "address": "runs/2026-01-12-b", "count": 1},
         {"kind": "apply", "what": "Apply: Show the trend line on the results figure.",
          "address": CP, "n": 3},
         {"kind": "declared", "what": "regenerate the cover figure with the new reference period.",
@@ -108,7 +111,7 @@ def test_a_project_without_checkpoints_still_has_status_and_home(notes_project):
 
 def test_home_cards_in_nav_order(example_project):
     data = home(load_context(example_project))
-    assert [c["module"] for c in data["cards"]] == ["reviewer", "figures"]
+    assert [c["module"] for c in data["cards"]] == ["reviewer", "figures", "runs"]
     review = data["cards"][0]
     assert review["title"] == "Reviewer"
     assert review["rows"][0] == {"label": "01 Overview", "detail": "drafting",

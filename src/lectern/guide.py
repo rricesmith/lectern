@@ -97,6 +97,18 @@ def _figure_actions(ctx, agent: str) -> str:
             .rstrip("\n"))
 
 
+def _run_actions(ctx, agent: str) -> str:
+    """The guide's "Record a run" action; empty when the runs module is not enabled."""
+    module = ctx.modules.get("runs")
+    if module is None:
+        return ""
+    return ("\n\n" + _template("agent-guide-runs.md")
+            .replace("{{name}}", NAME)
+            .replace("{{agent}}", agent)
+            .replace("{{runs}}", getattr(module, "records_dir", None) or "the runs directory")
+            .rstrip("\n"))
+
+
 CHECKPOINT_COMMANDS = (
     ("status", "who owes what: threads, decisions to make or apply, declared owes"),
     ("checkpoint show latest", "the latest checkpoint (`--json` for the item and its sha)"),
@@ -240,6 +252,7 @@ def render_agent_guide(ctx) -> str:
             .replace("{{checkpoint_commands}}", parts["commands"])
             .replace("{{checkpoint_actions}}", parts["actions"])
             .replace("{{figure_actions}}", _figure_actions(ctx, agent))
+            .replace("{{run_actions}}", _run_actions(ctx, agent))
             .replace("{{documents}}", _documents_section(ctx))
             .replace("{{name}}", NAME)
             .replace("{{title}}", cfg.title)

@@ -58,3 +58,6 @@ pattern = '(?:Figure|Table) (?P<figure>[a-z][a-z0-9-]*)'
 enabled = true
 manifest = "figures/manifest.md"
 scan = ["figures:"]
+
+[modules.runs]
+enabled = true

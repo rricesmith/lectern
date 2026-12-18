@@ -15,7 +15,7 @@ from .config import RESERVED_MODULE_NAMES
 from .errors import ConfigError
 
 SHAPES = ("document", "document-meta", "thread-store", "checkpoint", "figure", "artifact",
-          "question")
+          "question", "run")
 REQUIRED = object()
 
 
@@ -71,8 +71,10 @@ def _builtin_classes() -> list:
     from .modules.reviewer.documents import MarkdownDocuments
     from .modules.reviewer.latex.reader import LatexDocuments
     from .modules.reviewer.module import ReviewerModule
+    from .modules.runs.module import RunsModule
+    from .modules.runs.reader import MarkdownRuns
     return [CheckpointsModule, MarkdownCheckpoints, FigureManifest, FiguresModule,
-            LatexDocuments, MarkdownDocuments, ReviewerModule]
+            LatexDocuments, MarkdownDocuments, ReviewerModule, MarkdownRuns, RunsModule]
 
 
 class Registry:
