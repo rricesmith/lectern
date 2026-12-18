@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import NAME, __version__, cli_edits
+from . import NAME, __version__, cli_edits, cli_runs
 from .address import parse_address, parse_thread_id
 from .context import load_context
 from .errors import BadRequest, LecternError, NotFound
@@ -172,8 +172,32 @@ def cmd_status(args) -> int:
         if not person["owes"]:
             print("    nothing")
         for owe in person["owes"]:
-            where = owe["address"] + (f", decision {owe['n']}" if "n" in owe else "")
+            noun = "check" if owe.get("kind") == "approve-check" else "decision"
+            where = owe["address"] + (f", {noun} {owe['n']}" if "n" in owe else "")
             print(f"    {owe['what']}  ({where})")
+    return 0
+
+
+def cmd_graph(args) -> int:
+    from .graph import dot, graph
+    data = graph(_ctx(args))
+    if args.dot:
+        sys.stdout.write(dot(data))
+        return 0
+    if args.json:
+        _dump(data)
+        return 0
+    for lane in data["lanes"]:
+        print(lane["title"])
+        for n in data["nodes"]:
+            if n["lane"] == lane["name"]:
+                m = n["measures"]
+                print(f"  {n['id']}  connections {m['connections']}, attention "
+                      f"{m['attention']}, evidence {m['evidence']}"
+                      + ("  [stale]" if n.get("stale") else ""))
+    print(f"{len(data['edges'])} links")
+    for err in data["errors"]:
+        print(f"WARNING: module {err['module']!r} failed: {err['error']}")
     return 0
 
 
@@ -577,8 +601,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print the API's JSON")
     p.set_defaults(func=cmd_status)
 
+    p = sub.add_parser("graph", help="the project as a graph: items, links and the map's "
+                                     "three measures")
+    p.add_argument("--json", action="store_true", help="the /api/map/graph object (without "
+                                                       "weights)")
+    p.add_argument("--dot", action="store_true", help="Graphviz dot")
+    p.set_defaults(func=cmd_graph)
+
     cli_edits.add_parser(sub)
     _add_checkpoint_parser(sub)
+    cli_runs.add_parser(sub)
     _add_hub_parsers(sub)
     return parser
 

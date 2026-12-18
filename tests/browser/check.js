@@ -28,10 +28,10 @@
      (w) a stale create-sha 409 refreshes and retries, posting exactly once
      (x) a reply whose thread got archived away restores as an unsent notice, not misplaced
      (y) a reply box's Cancel button clears it, and it does not return after a reload
-     (2a) the home page renders the latest checkpoint, the status panel and the reviewer card
-     (2b) Acknowledge persists across a reload                 (2b-2h: only when the project
-     (2c) Approve moves a decision from the reviewer's owes     enables the checkpoints module)
-          to the agent's
+     (2a) the home page renders the tiles, "Your turn", Activity and the reviewer card
+     (2b) Acknowledge on the latest record persists across a    (2b-2h: only when the project
+          reload, and its Activity entry is no longer new        enables the checkpoints module)
+     (2c) Approve on "Your turn" moves a decision from the reviewer's owes to the agent's
      (2h) a 409 on a checkpoint write shows the checkpoint toast and re-renders
      (2d) Reject with a reason writes the reason
      (2e) a double-click comment on a record line lands in the thread file and the panel
@@ -46,6 +46,21 @@
           unclaimed images                                   (3a-3e: only when the project
      (3e) a figure's own page: columns, fields, its thread group   enables the figures module)
      (3f) the home page has the figures card
+     (11a) the runs list: one table per series, kept and key  (11a-11c: only when the project
+           runs shown, the rest behind "Show more"                    enables the runs module)
+     (11b) a run's page: every block's text is the server's, its threads highlight their
+           block, output images load, and a superseded run links to the run that replaced it
+     (11c) a double-click comment on a run's line lands in the thread file and the panel
+     (11d) freshness: a stale kept run is flagged on the list and explained on its page; a
+           proposed check has Approve and Reject on the home page, and approving it on the
+           run's page writes the verdict and redraws the page
+     (11e) a figure made by a run links to it, with the run's staleness, on the figure's page
+           and its slot in the document
+     (12a) the map: a node per item of /api/map/graph in its lane, no thread panel; a weight
+           slider resizes the nodes and is kept for the next visit, "Reset" restores the
+           defaults, "Copy as defaults" shows the [modules.map.weights] table, a filter dims
+           the rest, and a click on a node opens its item          (only when the project
+                                                                      enables the map module)
      (4a) every block's text on the page is the server's text      (4a, 4c, 4e: only when the
                                                                       reviewer reads LaTeX)
      (4c) a double-click on an equation opens a draft on that equation
@@ -1252,36 +1267,45 @@ async function go(cdp, hash) {
 }
 
 async function checkHome(cdp, report) {
-  const name = '(2a) the home page renders the latest checkpoint, the status panel and the reviewer card';
+  const name = '(2a) the home page renders the tiles, "Your turn", Activity and the reviewer card';
   try {
     await go(cdp, '#/');
     const res = await evaluate(cdp, `(async () => {
       await __cp.until(() => document.querySelector('.home .status-card'));
       const project = await (await fetch('/api/project')).json();
       const names = project.modules.map(m => m.name);
+      const you = project.reviewer;
+      const people = [you].concat(project.people.map(p => p.key).filter(k => k !== you));
       const detail = {
+        tiles: [...document.querySelectorAll('.home-tiles .tile[data-person]')].map(t => t.dataset.person),
         cols: [...document.querySelectorAll('.status-card .owes-col')].map(c => c.dataset.person),
-        people: project.people.map(p => p.key),
+        youOpen: !!document.querySelector('.status-card div.owes-col[data-person="' + you + '"]'),
+        othersFolded: [...document.querySelectorAll('.status-card details.owes-col')].every(d => !d.open),
+        people,
         homeNav: !!document.querySelector('.modnav a[data-module="home"].here'),
+        activity: !!document.querySelector('.home .activity-card'),
       };
-      let ok = JSON.stringify(detail.cols) === JSON.stringify(detail.people) && detail.homeNav;
+      let ok = JSON.stringify(detail.cols) === JSON.stringify(people) &&
+        JSON.stringify(detail.tiles) === JSON.stringify(people) && detail.youOpen &&
+        detail.othersFolded && detail.homeNav && detail.activity;
       if (names.includes('reviewer')) {
         const card = document.querySelector('.home section.card[data-module="reviewer"]');
         detail.reviewerRows = card ? card.querySelectorAll('.card-rows li').length : 0;
-        ok = ok && detail.reviewerRows > 0;
+        detail.reviewerTile = !!document.querySelector('.home-tiles a.tile[data-module="reviewer"][href="#/reviewer"]');
+        ok = ok && detail.reviewerRows > 0 && detail.reviewerTile;
       }
       if (names.includes('checkpoints')) {
         const latest = await __cp.item('latest');
-        const main = document.querySelector('.home > .home-main');
-        const rec = main && main.querySelector('article.cp-record.compact');
-        detail.latest = latest.id;
-        detail.shown = rec ? rec.dataset.id : null;
-        detail.folded = rec ? [...rec.querySelectorAll('details.cp-section')].map(d => d.dataset.section) : [];
-        detail.panelGroup = !!document.querySelector('#thread-panel .thread-group[data-address="' + latest.address + '"]');
-        detail.highlights = rec ? rec.querySelectorAll('.hl').length : 0;
-        ok = ok && main.dataset.module === 'checkpoints' && detail.shown === latest.id &&
-          JSON.stringify(detail.folded) === '["done","next","commits"]' && detail.panelGroup;
+        const first = document.querySelector('.activity li[data-kind="checkpoint"] a.act-title');
+        detail.latest = latest.address;
+        detail.firstCheckpoint = first ? first.getAttribute('href') : null;
+        detail.oldCard = !!document.querySelector('.home section.card[data-module="checkpoints"]');
+        ok = ok && detail.firstCheckpoint === '#/' + latest.address && !detail.oldCard;
       }
+      // No card holds commentable text, so the page has no thread panel.
+      detail.noPanel = document.body.classList.contains('no-panel') &&
+        getComputedStyle(document.getElementById('thread-panel')).display === 'none';
+      ok = ok && detail.noPanel;
       return { ok, detail };
     })()`);
     report(name, res);
@@ -1292,12 +1316,13 @@ async function checkHome(cdp, report) {
 }
 
 async function checkAcknowledge(cdp, report) {
-  const name = '(2b) Acknowledge persists across a reload';
+  const name = '(2b) Acknowledge persists across a reload, and the Activity entry is no longer new';
   try {
-    await go(cdp, '#/');
+    const latest = await evaluate(cdp, `__cp.item('latest').then(i => i.id)`);
+    await go(cdp, '#/checkpoints/' + latest);
     const clicked = await evaluate(cdp, `(async () => {
-      const btn = await __cp.until(() => document.querySelector('.home-main .cp-ack'));
-      if (!btn) return { ok: false, detail: 'no Acknowledge button on the home card' };
+      const btn = await __cp.until(() => document.querySelector('.cp-page .cp-ack'));
+      if (!btn) return { ok: false, detail: 'no Acknowledge button on the latest record' };
       document.body.dataset.ready = '';
       btn.click();
       return { ok: true };
@@ -1307,7 +1332,7 @@ async function checkAcknowledge(cdp, report) {
     await loadAndPrepare(cdp, () => cdp.send('Page.reload', {}));
     const res = await evaluate(cdp, `(async () => {
       const project = await (await fetch('/api/project')).json();
-      const head = await __cp.until(() => document.querySelector('.home-main .cp-head'));
+      const head = await __cp.until(() => document.querySelector('.cp-page .cp-head'));
       const chip = head && head.querySelector('.cp-chip');
       const item = await __cp.item('latest');
       const detail = { chip: chip ? chip.dataset.state : null,
@@ -1315,6 +1340,16 @@ async function checkAcknowledge(cdp, report) {
       return { ok: detail.chip === 'acknowledged' && !detail.button && !!item.acknowledged &&
         item.acknowledged.by === project.reviewer, detail };
     })()`);
+    if (res.ok) {
+      await go(cdp, '#/');
+      const home = await evaluate(cdp, `(async () => {
+        const item = await __cp.item('latest');
+        const a = await __cp.until(() => document.querySelector('.activity a.act-title[href="#/' + item.address + '"]'));
+        return { found: !!a, badge: !!(a && a.parentElement.querySelector('.act-badge')) };
+      })()`);
+      res.detail.home = home;
+      res.ok = home.found && !home.badge;
+    }
     report(name, res);
   } catch (e) {
     report(name, { ok: false, detail: String(e) });
@@ -1322,16 +1357,19 @@ async function checkAcknowledge(cdp, report) {
 }
 
 async function checkApprove(cdp, report) {
-  const name = "(2c) Approve moves a decision out of the reviewer's owes and into the agent's";
+  const name = "(2c) Approve on \"Your turn\" moves a decision out of the reviewer's owes and into the agent's";
   try {
     await go(cdp, '#/');
     const setup = await evaluate(cdp, `(async () => {
       const project = await (await fetch('/api/project')).json();
       const agent = (project.people.find(p => p.role === 'agent') || {}).key;
       const latest = await __cp.item('latest');
-      const li = await __cp.until(() => document.querySelector('.home-main li.cp-decision[data-state="proposed"]'));
-      if (!li || !agent) return { ok: false, detail: 'no proposed decision on the home card, or no agent' };
-      const n = li.dataset.n, href = '#/' + latest.address;
+      const href = '#/' + latest.address;
+      const li = await __cp.until(() => [...document.querySelectorAll(
+        '.status-card .owes-col[data-person="' + project.reviewer + '"] li[data-kind="decide"]')]
+        .find(x => x.querySelector('a').getAttribute('href') === href && x.querySelector('.cp-approve')));
+      if (!li || !agent) return { ok: false, detail: 'no decision with Approve on "Your turn", or no agent' };
+      const n = li.dataset.n;
       const count = (person, kind) => __cp.owes(person).filter(o => o.kind === kind && o.n === n && o.href === href).length;
       const before = { reviewer: count(project.reviewer, 'decide'), agent: count(agent, 'apply') };
       document.body.dataset.ready = '';
@@ -1342,10 +1380,12 @@ async function checkApprove(cdp, report) {
     await waitReady(cdp);
     const res = await evaluate(cdp, `(async () => {
       const n = ${JSON.stringify(setup.n)}, href = ${JSON.stringify(setup.href)};
+      await __cp.until(() => document.querySelector('.home .status-card'));
       const count = (person, kind) => __cp.owes(person).filter(o => o.kind === kind && o.n === n && o.href === href).length;
-      const li = await __cp.until(() => document.querySelector('.home-main li.cp-decision[data-n="' + n + '"]'));
+      const item = await __cp.item('latest');
+      const d = item.decisions.find(x => String(x.n) === n);
       return { detail: { reviewer: count(${JSON.stringify(setup.reviewer)}, 'decide'),
-        agent: count(${JSON.stringify(setup.agent)}, 'apply'), state: li ? li.dataset.state : null } };
+        agent: count(${JSON.stringify(setup.agent)}, 'apply'), state: d ? d.state : null } };
     })()`);
     res.detail.before = setup.before;
     res.ok = setup.before.reviewer === 1 && setup.before.agent === 0 &&
@@ -1509,6 +1549,325 @@ async function checkList(cdp, report) {
     })()`);
     report(name, res);
     await shot(cdp, '2g-list.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+/* ------------------------------------------------------------------------- runs */
+
+async function checkRunsList(cdp, report) {
+  const name = '(11a) the runs list: one table per series, kept and key shown, the rest folded';
+  try {
+    await go(cdp, '#/runs');
+    const res = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.run-page'));
+      const items = await (await fetch('/api/runs/items')).json();
+      if (!items.length) return { skip: 'this project records no runs' };
+      const series = [];
+      for (const i of items) if (!series.includes(i.series)) series.push(i.series);
+      const expected = series.filter(Boolean).concat(series.filter(s => !s));
+      const sections = [...document.querySelectorAll('.run-page section.run-series')];
+      const detail = { sections: sections.map(s => s.dataset.series), expected };
+      let ok = JSON.stringify(detail.sections) === JSON.stringify(expected);
+      const visible = (tr) => getComputedStyle(tr).display !== 'none';
+      const rows = () => [...document.querySelectorAll('.run-page tr.run-row')];
+      const kept = new Set(['kept', 'key']);
+      detail.before = rows().filter(visible).map(tr => tr.dataset.id);
+      ok = ok && JSON.stringify(detail.before) ===
+        JSON.stringify(expected.flatMap(s => items.filter(i => i.series === s && kept.has(i.status)).map(i => i.id)));
+      document.querySelectorAll('.run-page .run-more').forEach(b => b.click());
+      detail.after = rows().filter(visible).length;
+      ok = ok && detail.after === items.length;
+      // every metric a run reports is a column of its series' table, up to three
+      const metric = items.find(i => i.metrics.length);
+      if (metric) {
+        const sec = sections.find(s => s.dataset.series === metric.series);
+        const heads = [...sec.querySelectorAll('th.run-metric')].map(th => th.textContent);
+        detail.metricHeads = heads;
+        ok = ok && heads.includes(metric.metrics[0][0]);
+      }
+      return { ok, detail };
+    })()`);
+    if (res.skip) { console.log('SKIP  ' + name + '  ' + res.skip); return; }
+    report(name, res);
+    await shot(cdp, '11a-runs.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkRunPage(cdp, report) {
+  const name = "(11b) a run's page: block text, highlights, output images, the superseded link";
+  try {
+    const pick = await evaluate(cdp, `(async () => {
+      const items = await (await fetch('/api/runs/items')).json();
+      const full = await Promise.all(items.map(i => fetch('/api/runs/items/' + encodeURIComponent(i.id)).then(r => r.json())));
+      const threads = await (await fetch('/api/threads')).json();
+      const anchored = threads.threads.filter(t => t.address.startsWith('runs/') && t.anchor && t.state === 'open');
+      const withImages = full.find(r => (r.lists.Outputs || []).some(e => e.refs.some(x => x.image)));
+      const old = full.find(r => r.superseded_by);
+      const target = anchored.length ? anchored[0].address.slice(5) : (withImages || full[0] || {}).id;
+      return { target, images: withImages ? withImages.id : null, old: old ? old.id : null,
+               replacedBy: old ? old.superseded_by.id : null };
+    })()`);
+    if (!pick.target) { console.log('SKIP  ' + name + '  this project records no runs'); return; }
+    const detail = {};
+    let ok = true;
+    await go(cdp, '#/runs/' + pick.target);
+    const page = await evaluate(cdp, `(async () => {
+      const rec = await __cp.until(() => document.querySelector('.run-page article.run-record'));
+      await __cp.until(() => document.querySelector('#thread-panel .thread'), 2000);
+      const item = await (await fetch('/api/runs/items/' + encodeURIComponent(${JSON.stringify(pick.target)}))).json();
+      const shown = rec.querySelectorAll('[data-pid]');
+      const { blockText } = await import('/web/text.js');
+      const mismatched = item.blocks.filter(b => {
+        const el = rec.querySelector('[data-pid="' + b.pid + '"]');
+        return !el || blockText(el).text !== b.text;
+      }).map(b => b.pid);
+      const threads = await (await fetch('/api/threads?target=' + encodeURIComponent(item.address))).json();
+      const open = threads.threads.filter(t => t.state === 'open' && t.anchor);
+      const highlighted = open.filter(t => {
+        const el = rec.querySelector('[data-pid="' + t.anchor.pid + '"]');
+        return el && el.querySelector('.hl');
+      }).length;
+      return { blocks: item.blocks.length, shown: shown.length, mismatched, open: open.length,
+               highlighted, group: !!document.querySelector('#thread-panel .thread-group[data-address="' + item.address + '"]') };
+    })()`);
+    detail.page = page;
+    ok = page.blocks > 0 && page.shown === page.blocks && !page.mismatched.length &&
+      page.highlighted === page.open && page.group;
+    if (pick.images) {
+      await go(cdp, '#/runs/' + pick.images);
+      const images = await evaluate(cdp, `(async () => {
+        await __cp.until(() => document.querySelector('.run-record'));
+        const imgs = [...document.querySelectorAll('.run-record .run-images img')];
+        await __cp.until(() => imgs.every(i => i.complete), 3000);
+        return { count: imgs.length, loaded: imgs.filter(i => i.naturalWidth > 0).length };
+      })()`);
+      detail.images = images;
+      ok = ok && images.count > 0 && images.loaded === images.count;
+    }
+    if (pick.old) {
+      await go(cdp, '#/runs/' + pick.old);
+      const chain = await evaluate(cdp, `(async () => {
+        const p = await __cp.until(() => document.querySelector('.run-record .run-chain[data-kind="superseded-by"] a'));
+        return p ? p.getAttribute('href') : null;
+      })()`);
+      detail.chain = chain;
+      ok = ok && chain === '#/runs/' + pick.replacedBy;
+    }
+    report(name, { ok, detail });
+    await shot(cdp, '11b-run.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkRunComment(cdp, report) {
+  const name = "(11c) a double-click comment on a run's line lands in the thread file and the panel";
+  const TEXT = 'a double-click comment on a run line (check 11c)';
+  try {
+    const id = await evaluate(cdp, `fetch('/api/runs/items').then(r => r.json()).then(i => i.length ? i[0].id : null)`);
+    if (!id) { console.log('SKIP  ' + name + '  this project records no runs'); return; }
+    const address = 'runs/' + id;
+    await go(cdp, '#/' + address);
+    const setup = await evaluate(cdp, `(async () => {
+      const blocks = await __cp.until(() => [...document.querySelectorAll('.run-record [data-pid]')]);
+      const block = blocks[blocks.length - 1];
+      if (!block) return { ok: false, detail: 'no block on the run page' };
+      block.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const draft = await __cp.until(() => document.querySelector('#thread-panel .thread.draft'));
+      if (!draft) return { ok: false, detail: 'the double-click opened no draft' };
+      const ta = draft.querySelector('textarea');
+      ta.value = ${JSON.stringify(TEXT)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, pid: block.dataset.pid, draftAddress: draft.dataset.address,
+               draftPid: draft.dataset.targetPid };
+    })()`);
+    if (!setup.ok) { report(name, setup); return; }
+    await loadAndPrepare(cdp, () => evaluate(cdp,
+      `(() => { document.querySelector('#thread-panel .thread.draft .save').click(); return true; })()`));
+    const res = await evaluate(cdp, `(async () => {
+      const data = await (await fetch('/api/threads?target=' + encodeURIComponent(${JSON.stringify(address)}))).json();
+      const onDisk = data.threads.filter(t => t.entries.length &&
+        t.entries[t.entries.length - 1].text === ${JSON.stringify(TEXT)});
+      const card = await __cp.until(() => [...document.querySelectorAll('#thread-panel .thread')]
+        .find(c => c.textContent.includes(${JSON.stringify(TEXT)})));
+      return { detail: { onDisk: onDisk.length, pid: onDisk.length ? onDisk[0].anchor.pid : null,
+        inPanel: !!card } };
+    })()`);
+    res.detail.expected = setup;
+    res.ok = setup.draftAddress === address && setup.draftPid === setup.pid &&
+      res.detail.onDisk === 1 && res.detail.pid === setup.pid && res.detail.inPanel;
+    report(name, res);
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkRunFreshness(cdp, report) {
+  const name = '(11d) freshness: stale runs flagged and explained; a check approved from the page';
+  try {
+    const pick = await evaluate(cdp, `(async () => {
+      const items = await (await fetch('/api/runs/items')).json();
+      const stale = items.filter(i => i.fresh && ['stale', 'missing'].includes(i.fresh.state));
+      const pending = items.find(i => i.fresh && i.fresh.pending);
+      return { stale: stale.map(i => i.id), pending: pending ? pending.id : null };
+    })()`);
+    if (!pick.stale.length && !pick.pending) {
+      console.log('SKIP  ' + name + '  no kept run is stale here');
+      return;
+    }
+    const detail = { pick };
+    await go(cdp, '#/runs');
+    const list = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.run-page tr.run-row'));
+      return [...document.querySelectorAll('.run-page tr.run-row')]
+        .filter(tr => tr.querySelector('.run-fresh')).map(tr => tr.dataset.id);
+    })()`);
+    detail.flagged = list;
+    let ok = pick.stale.every(id => list.includes(id));
+    for (const id of pick.stale.filter(i => i !== pick.pending).slice(0, 1)) {
+      await go(cdp, '#/runs/' + id);
+      detail.page = await evaluate(cdp, `(async () => {
+        const box = await __cp.until(() => document.querySelector('.run-record .run-freshness'));
+        const item = await (await fetch('/api/runs/items/' + encodeURIComponent(${JSON.stringify(id)}))).json();
+        return { state: box && box.dataset.state, rows: box ? box.querySelectorAll('.run-reason-row').length : -1,
+                 expected: item.freshness.reasons.length, want: item.freshness.state };
+      })()`);
+      ok = ok && detail.page.state === detail.page.want && detail.page.rows === detail.page.expected;
+    }
+    if (pick.pending) {
+      await go(cdp, '#/home');
+      detail.home = await evaluate(cdp, `(async () => {
+        const li = await __cp.until(() => document.querySelector('.owes-list li[data-kind="approve-check"]'), 3000);
+        await __cp.until(() => li && li.querySelector('.run-approve'), 3000);
+        return { entry: !!li, buttons: !!(li && li.querySelector('.run-approve') && li.querySelector('.run-reject')) };
+      })()`);
+      ok = ok && detail.home.entry && detail.home.buttons;
+      await go(cdp, '#/runs/' + pick.pending);
+      // Approving redraws the page in place (no reload): wait for the buttons to go.
+      detail.approved = await evaluate(cdp, `(async () => {
+        const b = await __cp.until(() => document.querySelector('.run-freshness .run-pending .run-approve'));
+        if (!b) return { verdict: null, buttons: -1 };
+        b.click();
+        await __cp.until(() => !document.querySelector('.run-freshness .run-approve') &&
+                               document.querySelector('.run-record'), 5000);
+        const item = await (await fetch('/api/runs/items/' + encodeURIComponent(${JSON.stringify(pick.pending)}))).json();
+        const box = document.querySelector('.run-record .run-freshness');
+        return { verdict: item.checks[item.checks.length - 1].verdict, pending: item.freshness.pending,
+                 shown: box ? box.dataset.state : null, state: item.freshness.state,
+                 buttons: document.querySelectorAll('.run-freshness .run-approve').length };
+      })()`);
+      const a = detail.approved;
+      ok = ok && a.verdict === 'approved' && !a.pending && a.buttons === 0 &&
+        (a.shown === a.state || (a.shown === null && a.state === 'unchecked'));
+    }
+    report(name, { ok, detail });
+    await shot(cdp, '11d-fresh.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkFigureRuns(cdp, report) {
+  const name = "(11e) a figure made by a run links to it, with the run's staleness";
+  try {
+    const pick = await evaluate(cdp, `(async () => {
+      const items = await (await fetch('/api/figures/items')).json();
+      const f = items.find(i => i.runs && i.runs.length);
+      return f ? { id: f.id, runs: f.runs } : null;
+    })()`);
+    if (!pick) { console.log('SKIP  ' + name + '  no figure links to a run here'); return; }
+    await go(cdp, '#/figures/' + pick.id);
+    const page = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('.fig-item .fig-runs'));
+      return [...document.querySelectorAll('.fig-item .fig-run')].map(a => ({
+        href: a.getAttribute('href'), stale: !!(a.nextElementSibling && a.nextElementSibling.classList.contains('fig-stale')) }));
+    })()`);
+    const want = pick.runs.map(r => ({ href: '#/runs/' + encodeURIComponent(r.id),
+                                       stale: r.state === 'stale' || r.state === 'missing' }));
+    let ok = JSON.stringify(page) === JSON.stringify(want);
+    const detail = { page, want };
+    await go(cdp, '#/reviewer');
+    detail.slot = await evaluate(cdp, `(async () => {
+      await __cp.until(() => document.querySelector('figure.manifest'));
+      const slot = document.querySelector('figure.manifest a.fig-id[href="#/figures/${encodeURIComponent(pick.id)}"]');
+      const fig = slot && slot.closest('figure.manifest');
+      return fig ? fig.querySelectorAll('.fig-run').length : null;
+    })()`);
+    ok = ok && (detail.slot === null || detail.slot === want.length);
+    report(name, { ok, detail });
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
+async function checkMap(cdp, report) {
+  const name = '(12a) the map: nodes in lanes, weight sliders, defaults, filter, click-through';
+  try {
+    await go(cdp, '#/map');
+    const res = await evaluate(cdp, `(async () => {
+      try { localStorage.removeItem('map-weights'); } catch (e) {}
+      await __cp.until(() => document.querySelector('.map-svg .map-node'));
+      const data = await (await fetch('/api/map/graph')).json();
+      const nodes = [...document.querySelectorAll('.map-svg .map-node')];
+      const detail = { nodes: nodes.length, expected: data.nodes.length,
+                       panel: document.body.classList.contains('no-panel') };
+      const lanesOk = data.nodes.every(n => {
+        const el = document.querySelector('.map-node[data-id="' + CSS.escape(n.id) + '"]');
+        return el && el.dataset.lane === n.lane;
+      });
+      detail.lanesOk = lanesOk;
+      // the node that is most connected but has no attention or evidence grows when the
+      // connections weight goes up and the others go to 0
+      const r = (id) => parseFloat(document.querySelector('.map-node[data-id="' + CSS.escape(id) + '"] circle').getAttribute('r'));
+      const all = () => Object.fromEntries(data.nodes.map(n => [n.id, r(n.id)]));
+      const set = (measure, value) => {
+        const input = document.querySelector('.map-weight[data-measure="' + measure + '"] input');
+        input.value = String(value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const before = all();
+      set('attention', 0); set('evidence', 0); set('connections', 3);
+      const after = all();
+      // with connections alone, a node's size is its lane-scaled connections: some nodes grow,
+      // and a node with none shrinks to the smallest size
+      detail.grown = data.nodes.filter(n => after[n.id] > before[n.id]).length;
+      detail.unlinkedSmall = data.nodes.filter(n => n.measures.connections === 0)
+        .every(n => after[n.id] === 5);
+      const saved = JSON.parse(localStorage.getItem('map-weights') || 'null');
+      detail.saved = saved;
+      document.querySelector('.map-copy').click();
+      const pre = await __cp.until(() => document.querySelector('.map-defaults pre'));
+      detail.toml = pre ? pre.textContent : null;
+      document.querySelector('.map-reset').click();
+      detail.reset = [...document.querySelectorAll('.map-weight output')].map(o => o.textContent);
+      detail.resetStored = localStorage.getItem('map-weights');
+      const filter = document.querySelector('.map-filter');
+      filter.value = 'no-evidence';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+      detail.matches = document.querySelectorAll('.map-node.match').length;
+      detail.expectedMatches = data.nodes.filter(n => ['reviewer', 'figures'].includes(n.lane) && n.measures.evidence === 0).length;
+      detail.filtering = document.querySelector('.map-svg').classList.contains('filtering');
+      const target = data.nodes.find(n => n.address && n.lane === 'figures') || data.nodes.find(n => n.address);
+      document.querySelector('.map-node[data-id="' + CSS.escape(target.id) + '"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await __cp.until(() => location.hash === '#/' + target.address);
+      detail.clicked = [location.hash, target.address];
+      const d = detail;
+      const ok = d.nodes === d.expected && d.lanesOk && d.panel && d.grown > 0 && d.unlinkedSmall &&
+        saved && saved.connections === 3 && d.toml === ['[modules.map.weights]', 'connections = 3.0', 'attention = 0.0', 'evidence = 0.0', ''].join(String.fromCharCode(10)) &&
+        d.reset.every(v => v === data.weights.connections.toFixed(1) || Object.values(data.weights).map(w => w.toFixed(1)).includes(v)) &&
+        d.resetStored === null && d.filtering && d.matches === d.expectedMatches &&
+        d.clicked[0] === '#/' + d.clicked[1];
+      return { ok, detail };
+    })()`);
+    report(name, res);
+    await go(cdp, '#/map');
+    await evaluate(cdp, `__cp.until(() => document.querySelector('.map-svg .map-node'))`);
+    await shot(cdp, '12a-map.png');
   } catch (e) {
     report(name, { ok: false, detail: String(e) });
   }
@@ -2682,6 +3041,21 @@ async function checkLatex(cdp, report) {
       await checkFiguresHomeCard(cdp, report);
     } else {
       console.log('SKIP  (3a)-(3f) the figures module is not enabled in this project');
+    }
+    // The runs views, where the project enables the runs module.
+    if (modules.includes('runs')) {
+      await checkRunsList(cdp, report);
+      await checkRunPage(cdp, report);
+      await checkRunComment(cdp, report);
+      await checkRunFreshness(cdp, report);
+      if (modules.includes('figures')) await checkFigureRuns(cdp, report);
+    } else {
+      console.log('SKIP  (11a)-(11e) the runs module is not enabled in this project');
+    }
+    if (modules.includes('map')) {
+      await checkMap(cdp, report);
+    } else {
+      console.log('SKIP  (12a) the map module is not enabled in this project');
     }
     // LaTeX documents, where the reviewer reads them.
     if (await latexProject(cdp)) {

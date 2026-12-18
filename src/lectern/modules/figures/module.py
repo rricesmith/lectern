@@ -89,11 +89,15 @@ class FiguresModule(Module):
         def text(value):
             return caption_html(value) if value else None
 
+        runs_module = self.ctx.modules.get("runs")
+        runs = (runs_module.figure_runs(entry.made_by, [final] + candidates)
+                if runs_module is not None and hasattr(runs_module, "figure_runs") else [])
+
         return {"id": entry.id, "title": entry.title, "status": entry.status, "key": entry.key,
                 "line": entry.line, "labels": dict(self.labels), "reference": reference,
                 "candidates": candidates, "final": final, "current": current,
                 "made_by": text(entry.made_by), "to_make": text(entry.to_make),
-                "notes": text(entry.notes), "problems": problems}
+                "notes": text(entry.notes), "runs": runs, "problems": problems}
 
     def lookup(self):
         """For one request: parse the manifest once, resolve an entry the first time it is asked
@@ -151,7 +155,10 @@ class FiguresModule(Module):
             "thumb": {"reference": fig["reference"][0] if fig["reference"] else None,
                       "current": current[0] if current else None},
             "problems": len(fig["problems"]),
-            "badges": [{"kind": "open-threads", "count": count}] if count else [],
+            "runs": [{k: r[k] for k in ("id", "status", "state", "how")} for r in fig["runs"]],
+            "badges": ([{"kind": "open-threads", "count": count}] if count else []) + (
+                [{"kind": "stale-run"}] if any(r["state"] in ("stale", "missing")
+                                               for r in fig["runs"]) else []),
         }
 
     def items(self) -> list:
@@ -166,6 +173,27 @@ class FiguresModule(Module):
                             module="figures", source=self.manifest_rel,
                             used_in=list(self._uses().get(entry.id, [])))
         raise NotFound(f"no item figures/{item_id}")
+
+    # -- the map --------------------------------------------------------------------------
+    def graph_nodes(self) -> list:
+        """One node per figure; a final figure supports what shows it."""
+        return [{"id": s["address"], "address": s["address"], "title": s["title"] or s["id"],
+                 "status": s["status"], "key": bool(s["key"]),
+                 "support": 1 if s["status"] == "final" else 0,
+                 "stale": any(b["kind"] == "stale-run" for b in s["badges"])}
+                for s in self.items()]
+
+    def links(self) -> list:
+        """A figure was made by the runs it links to."""
+        runs = self.ctx.modules.get("runs")
+        if runs is None or not hasattr(runs, "node_id"):
+            return []
+        out = []
+        for s in self.items():
+            for r in s.get("runs", []):
+                out.append({"from": s["address"], "to": runs.node_id(r["id"]),
+                            "kind": "made-by"})
+        return out
 
     # -- unclaimed images -----------------------------------------------------------------
     def _claimed(self) -> set:
@@ -255,7 +283,11 @@ class FiguresModule(Module):
         }
         rows = [{"label": label, "detail": str(n), "address": "figures", "badges": []}
                 for label, n in counts.items() if n]
-        return {"module": "figures", "title": self.title, "rows": rows}
+        parts = ["final"] + [f"{counts[k]} {k.lower()}" for k in ("To make", "Candidate")
+                             if counts[k]]
+        tile = {"label": "Figures", "value": f"{counts['Final']}/{len(entries)}",
+                "detail": " · ".join(parts)}
+        return {"module": "figures", "title": self.title, "rows": rows, "tile": tile}
 
     def check(self) -> list:
         problems = list(self.reader.check())

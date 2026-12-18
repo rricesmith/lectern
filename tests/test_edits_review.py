@@ -266,6 +266,27 @@ def test_agents_owe_unreviewed_edits_and_items_carry_a_badge(md):
     card = next(c for c in home(ctx)["cards"] if c["module"] == "reviewer")
     row = next(r for r in card["rows"] if r["address"] == "reviewer/02")
     assert {"kind": "unreviewed-edits", "count": 1} in row["badges"]
+    assert card["tile"]["detail"].endswith("3 unreviewed edits")
+
+
+def test_edits_are_activity_one_entry_per_item_day_and_author(md):
+    save(reviewer(md), "02", PHOTOS, HALF)
+    save(reviewer(md), "02", "02-p3", "Classifier.")
+    save(reviewer(md), "01", "01-p2", "Six winters.")
+    ctx = load_context(md)
+    titles = {i["id"]: i["title"] for i in ctx.module("reviewer").items()}
+    assert sorted(ctx.module("reviewer").activity(), key=lambda e: e["address"]) == [
+        {"date": TODAY, "kind": "edit", "title": titles["01"], "address": "reviewer/01",
+         "by": "AB", "detail": "1 edit"},
+        {"date": TODAY, "kind": "edit", "title": titles["02"], "address": "reviewer/02",
+         "by": "AB", "detail": "2 edits"}]
+    entries = home(ctx)["activity"]
+    assert {e["address"] for e in entries if e["kind"] == "edit"} == {"reviewer/01",
+                                                                      "reviewer/02"}
+
+
+def test_no_edit_activity_while_editing_is_off(example_project):
+    assert load_context(example_project).module("reviewer").activity() == []
 
 
 def test_status_passes_every_owes_key_but_who(example_project):

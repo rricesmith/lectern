@@ -105,6 +105,10 @@ async function show(route) {
   viewEl.replaceChildren();
   const ctx = makeCtx();
   await view.render(viewEl, route, ctx);
+  // The home page has no thread panel unless one of its cards holds commentable text; a view
+  // that sets `wide` (the map) has none at all.
+  document.body.classList.toggle("no-panel", view.wide === true ||
+    (name === "home" && !view.threadTargets(route).length));
   await panel.show(view, route, ctx);
   restorePanes();
   const primary = document.querySelector("[data-primary-pane]");

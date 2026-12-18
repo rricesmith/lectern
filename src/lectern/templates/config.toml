@@ -41,3 +41,14 @@ manifest = "figures/manifest.md"
 # reference_label = "Reference"
 # current_label = "Current"
 # scan = ["project:figures"]
+
+# Runs: one record per run of a simulation, test or data job, written by the agent under dir.
+# [modules.runs]
+# enabled = true
+# dir = "lectern/runs"
+
+# The map: every item as a node, linked to what it cites, shows, was made by or reads. Node
+# size weighs connections, attention and evidence; the page's sliders try other weights, and its
+# "Copy as defaults" button gives a [modules.map.weights] table to paste here.
+[modules.map]
+enabled = true

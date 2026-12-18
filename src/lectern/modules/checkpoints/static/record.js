@@ -1,4 +1,4 @@
-/* One checkpoint record, drawn for the record page and, compact, for the home card.
+/* One checkpoint record, drawn for the record page.
 
    The text layer is the item's `blocks`: each block's html goes into an element carrying its
    pid, so anchored comments work exactly as in the reviewer (../../web/text.js). A decision's
@@ -13,7 +13,6 @@ export const CSS_HREF = "/modules/checkpoints/view.css";
 
 const SECTIONS = [["summary", "Summary"], ["done", "Done"], ["decisions", "Decisions"],
   ["owes", "Owes"], ["touched", "Touched"], ["next", "Next"], ["commits", "Commits"]];
-const COMPACT_FOLDED = new Set(["done", "next", "commits"]);
 const BADGE_TITLES = { "open-threads": "open threads", "pending-decisions": "decisions to make" };
 
 function h(tag, cls, text) {
@@ -47,7 +46,7 @@ export function ensureStylesheet(href) {
   });
 }
 
-/* One row of a checkpoint list (the list page, the home card's "Earlier"). */
+/* One row of the checkpoint list. */
 export function listRow(ctx, s) {
   const li = h("li", "cp-row");
   li.dataset.id = s.id;
@@ -68,18 +67,16 @@ export function listRow(ctx, s) {
 }
 
 export class RecordView {
-  constructor(ctx, item, opts) {
+  constructor(ctx, item) {
     this.ctx = ctx;
     this.item = item;
-    this.compact = !!(opts && opts.compact);
     this.el = null;
     this.blockCache = null;
   }
 
   render() {
     const item = this.item;
-    const art = h("article", "cp-record" + (this.compact ? " compact" : "") +
-                             (item.history ? " history" : ""));
+    const art = h("article", "cp-record" + (item.history ? " history" : ""));
     art.dataset.address = item.address;
     art.dataset.id = item.id;
     this.el = art;
@@ -107,13 +104,7 @@ export class RecordView {
     const head = h("header", "cp-head");
     const title = h("h2", "cp-title");
     title.append(h("span", "cp-date", item.date), " ");
-    if (this.compact) {
-      const a = h("a", "cp-title-text", item.title);
-      a.href = this.ctx.link(item.address);
-      title.appendChild(a);
-    } else {
-      title.appendChild(h("span", "cp-title-text", item.title));
-    }
+    title.appendChild(h("span", "cp-title-text", item.title));
     head.appendChild(title);
     if (item.author) head.appendChild(h("span", "cp-author", "by " + item.author));
     if (item.history) {
@@ -140,11 +131,9 @@ export class RecordView {
 
   section(name, label, blocks) {
     const entries = name === "summary" ? blocks : (this.item[name] || []);
-    const folded = this.compact && COMPACT_FOLDED.has(name);
-    const sec = h(folded ? "details" : "section", "cp-section");
+    const sec = h("section", "cp-section");
     sec.dataset.section = name;
-    sec.appendChild(h(folded ? "summary" : "h3", "cp-section-title",
-                      folded ? label + " (" + entries.length + ")" : label));
+    sec.appendChild(h("h3", "cp-section-title", label));
     if (!entries.length) {
       sec.appendChild(h("p", "cp-none", "none"));
       return sec;
@@ -330,7 +319,5 @@ export class RecordView {
              range: s.range.cloneRange ? s.range.cloneRange() : s.range };
   }
 
-  reveal() {
-    if (this.el) this.el.querySelectorAll("details").forEach((d) => { d.open = true; });
-  }
+  reveal() {}   // every section is open: nothing to unfold
 }

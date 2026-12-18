@@ -1,0 +1,64 @@
+/* The map: lanes of nodes, their links, the weight sliders. */
+.map-page { padding: 18px 24px 40px; overflow: auto; height: 100%; box-sizing: border-box; }
+.map-title { font-size: 20px; margin: 0 0 10px; }
+.map-controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+  padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  margin-bottom: 12px; }
+.map-weight { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; }
+.map-weight-name { color: var(--ink-soft); min-width: 86px; }
+.map-weight input { width: 120px; }
+.map-weight-value { font-variant-numeric: tabular-nums; min-width: 2.2em; color: var(--ink); }
+.map-controls button { font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 4px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
+.map-filter { font: inherit; font-size: 12.5px; margin-left: auto; }
+.map-defaults { margin: -4px 0 12px; font-size: 12.5px; color: var(--ink-soft); }
+.map-defaults p { margin: 0 0 4px; }
+.map-defaults pre { margin: 0; padding: 8px 10px; background: var(--code-bg); border-radius: 6px;
+  font-family: var(--mono); color: var(--ink); display: inline-block; }
+.map-wrap { position: relative; }
+.map-svg { display: block; font-family: var(--sans); }
+.map-lane { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  fill: var(--ink-dim); }
+.map-timeline { stroke: var(--line); stroke-width: 1; }
+.map-edge { fill: none; stroke: var(--line); stroke-width: 1.4; transition: opacity .15s; }
+.map-edge[data-kind="touched"], .map-edge[data-kind="evidence"] { stroke-dasharray: 3 3;
+  stroke: var(--line-soft); }
+.map-edge[data-kind="made-by"] { stroke: var(--accent-2); opacity: .6; }
+.map-edge[data-kind="supersedes"] { stroke-dasharray: 6 3; }
+.map-node circle { fill: var(--accent); fill-opacity: .18; stroke: var(--accent);
+  stroke-width: 1.4; transition: r .15s; }
+.map-node[data-lane="figures"] circle { fill: var(--good); stroke: var(--good); }
+.map-node[data-lane="runs"] circle { fill: var(--accent-2); stroke: var(--accent-2); }
+.map-node[data-lane="data"] circle { fill: var(--ink-dim); stroke: var(--ink-dim); }
+.map-node[data-lane="checkpoints"] circle { fill: var(--ink-soft); stroke: var(--ink-soft); }
+.map-node.stale circle { fill: var(--warn); stroke: var(--warn); fill-opacity: .35; }
+.map-node.key circle { stroke-width: 3; }
+.map-node.waiting circle { stroke: var(--accent); stroke-width: 3; }
+.map-node.folded circle { stroke-dasharray: 3 2; }
+.map-node.link { cursor: pointer; }
+.map-label { font-size: 12px; fill: var(--ink); pointer-events: none; }
+.map-node[data-lane="checkpoints"] .map-label { font-size: 10.5px; fill: var(--ink-soft); }
+.map-svg.hovering .map-node:not(.hot), .map-svg.filtering .map-node:not(.match) { opacity: .25; }
+.map-svg.hovering .map-edge:not(.hot) { opacity: .15; }
+.map-edge.hot { stroke: var(--ink-soft); stroke-width: 2; opacity: 1; }
+.map-tip { position: absolute; z-index: 5; min-width: 220px; max-width: 320px; padding: 8px 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: var(--shadow); font-size: 12px; pointer-events: none; }
+.map-tip-title { font-weight: 600; margin-bottom: 2px; }
+.map-tip-status { color: var(--ink-dim); margin-bottom: 6px; }
+.map-tip-row { display: grid; grid-template-columns: 78px 1fr 28px; gap: 6px; align-items: center;
+  margin-top: 3px; }
+.map-tip-name { color: var(--ink-soft); }
+.map-tip-bar { height: 6px; background: var(--line-soft); border-radius: 3px; overflow: hidden; }
+.map-tip-fill { display: block; height: 100%; background: var(--accent); }
+.map-tip-value { text-align: right; font-variant-numeric: tabular-nums; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--ink-soft);
+  margin-top: 8px; }
+.map-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.map-swatch { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--accent);
+  display: inline-block; }
+.map-swatch.stale { background: var(--warn); border-color: var(--warn); }
+.map-swatch.waiting { border-width: 3px; }
+.map-swatch.key { border-width: 3px; border-color: var(--ink); }
+.map-swatch.folded { border-style: dashed; }
+.map-none { color: var(--ink-dim); }

@@ -2,7 +2,7 @@
    draw with the shared builders in web/figure.js; the thread panel shows a figure's threads on
    its own page. */
 import { NO_POSITION } from "../../web/anchors.js";
-import { FIGURE_CSS, columnsHtml, esc, figureCardHtml, statusChip, unclaimedHtml }
+import { FIGURE_CSS, columnsHtml, esc, figureCardHtml, runsHtml, statusChip, unclaimedHtml }
   from "../../web/figure.js";
 
 const STATUSES = ["all", "to-make", "candidate", "final"];
@@ -152,7 +152,8 @@ const view = {
     const uses = item.used_in.map((u) => '<a href="' + esc(this.ctx.link(u.address)) + '">' +
       esc(u.title) + " · Fig. " + u.number + "</a>").join(", ") ||
       '<span class="fig-unplaced">unplaced</span>';
-    const fields = [["Made by", item.made_by], ["To make", item.to_make], ["Notes", item.notes]]
+    const fields = [["Made by", item.made_by], ["Runs", runsHtml(item.runs)],
+                    ["To make", item.to_make], ["Notes", item.notes]]
       .filter(([, v]) => v)
       .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
     const problems = item.problems.length

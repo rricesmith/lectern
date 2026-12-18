@@ -38,9 +38,10 @@ waiting on the reviewer, and a reviewer's edit shown as a tracked change until t
 
 ![The reviewer: a LaTeX document with its thread panel](docs/images/reviewer.png)
 
-The home page opens on the latest checkpoint, with its decisions and who owes what.
+The home page: counts across the top, then what waits on you (decisions approve or reject in
+place), the latest activity, and the documents and figures.
 
-![The home page: the latest checkpoint and who owes what](docs/images/checkpoint.png)
+![The home page: tiles, "Your turn", Activity and the module cards](docs/images/home.png)
 
 ## Quick start
 
@@ -85,6 +86,20 @@ find the threads waiting on them, reply, review edits and write a checkpoint.
   image, candidates and a final pick), cited from documents as `**Figure <id>**` (markdown) or
   by `\label{fig:<id>}` (LaTeX). `init` writes an empty manifest at `figures/manifest.md` for the
   agent to fill in.
+- **Runs**: the `runs` module lists the records the agent keeps of each simulation, test, sweep
+  or data job (`lectern/runs/<id>/run.md`: purpose, command, code commit, inputs, config,
+  outputs, metrics, assumptions, conclusions), grouped by series with their parameters and
+  metrics side by side. `lectern run -- <program>` records a run for you: the commit of each
+  code root, fingerprints of the inputs, config files and outputs, and the program's log. A
+  kept run whose tracked code, inputs or probes changed since is marked stale; the agent either
+  reruns it or proposes a check saying why the result stands, and you approve or reject it. A
+  figure links to the run that made it. Comment on a run's assumptions and conclusions as on a
+  document. Lectern only reads the code and data a run points at.
+- **Map**: every item as a node in its lane (documents, figures, runs, data, with the
+  checkpoints along the bottom), linked to what it cites, shows, was made by or reads. A node's
+  size weighs how connected it is, how much attention it had and how much evidence supports it;
+  three sliders set the weights, so you can see which sections had the most work and which are
+  least supported. `lectern graph --dot` gives the same graph to other tools.
 
 The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Working on lectern itself:
 [AGENTS.md](AGENTS.md).

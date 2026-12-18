@@ -1,6 +1,9 @@
 """The reviewer module: the project's documents on one page, commentable text blocks."""
 from __future__ import annotations
 
+import re
+import urllib.parse
+
 from pathlib import Path
 
 from ...address import valid_item_id
@@ -37,6 +40,9 @@ def _stem(path: Path) -> str:
         return str(path.resolve().with_suffix(""))
     except (OSError, RuntimeError, ValueError):
         return str(path.with_suffix(""))
+
+
+REF_HREF_RE = re.compile(r'<a class="ref" href="#/reviewer/([^"#/]+)"')
 
 
 @module
@@ -295,6 +301,42 @@ class ReviewerModule(Module):
                         dict(use, number=number, order=order, strict=True))
         return uses
 
+    # -- the map --------------------------------------------------------------------------
+    def links(self) -> list:
+        """A document cites another (a reference such as "§03" or "Section 2" resolving to it)
+        and shows the manifest figures it names."""
+        out = []
+        finders = None
+        for item_id, doc, _meta in self._catalog():
+            loaded = self.reader.load(doc) if doc else None
+            for b in (getattr(loaded, "blocks", None) or []):
+                if 'data-ref="' not in b.html:
+                    continue
+                finders = finders or self._reference_finders()
+                for target in REF_HREF_RE.findall(resolve_references(b.html, *finders)):
+                    target = urllib.parse.unquote(target)
+                    if target != item_id:
+                        out.append({"from": f"reviewer/{item_id}",
+                                    "to": f"reviewer/{target}", "kind": "cites"})
+        figures = self.ctx.modules.get("figures")
+        known = set(figures.item_ids()) if figures is not None else set()
+        for fid, uses in self.figure_uses().items():
+            if fid in known:
+                out.extend({"from": u["address"], "to": f"figures/{fid}", "kind": "shows"}
+                           for u in uses)
+        return out
+
+    def attention(self) -> dict:
+        """The reviewer's edits from the page, per document."""
+        if not self.editing:
+            return {}
+        out = {}
+        for item_id, _doc, _meta in self._catalog():
+            n = len(self.edits.entries(item_id))
+            if n:
+                out[f"reviewer/{item_id}"] = n
+        return out
+
     # -- source locations -----------------------------------------------------------------
     def source_location(self, item_id: str, anchor) -> dict | None:
         """Where a thread on reviewer/<item_id> points in the sources, and how sure that is:
@@ -362,10 +404,40 @@ class ReviewerModule(Module):
         return out
 
     def home_card(self) -> dict:
-        """One row per document: its status and badges."""
+        """One row per document: its status and badges; the tile counts the documents and
+        what is open on them."""
+        items = self.items()
         rows = [{"label": f"{s['id']} {s['title']}", "detail": s["status"] or "",
-                 "address": s["address"], "badges": s["badges"]} for s in self.items()]
-        return {"module": "reviewer", "title": self.title, "rows": rows}
+                 "address": s["address"], "badges": s["badges"]} for s in items]
+        totals = {}
+        for s in items:
+            for badge in s["badges"]:
+                totals[badge["kind"]] = totals.get(badge["kind"], 0) + badge["count"]
+        parts = [f"{totals[kind]} {noun if totals[kind] == 1 else noun + 's'}"
+                 for kind, noun in (("open-threads", "open thread"),
+                                    ("unreviewed-edits", "unreviewed edit"))
+                 if totals.get(kind)]
+        tile = {"label": "Documents", "value": str(len(items)),
+                "detail": " · ".join(parts) or "nothing open"}
+        return {"module": "reviewer", "title": self.title, "rows": rows, "tile": tile}
+
+    def activity(self) -> list:
+        """While editing is on: the reviewer's edits from the page, one entry per item, day
+        and author, with how many there were."""
+        if not self.editing:
+            return []
+        out = []
+        for item_id, doc, meta in self._catalog():
+            groups = {}
+            for entry in self.edits.entries(item_id):
+                key = (entry.get("date") or "", entry.get("author") or "")
+                groups[key] = groups.get(key, 0) + 1
+            title = (meta or {}).get("title") or (doc.title if doc else item_id)
+            for (date, author), count in groups.items():
+                out.append({"date": date, "kind": "edit", "title": title,
+                            "address": f"reviewer/{item_id}", "by": author,
+                            "detail": f"{count} {'edit' if count == 1 else 'edits'}"})
+        return out
 
     def _figure_problems(self) -> list:
         """Images of reader-placed (LaTeX) figures that cannot be shown, and figures whose

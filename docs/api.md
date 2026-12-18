@@ -18,8 +18,8 @@ JSON `{"error": "message"}`.
 |---|---|
 | `GET /api/project` | `{name, title, root, reviewer, people: [{key, name, role}], modules: [{name, title}]}` (`root`: the project folder's absolute path) |
 | `GET /api/status` | who owes what: `{people: [{key, name, role, owes: [{kind, what, address, count?, n?}]}]}` |
-| `GET /api/home` | `{status, cards: [card]}`: the status above plus one card per enabled module that has one, in nav order |
-| `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` (badge kinds: `open-threads`, `pending-decisions`, `notes`, `unreviewed-edits`) |
+| `GET /api/home` | `{you, status, cards: [card], activity: [entry]}`: `you` is the reviewer's key; the status above; one card per enabled module that has one, in nav order (a card may carry `tile: {label, value, detail}`, shown in the row of tiles and linking to the module); `activity`, at most 12 dated entries from every module, newest first: `{date, kind, title, address, module, by?, detail?, summary?, badge?}` (kinds: `checkpoint`, one per record, `badge: "new"` until it is acknowledged; `edit`, the reviewer's edits from the page, one per item, day and author; `run`, a kept, key or superseded run, while scratch and failed runs fold into one entry per day and series; `error`, a module whose activity failed, listed first) |
+| `GET /api/<module>/items` | `[{address, module, id, title, status?, date?, stub?, badges: []}]` (badge kinds: `open-threads`, `pending-decisions`, `notes`, `unreviewed-edits`, `stale`, `stale-run`) |
 | `GET /api/<module>/items/<id>` | the module's item (reviewer: `{address, module, id, title, stub, source, meta: {status, touched, owner, links: [{label, href}]}, blocks: [{pid, tag, html, text, source, shared?, in_figure?}], figures: [...], editable, edits: [Edit]}`, see "Editing" for the last two; a block's `source` is `{path, line_start, line_end}`, the project-relative file and 1-based inclusive lines it was rendered from (lines null where the reader could not place it, which `lectern check` reports), and `shared: true` marks a block whose lines overlap another block's; see "LaTeX documents" for `in_figure` and the LaTeX slots) |
 | `GET /api/threads?target=A&target=B&waiting_on=P&state=open\|resolved\|all` | `{threads: [Thread], targets: [{address, file, sha}]}` (no `target`: every item of every module) |
 | `GET /files/<root>/<path>` | a file inside a configured root (containment checked after resolving links) |
@@ -84,8 +84,10 @@ enabled module's own entries. The checkpoints module adds `{kind: "decide", n}` 
 decision, owed by the reviewer), `{kind: "apply", n}` (an approved decision not yet applied,
 owed by every agent) and `{kind: "declared"}` (the latest record's Owes lines). With editing on,
 the reviewer module adds `{kind: "edits", what: "<n> unreviewed edits on <item title>", count}`
-for every agent, one entry per item with edits not yet accepted or flagged. A module's entry
-reaches the status with every key but `who`.
+for every agent, one entry per item with edits not yet accepted or flagged. The runs module adds
+`{kind: "check-run"}` (a stale kept or key run, owed by every agent) and `{kind:
+"approve-check", n}` (a check waiting, owed by the reviewer). A module's entry reaches the status
+with every key but `who`.
 
 ## Checkpoints
 
@@ -165,6 +167,119 @@ manifest id is normal.
 | Request | Returns |
 |---|---|
 | `GET /api/figures/unclaimed` | `{groups: [{dir, images: [image]}], truncated: bool}`: every image under the module's configured `scan` directories that no manifest path names, grouped by directory (computed on request, not cached; stops after listing 5000 unclaimed images, with `truncated: true` past the cap) |
+
+## Runs
+
+The `runs` module keeps a record per run of a simulation, test, sweep, benchmark or data job.
+The `markdown-runs` reader (option `dir`, default `"lectern/runs"`, relative to the project
+root) reads `<dir>/<id>/run.md`; the format is the "Record a run" action in the project's
+`LECTERN.md`. A run's threads default to `<dir>/<id>-review.md`. `lectern run` writes a record
+(below); lectern changes a record afterwards only to add a check, a verdict on one, or a new
+status. **The code, inputs and outputs a record points at are only read**: git is called with
+`--no-optional-locks` and read commands only (`rev-parse`, `diff`, `rev-list`), so not even an
+index refresh is left behind.
+
+**Fingerprints.** In a list bullet each backticked reference owns the text after it, up to the
+next reference or a `;`. There `sha256 <hex>` (8 to 64 hex digits; lectern writes 16) is the
+reference's fingerprint; after a `root@commit` (Code) `(clean)` or `(dirty, diff sha256 <hex>)`
+is the state of the work tree under the tracked paths; a reference preceded by `probe` is a probe
+command and the text after its `:` its value. Code's `tracked:` bullet lists the paths whose
+change makes the run stale (`root:path`, or a bare path in the first code root; none: the whole
+root). The last-seen size, mtime and hash of every file hashed, and the latest value of every
+probe, are kept in `.lectern/cache/` (which ignores itself in git; deleting it only costs a
+re-hash).
+
+**Freshness** compares a run's basis (its Code, Inputs, Config and Environment fingerprints,
+with every approved check's basis laid over them) with now: `missing` (an input is gone), `stale`
+(tracked code, an input, a config file or a probe changed), `unknown` (could not compare: git
+missing, a commit not found, a root not configured), `current`, or `unchecked` (the record pins
+nothing down). Outputs are reported apart: `same`, `changed`, `missing` or `unrecorded`.
+
+**Checks.** A Checks bullet `[<who> <date>] <text>` is a check: why a stale run's result still
+stands, with a `Basis:` of the current fingerprints of what moved. The reviewer approves
+(`[approved <who> <date>]`) or rejects (`[rejected <who> <date>: <reason>]`) it; an approved
+check's basis becomes the run's. A kept or key run that is stale or missing is owed by every
+agent as `{kind: "check-run", what: "Check run <title> (<what moved>)", address}`; while a check
+waits, the reviewer owes `{kind: "approve-check", what, address, n}` instead.
+
+**Summary item** (`GET /api/runs/items`, newest first):
+
+```
+{address, module: "runs", id, title, date, started, series | null,
+ status: scratch|kept|key|failed|superseded, author | null,
+ params: [[name, value]], metrics: [[name, value]],
+ fresh: {state, reasons: n, pending: bool} | null,      # kept and key runs only
+ badges}                                                # adds {kind: "stale", state}
+```
+
+`params` and `metrics` are the Config and Metrics bullets written `name: value`.
+
+**Full item** (`GET /api/runs/items/<id>`): the summary plus
+
+```
+{finished, exit, superseded_by: {id, title | null} | null, replaces: [{id, title}],
+ source, sha, log: bool,
+ lists: {<section>: [{text, refs: [{ref, kind, href | null, exists, image, root | null}]}]},
+ blocks: [{pid, tag, html, text, section, index}],
+ freshness: {state, reasons: [{kind: code|file|probe, ref, state, detail}],
+             outputs: [{ref, state}], pending: {n, by, date, text} | null},
+ checks: [{n, by, date, text, verdict | null, decided_by, decided_date, reason}]}
+```
+
+`refs` are a bullet's backticked parts: `root:path` (a file under a configured root; `href` is
+its `/files/` URL, `image` marks an image), `repo@sha`, a URL or an address. `blocks` is the text
+layer anchored comments attach to (pids `<id>-p<n>`).
+
+| Request | Body | Returns |
+|---|---|---|
+| `POST /api/runs/<id>/checks` | `{note, sha, author?}` | `{item}`; a 400 while another check waits |
+| `POST /api/runs/<id>/checks/<n>` | `{verdict: approved\|rejected, reason?, sha, author?}` | `{item}`; reviewer only (403) |
+| `POST /api/runs/<id>/status` | `{status, superseded_by?, sha, author?}` | `{item}`; `superseded` needs `superseded_by`, an existing run |
+| `GET /api/runs/<id>/log` | | the run's console output (`text/plain`, its last MiB) or 404 |
+
+`author` defaults to the reviewer; `sha` is the record's sha as you last read it (409 on a
+mismatch).
+
+**Figures** made by a run: a figure item carries `runs: [{id, address, title, status, how:
+made-by|output|same-file, file: same|changed|null, state}]` (the manifest's `Made by:` naming
+`runs/<id>`; a run's output at the figure's Final or candidate path; or the same file content),
+and a figure summary `runs: [{id, status, state, how}]` and a `{kind: "stale-run"}` badge when one
+of its runs is stale or missing.
+
+**Options** (`[modules.runs]`): `dir`; `series` (a table per series of defaults for `lectern run`:
+`code` (root names), `track`, `inputs`, `config_files`, `outputs` (lists of `root:path`), `cwd`
+(`root:path`)); `probes` (commands, split like a shell would but never run through one, whose
+output is recorded in Environment: one short line as it is, else a fingerprint); `probe_files`
+(`root:path` files outside git, fingerprinted in Environment); `probe_interval` (`"30m"`, `"6h"`,
+`"1d"`: `lectern serve` re-runs the probes that often in the background; without it, only
+`lectern run` and `lectern runs refresh` do).
+
+The home card's tile counts kept and key runs, and its rows are the series. `lectern check`
+reports a `superseded_by` that is not a run, a superseded run without one, an `author` that is
+not a person, a `root:path` in Inputs, Config or Outputs with an unknown root or no file, and the
+runs directory or the cache inside a root that does not hold the project.
+
+## Map
+
+The `map` module (option `weights`: `{connections, attention, evidence}`, each 0 to 3, default
+1) draws the project as a graph. `GET /api/map/graph` returns:
+
+```
+{nodes: [{id, title, address | null, lane, module, status?, date?, key?, stale?, count?,
+          support, waiting, measures: {connections, attention, evidence}}],
+ edges: [{from, to, kind: cites|shows|made-by|reads|supersedes|touched|evidence}],
+ lanes: [{name, title}], errors: [{module, error}], weights}
+```
+
+A node is an item (its `id` is its address), a folded group of runs (`runs/~<series>`, with
+`count`: every scratch, failed and superseded run of the series), or an input a run reads (lane
+`data`, `id` its `root:path`). `connections` counts the distinct nodes it links to or from;
+`attention` its thread comments, its module's own count of work on it (the reviewer's edits),
+and the checkpoints that touched it or cite it as evidence; `evidence` its own support (a final
+figure 1, a kept run 1, a key run 2) plus that of everything it shows or was made by, followed
+downstream (a data node: the support of the runs that read it). `waiting` counts its open
+threads waiting on the reviewer. A module whose nodes or links fail is listed in `errors`; the
+rest of the graph is still returned. `lectern graph [--json|--dot]` prints the same graph.
 
 ## Editing (reviewer)
 
@@ -375,14 +490,23 @@ holding `lectern.toml`; for `init`, the current directory).
 | `lectern checkpoint ack ID --as P [--sha S] [--json]` | acknowledge (reviewer) |
 | `lectern checkpoint decide ID N --as P --verdict approved\|rejected [--reason R] [--sha S] [--json]` | approve or reject decision N (reviewer) |
 | `lectern checkpoint applied ID N --as P [--note T] [--sha S] [--json]` | mark decision N carried out (agent) |
+| `lectern run [--series S] [--title T] [--purpose P] [--as P] [--status S] [--code ROOT]... [--track ROOT:PATH]... [--input ROOT:PATH]... [--config-file ROOT:PATH]... [--param NAME=VALUE]... [--output ROOT:PATH]... [--cwd ROOT:PATH] [--no-log] -- PROGRAM...` | run PROGRAM and write its record (see Runs); the series' `[modules.runs.series.<name>]` table gives defaults; exits with the program's exit code; an input or config file that does not exist is refused before anything runs |
+| `lectern runs list [--stale] [--json]` | every run, newest first; `--stale`: kept and key runs that are stale or missing |
+| `lectern runs show ID [--json]` | one run: its freshness and checks |
+| `lectern runs check ID --as P --note T [--sha S] [--json]` | propose a check on a stale run |
+| `lectern runs decide ID N --verdict approved\|rejected --as P [--reason R] [--sha S] [--json]` | approve or reject check N (reviewer) |
+| `lectern runs status ID STATUS --as P [--superseded-by ID] [--sha S] [--json]` | set a run's status |
+| `lectern graph [--json\|--dot]` | the project as a graph (see Map): per lane each node's three measures; `--json` the `/api/map/graph` object without `weights`; `--dot` Graphviz |
+| `lectern runs refresh` | run the probes now, then list the kept and key runs that are not current |
 
 With `--json`, a command's error is printed to stdout as `{"error": "message"}` (exit code 1);
 without it, errors go to stderr.
 
 `python -m lectern` works everywhere the `lectern` script is not on PATH.
 
-`--sha` is optional on `reply`, `comment` and the checkpoint writes (`ack`, `decide`,
-`applied`; there the sha is the record's, from `checkpoint show --json`): without it, the CLI
+`--sha` is optional on `reply`, `comment`, the checkpoint writes (`ack`, `decide`,
+`applied`; there the sha is the record's, from `checkpoint show --json`) and the run writes
+(`runs check`, `decide`, `status`; the sha from `runs show --json`): without it, the CLI
 does a fresh read of the
 target's current sha before writing, same as always. **Pass `--sha` (the value `threads --json`
 last gave you) when scripting a sequence of calls from a saved thread listing** -- otherwise a

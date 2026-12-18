@@ -72,12 +72,31 @@ export function slotLabel(noun, number) {
   return number === null || number === undefined ? noun : noun + " " + esc(number);
 }
 
+/* The runs a figure links to ("Made by", or a run's output that is this image), each with its
+   freshness when the run is kept: a stale run's figure says so. */
+export function runsHtml(runs) {
+  if (!runs || !runs.length) return "";
+  const HOW = { "made-by": "named in Made by", output: "a run's output", "same-file":
+                "the same file as a run's output" };
+  return '<span class="fig-runs">' + runs.map((r) => {
+    const flag = r.state === "stale" || r.state === "missing";
+    const changed = r.file === "changed";
+    return '<a class="fig-run" data-state="' + esc(r.state || "") + '" href="#/runs/' +
+      encodeURIComponent(r.id) + '" title="' + esc((HOW[r.how] || r.how) +
+      (changed ? "; the file changed since the run" : "") +
+      (flag ? "; the run is " + r.state : "")) + '">run ' + esc(r.id) + "</a>" +
+      (flag ? '<span class="fig-stale">' + esc(r.state) + "</span>" : "") +
+      (changed ? '<span class="fig-stale">file changed</span>' : "");
+  }).join(" ") + "</span>";
+}
+
 export function manifestSlotHtml(slot) {
   const f = slot.figure;
   const head = '<header class="fig-head"><b class="fig-num">' + slotLabel("Figure", slot.number) +
     "</b>" +
     statusChip(f.status) + keyStar(f) + '<a class="fig-id" href="#/figures/' +
-    encodeURIComponent(f.id) + '">' + esc(f.id) + "</a>" + threadCount(slot.open_threads) +
+    encodeURIComponent(f.id) + '">' + esc(f.id) + "</a>" + runsHtml(f.runs) +
+    threadCount(slot.open_threads) +
     '<button type="button" class="fig-comment" data-address="' + esc(slot.address) +
     '">Comment</button></header>';
   return '<figure class="figure manifest" data-fid="' + esc(slot.fid) + '" data-address="' +
@@ -149,6 +168,7 @@ export function figureCardHtml(s, link) {
     esc(link(s.address)) + '">' + esc(s.id) + "</a>" + statusChip(s.status) + keyStar(s) +
     (open && open.count ? '<span class="count">' + open.count + "</span>" : "") + "</div>" +
     '<div class="fig-card-title">' + esc(s.title) + "</div>" +
+    (s.runs && s.runs.length ? '<div class="fig-card-runs">' + runsHtml(s.runs) + "</div>" : "") +
     '<div class="fig-card-uses">' + (uses || '<span class="fig-unplaced">unplaced</span>') +
     "</div>" + (s.problems ? '<div class="fig-card-problems">' + s.problems +
     (s.problems === 1 ? " problem" : " problems") + "</div>" : "") + "</div></li>";

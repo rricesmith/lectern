@@ -54,8 +54,17 @@ class Module:
         return self._store
 
     def home_card(self):
-        """A card for the home page ({module, title, ...}), or None for no card."""
+        """A card for the home page ({module, title, ...}), or None for no card. A card may
+        carry a "tile" ({label, value, detail}): a number for the row of tiles across the top
+        of the home page, linking to the module."""
         return None
+
+    def activity(self) -> list:
+        """Dated things that happened on this module's items, for the home page's Activity
+        list: [{"date", "kind", "title", "address", ...}], any order. `date` is ISO
+        (YYYY-MM-DD, optionally with a time); optional keys: "by" (a person key), "summary"
+        (a line or two of text) and "badge" (a short word such as "new")."""
+        return []
 
     def owes(self) -> list:
         """What people owe on this module's items, beyond open threads:
@@ -65,3 +74,22 @@ class Module:
 
     def check(self) -> list:
         return []
+
+    # -- the map (graph.py) ---------------------------------------------------------------
+    def links(self) -> list:
+        """Links from this module's items to other items, for the map:
+        [{"from": address, "to": address or node id, "kind": str}]. Kinds the map knows:
+        "cites", "shows", "made-by", "reads", "supersedes", "touched", "evidence"."""
+        return []
+
+    def graph_nodes(self):
+        """This module's nodes on the map, or None for one node per item of items(). A node:
+        {"id", "title", "address" (where a click goes), "status"?, "lane"? (default: the
+        module's name), "support"? (what it lends a claim as evidence: a final figure, a kept
+        run), "stale"?, "key"?, "count"? (items folded into it), "date"?}."""
+        return None
+
+    def attention(self) -> dict:
+        """{address: n}: work on an item beyond its threads (the reviewer's edits), for the
+        map's attention measure."""
+        return {}
