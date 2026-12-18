@@ -174,6 +174,27 @@ class FiguresModule(Module):
                             used_in=list(self._uses().get(entry.id, [])))
         raise NotFound(f"no item figures/{item_id}")
 
+    # -- the map --------------------------------------------------------------------------
+    def graph_nodes(self) -> list:
+        """One node per figure; a final figure supports what shows it."""
+        return [{"id": s["address"], "address": s["address"], "title": s["title"] or s["id"],
+                 "status": s["status"], "key": bool(s["key"]),
+                 "support": 1 if s["status"] == "final" else 0,
+                 "stale": any(b["kind"] == "stale-run" for b in s["badges"])}
+                for s in self.items()]
+
+    def links(self) -> list:
+        """A figure was made by the runs it links to."""
+        runs = self.ctx.modules.get("runs")
+        if runs is None or not hasattr(runs, "node_id"):
+            return []
+        out = []
+        for s in self.items():
+            for r in s.get("runs", []):
+                out.append({"from": s["address"], "to": runs.node_id(r["id"]),
+                            "kind": "made-by"})
+        return out
+
     # -- unclaimed images -----------------------------------------------------------------
     def _claimed(self) -> set:
         """Resolved absolute paths of every file a manifest path names. Records an SVG sibling

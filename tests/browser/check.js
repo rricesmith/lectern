@@ -56,6 +56,11 @@
            run's page writes the verdict and redraws the page
      (11e) a figure made by a run links to it, with the run's staleness, on the figure's page
            and its slot in the document
+     (12a) the map: a node per item of /api/map/graph in its lane, no thread panel; a weight
+           slider resizes the nodes and is kept for the next visit, "Reset" restores the
+           defaults, "Copy as defaults" shows the [modules.map.weights] table, a filter dims
+           the rest, and a click on a node opens its item          (only when the project
+                                                                      enables the map module)
      (4a) every block's text on the page is the server's text      (4a, 4c, 4e: only when the
                                                                       reviewer reads LaTeX)
      (4c) a double-click on an equation opens a draft on that equation
@@ -1799,6 +1804,75 @@ async function checkFigureRuns(cdp, report) {
   }
 }
 
+async function checkMap(cdp, report) {
+  const name = '(12a) the map: nodes in lanes, weight sliders, defaults, filter, click-through';
+  try {
+    await go(cdp, '#/map');
+    const res = await evaluate(cdp, `(async () => {
+      try { localStorage.removeItem('map-weights'); } catch (e) {}
+      await __cp.until(() => document.querySelector('.map-svg .map-node'));
+      const data = await (await fetch('/api/map/graph')).json();
+      const nodes = [...document.querySelectorAll('.map-svg .map-node')];
+      const detail = { nodes: nodes.length, expected: data.nodes.length,
+                       panel: document.body.classList.contains('no-panel') };
+      const lanesOk = data.nodes.every(n => {
+        const el = document.querySelector('.map-node[data-id="' + CSS.escape(n.id) + '"]');
+        return el && el.dataset.lane === n.lane;
+      });
+      detail.lanesOk = lanesOk;
+      // the node that is most connected but has no attention or evidence grows when the
+      // connections weight goes up and the others go to 0
+      const r = (id) => parseFloat(document.querySelector('.map-node[data-id="' + CSS.escape(id) + '"] circle').getAttribute('r'));
+      const all = () => Object.fromEntries(data.nodes.map(n => [n.id, r(n.id)]));
+      const set = (measure, value) => {
+        const input = document.querySelector('.map-weight[data-measure="' + measure + '"] input');
+        input.value = String(value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const before = all();
+      set('attention', 0); set('evidence', 0); set('connections', 3);
+      const after = all();
+      // with connections alone, a node's size is its lane-scaled connections: some nodes grow,
+      // and a node with none shrinks to the smallest size
+      detail.grown = data.nodes.filter(n => after[n.id] > before[n.id]).length;
+      detail.unlinkedSmall = data.nodes.filter(n => n.measures.connections === 0)
+        .every(n => after[n.id] === 5);
+      const saved = JSON.parse(localStorage.getItem('map-weights') || 'null');
+      detail.saved = saved;
+      document.querySelector('.map-copy').click();
+      const pre = await __cp.until(() => document.querySelector('.map-defaults pre'));
+      detail.toml = pre ? pre.textContent : null;
+      document.querySelector('.map-reset').click();
+      detail.reset = [...document.querySelectorAll('.map-weight output')].map(o => o.textContent);
+      detail.resetStored = localStorage.getItem('map-weights');
+      const filter = document.querySelector('.map-filter');
+      filter.value = 'no-evidence';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+      detail.matches = document.querySelectorAll('.map-node.match').length;
+      detail.expectedMatches = data.nodes.filter(n => ['reviewer', 'figures'].includes(n.lane) && n.measures.evidence === 0).length;
+      detail.filtering = document.querySelector('.map-svg').classList.contains('filtering');
+      const target = data.nodes.find(n => n.address && n.lane === 'figures') || data.nodes.find(n => n.address);
+      document.querySelector('.map-node[data-id="' + CSS.escape(target.id) + '"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await __cp.until(() => location.hash === '#/' + target.address);
+      detail.clicked = [location.hash, target.address];
+      const d = detail;
+      const ok = d.nodes === d.expected && d.lanesOk && d.panel && d.grown > 0 && d.unlinkedSmall &&
+        saved && saved.connections === 3 && d.toml === ['[modules.map.weights]', 'connections = 3.0', 'attention = 0.0', 'evidence = 0.0', ''].join(String.fromCharCode(10)) &&
+        d.reset.every(v => v === data.weights.connections.toFixed(1) || Object.values(data.weights).map(w => w.toFixed(1)).includes(v)) &&
+        d.resetStored === null && d.filtering && d.matches === d.expectedMatches &&
+        d.clicked[0] === '#/' + d.clicked[1];
+      return { ok, detail };
+    })()`);
+    report(name, res);
+    await go(cdp, '#/map');
+    await evaluate(cdp, `__cp.until(() => document.querySelector('.map-svg .map-node'))`);
+    await shot(cdp, '12a-map.png');
+  } catch (e) {
+    report(name, { ok: false, detail: String(e) });
+  }
+}
+
 /* ----------------------------------------------------------------------- figures
    These navigate by hash, same as the checkpoint checks above; go() re-renders in place when the
    route is already current. Only run when the project enables the figures module (see the
@@ -2977,6 +3051,11 @@ async function checkLatex(cdp, report) {
       if (modules.includes('figures')) await checkFigureRuns(cdp, report);
     } else {
       console.log('SKIP  (11a)-(11e) the runs module is not enabled in this project');
+    }
+    if (modules.includes('map')) {
+      await checkMap(cdp, report);
+    } else {
+      console.log('SKIP  (12a) the map module is not enabled in this project');
     }
     // LaTeX documents, where the reviewer reads them.
     if (await latexProject(cdp)) {

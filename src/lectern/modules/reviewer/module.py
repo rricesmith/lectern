@@ -1,6 +1,9 @@
 """The reviewer module: the project's documents on one page, commentable text blocks."""
 from __future__ import annotations
 
+import re
+import urllib.parse
+
 from pathlib import Path
 
 from ...address import valid_item_id
@@ -37,6 +40,9 @@ def _stem(path: Path) -> str:
         return str(path.resolve().with_suffix(""))
     except (OSError, RuntimeError, ValueError):
         return str(path.with_suffix(""))
+
+
+REF_HREF_RE = re.compile(r'<a class="ref" href="#/reviewer/([^"#/]+)"')
 
 
 @module
@@ -294,6 +300,42 @@ class ReviewerModule(Module):
                     uses.setdefault(fig.fid, []).append(
                         dict(use, number=number, order=order, strict=True))
         return uses
+
+    # -- the map --------------------------------------------------------------------------
+    def links(self) -> list:
+        """A document cites another (a reference such as "§03" or "Section 2" resolving to it)
+        and shows the manifest figures it names."""
+        out = []
+        finders = None
+        for item_id, doc, _meta in self._catalog():
+            loaded = self.reader.load(doc) if doc else None
+            for b in (getattr(loaded, "blocks", None) or []):
+                if 'data-ref="' not in b.html:
+                    continue
+                finders = finders or self._reference_finders()
+                for target in REF_HREF_RE.findall(resolve_references(b.html, *finders)):
+                    target = urllib.parse.unquote(target)
+                    if target != item_id:
+                        out.append({"from": f"reviewer/{item_id}",
+                                    "to": f"reviewer/{target}", "kind": "cites"})
+        figures = self.ctx.modules.get("figures")
+        known = set(figures.item_ids()) if figures is not None else set()
+        for fid, uses in self.figure_uses().items():
+            if fid in known:
+                out.extend({"from": u["address"], "to": f"figures/{fid}", "kind": "shows"}
+                           for u in uses)
+        return out
+
+    def attention(self) -> dict:
+        """The reviewer's edits from the page, per document."""
+        if not self.editing:
+            return {}
+        out = {}
+        for item_id, _doc, _meta in self._catalog():
+            n = len(self.edits.entries(item_id))
+            if n:
+                out[f"reviewer/{item_id}"] = n
+        return out
 
     # -- source locations -----------------------------------------------------------------
     def source_location(self, item_id: str, anchor) -> dict | None:

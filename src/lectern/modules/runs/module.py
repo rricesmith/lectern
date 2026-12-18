@@ -453,6 +453,63 @@ class RunsModule(Module):
                 "status": run.status, "how": how, "file": file_state,
                 "state": fresh["state"] if fresh else None}
 
+    # -- the map --------------------------------------------------------------------------
+    def node_id(self, run_id: str) -> str:
+        """A kept or key run is a node of its own; the others fold into their series' node."""
+        for run in self.output_index()["runs"].values():
+            if run.id == run_id:
+                return self._node_of(run)
+        return f"runs/{run_id}"
+
+    @staticmethod
+    def _node_of(run) -> str:
+        if run.status in records.KEPT:
+            return f"runs/{run.id}"
+        return f"runs/~{run.series or 'other'}"
+
+    def graph_nodes(self) -> list:
+        out, folded = [], {}
+        for run in self.runs():
+            if run.status in records.KEPT:
+                fresh = self.assess(run)
+                out.append({"id": f"runs/{run.id}", "address": f"runs/{run.id}",
+                            "title": run.title, "status": run.status, "date": run.date,
+                            "key": run.status == "key",
+                            "support": 2 if run.status == "key" else 1,
+                            "stale": fresh["state"] in ("stale", "missing")})
+            else:
+                group = folded.setdefault(run.series, {})
+                group[run.status] = group.get(run.status, 0) + 1
+        for series, counts in folded.items():
+            n = sum(counts.values())
+            parts = ", ".join(f"{counts[s]} {s}" for s in records.STATUSES if counts.get(s))
+            out.append({"id": f"runs/~{series or 'other'}", "address": "runs",
+                        "title": f"{series or 'Other runs'}: {n} {'run' if n == 1 else 'runs'}"
+                                 f" ({parts})", "status": "folded", "count": n})
+        seen = set()
+        for run in self.runs():
+            for text in run.lists.get("Inputs", []):
+                for ref in records.refs(text):
+                    if ref not in seen and ":" in ref and ref.split(":", 1)[0] in self.ctx.roots:
+                        seen.add(ref)
+                        out.append({"id": ref, "address": None, "title": ref, "lane": "data",
+                                    "module": "runs"})
+        return out
+
+    def links(self) -> list:
+        """A run reads its inputs; a newer run supersedes an older one."""
+        out = []
+        for run in self.runs():
+            node = self._node_of(run)
+            for text in run.lists.get("Inputs", []):
+                for ref in records.refs(text):
+                    if ":" in ref and ref.split(":", 1)[0] in self.ctx.roots:
+                        out.append({"from": node, "to": ref, "kind": "reads"})
+            if run.superseded_by:
+                out.append({"from": self.node_id(run.superseded_by), "to": node,
+                            "kind": "supersedes"})
+        return out
+
     # -- probes ---------------------------------------------------------------------------
     def refresh_probes(self) -> dict:
         if not self.probes:

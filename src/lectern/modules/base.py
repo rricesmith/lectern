@@ -74,3 +74,22 @@ class Module:
 
     def check(self) -> list:
         return []
+
+    # -- the map (graph.py) ---------------------------------------------------------------
+    def links(self) -> list:
+        """Links from this module's items to other items, for the map:
+        [{"from": address, "to": address or node id, "kind": str}]. Kinds the map knows:
+        "cites", "shows", "made-by", "reads", "supersedes", "touched", "evidence"."""
+        return []
+
+    def graph_nodes(self):
+        """This module's nodes on the map, or None for one node per item of items(). A node:
+        {"id", "title", "address" (where a click goes), "status"?, "lane"? (default: the
+        module's name), "support"? (what it lends a claim as evidence: a final figure, a kept
+        run), "stale"?, "key"?, "count"? (items folded into it), "date"?}."""
+        return None
+
+    def attention(self) -> dict:
+        """{address: n}: work on an item beyond its threads (the reviewer's edits), for the
+        map's attention measure."""
+        return {}

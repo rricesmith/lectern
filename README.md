@@ -95,6 +95,11 @@ find the threads waiting on them, reply, review edits and write a checkpoint.
   reruns it or proposes a check saying why the result stands, and you approve or reject it. A
   figure links to the run that made it. Comment on a run's assumptions and conclusions as on a
   document. Lectern only reads the code and data a run points at.
+- **Map**: every item as a node in its lane (documents, figures, runs, data, with the
+  checkpoints along the bottom), linked to what it cites, shows, was made by or reads. A node's
+  size weighs how connected it is, how much attention it had and how much evidence supports it;
+  three sliders set the weights, so you can see which sections had the most work and which are
+  least supported. `lectern graph --dot` gives the same graph to other tools.
 
 The HTTP API and the CLI are described in [docs/api.md](docs/api.md). Working on lectern itself:
 [AGENTS.md](AGENTS.md).

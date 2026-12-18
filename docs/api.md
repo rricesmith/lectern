@@ -259,6 +259,28 @@ reports a `superseded_by` that is not a run, a superseded run without one, an `a
 not a person, a `root:path` in Inputs, Config or Outputs with an unknown root or no file, and the
 runs directory or the cache inside a root that does not hold the project.
 
+## Map
+
+The `map` module (option `weights`: `{connections, attention, evidence}`, each 0 to 3, default
+1) draws the project as a graph. `GET /api/map/graph` returns:
+
+```
+{nodes: [{id, title, address | null, lane, module, status?, date?, key?, stale?, count?,
+          support, waiting, measures: {connections, attention, evidence}}],
+ edges: [{from, to, kind: cites|shows|made-by|reads|supersedes|touched|evidence}],
+ lanes: [{name, title}], errors: [{module, error}], weights}
+```
+
+A node is an item (its `id` is its address), a folded group of runs (`runs/~<series>`, with
+`count`: every scratch, failed and superseded run of the series), or an input a run reads (lane
+`data`, `id` its `root:path`). `connections` counts the distinct nodes it links to or from;
+`attention` its thread comments, its module's own count of work on it (the reviewer's edits),
+and the checkpoints that touched it or cite it as evidence; `evidence` its own support (a final
+figure 1, a kept run 1, a key run 2) plus that of everything it shows or was made by, followed
+downstream (a data node: the support of the runs that read it). `waiting` counts its open
+threads waiting on the reviewer. A module whose nodes or links fail is listed in `errors`; the
+rest of the graph is still returned. `lectern graph [--json|--dot]` prints the same graph.
+
 ## Editing (reviewer)
 
 On by default (`editing = false` makes the page read-only). The settings:
@@ -474,6 +496,7 @@ holding `lectern.toml`; for `init`, the current directory).
 | `lectern runs check ID --as P --note T [--sha S] [--json]` | propose a check on a stale run |
 | `lectern runs decide ID N --verdict approved\|rejected --as P [--reason R] [--sha S] [--json]` | approve or reject check N (reviewer) |
 | `lectern runs status ID STATUS --as P [--superseded-by ID] [--sha S] [--json]` | set a run's status |
+| `lectern graph [--json\|--dot]` | the project as a graph (see Map): per lane each node's three measures; `--json` the `/api/map/graph` object without `weights`; `--dot` Graphviz |
 | `lectern runs refresh` | run the probes now, then list the kept and key runs that are not current |
 
 With `--json`, a command's error is printed to stdout as `{"error": "message"}` (exit code 1);

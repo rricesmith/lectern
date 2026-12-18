@@ -11,7 +11,8 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
   - Core: `config.py`, `plugins.py` (reader and module registry), `context.py` (the loaded
     project), `address.py` (`module/item` addresses and thread ids), `files.py` (file roots,
     contained resolution, `/files/` URLs), `safewrite.py`, `errors.py` (exception types carry
-    their HTTP status), `status.py` (who owes what, the home page's data), `check.py` (`lectern check`),
+    their HTTP status), `status.py` (who owes what, the home page's data), `graph.py` (the
+    project as a graph, for the map), `check.py` (`lectern check`),
     `cli.py`, `cli_edits.py` (the `edits` commands), `cli_runs.py` (`run` and the `runs`
     commands), `http/` (server + routes; the handler's
     Host / Origin / body checks take the routes as a parameter, so the hub shares them).
@@ -38,7 +39,8 @@ reviewer `AB` ("A. Researcher"), agent `AI` ("Assistant").
     `fingerprint.py`, file hashes with their cache in `.lectern/cache/`, read-only git and
     probes; `freshness.py`, whether a run still stands; `runner.py`, `lectern run`;
     `module.py`, items, owes, checks, status, figure links, the home tile, Activity and
-    `check`).
+    `check`),
+    `map/` (the map: lanes of nodes, node sizes weighed from three measures by sliders).
   - `guide.py` + `templates/` — the starter `lectern.toml` and the project's agent guide
     (`agent-guide.md`, plus one `agent-guide-<module>.md` section per module with agent actions).
   - `web/` — shell, home page (tiles, "Your turn", Activity, module cards), the hub page (`hub.html`, `hub.js`), API client, thread panel, shared text layer `text.js` (with
@@ -141,7 +143,10 @@ or curly quotes.
   `source_locators(item_ids)` (the same for many items at once, returning
   `{item_id: locate(anchor)}`; the thread service prefers it when present). `background()` returns
   `[(seconds, job)]` that `lectern serve` runs on daemon threads, once at start and then every
-  `seconds` (the runs module's probes). The name `home` is
+  `seconds` (the runs module's probes). For the map: `links()` (`[{from, to, kind}]`),
+  `graph_nodes()` (the module's nodes when they are not one per item, e.g. the runs folded by
+  series) and `attention()` (`{address: n}`, work beyond threads). A `view.js` whose default
+  export sets `wide: true` has no thread panel. The name `home` is
   reserved. A card is drawn from its generic `rows` unless the module's `view.js` exports
   `async homeCard(el, card, ctx)`, which may return thread-panel hooks (`threadTargets`,
   `locate`, `orderKey`, `selectionAnchor`, `reveal`); the home page shows its thread panel only

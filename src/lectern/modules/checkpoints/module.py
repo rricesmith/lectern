@@ -254,6 +254,21 @@ class CheckpointsModule(Module):
         problems.extend(self._collect()[1])
         return problems
 
+    # -- the map --------------------------------------------------------------------------
+    def links(self) -> list:
+        """A checkpoint touched the items its Touched list names, and cites as evidence the
+        addresses among its Done items' evidence."""
+        out = []
+        for rec, _rdr in self._collect()[0]:
+            here = f"checkpoints/{rec.id}"
+            for address in rec.touched:
+                out.append({"from": here, "to": address, "kind": "touched"})
+            for d in rec.done:
+                for ref in d["evidence"]:
+                    if classify_ref(self.ctx, ref)["kind"] == "address":
+                        out.append({"from": here, "to": ref, "kind": "evidence"})
+        return out
+
     # -- writes: shared by the HTTP routes and the CLI; each returns the item after it ----
     def _writer(self):
         if not getattr(self.reader, "writable", False):

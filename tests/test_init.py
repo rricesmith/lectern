@@ -29,7 +29,7 @@ def test_init_in_an_empty_directory(tmp_path, capsys):
     assert b"\r\n" not in config
     assert b'title = "fresh project"' in config
     ctx = load_context(project)
-    assert list(ctx.modules) == ["checkpoints", "reviewer", "figures"]
+    assert list(ctx.modules) == ["checkpoints", "reviewer", "figures", "map"]
     assert ctx.module("reviewer").editing is True and list(ctx.people) == ["HM", "AI"]
     assert ctx.module("figures").item_ids() == []   # the starter manifest has no entries
     assert check_project(ctx) == []

@@ -46,3 +46,9 @@ manifest = "figures/manifest.md"
 # [modules.runs]
 # enabled = true
 # dir = "lectern/runs"
+
+# The map: every item as a node, linked to what it cites, shows, was made by or reads. Node
+# size weighs connections, attention and evidence; the page's sliders try other weights, and its
+# "Copy as defaults" button gives a [modules.map.weights] table to paste here.
+[modules.map]
+enabled = true

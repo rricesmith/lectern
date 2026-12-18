@@ -61,3 +61,6 @@ scan = ["figures:"]
 
 [modules.runs]
 enabled = true
+
+[modules.map]
+enabled = true

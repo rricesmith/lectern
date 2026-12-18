@@ -178,6 +178,29 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_graph(args) -> int:
+    from .graph import dot, graph
+    data = graph(_ctx(args))
+    if args.dot:
+        sys.stdout.write(dot(data))
+        return 0
+    if args.json:
+        _dump(data)
+        return 0
+    for lane in data["lanes"]:
+        print(lane["title"])
+        for n in data["nodes"]:
+            if n["lane"] == lane["name"]:
+                m = n["measures"]
+                print(f"  {n['id']}  connections {m['connections']}, attention "
+                      f"{m['attention']}, evidence {m['evidence']}"
+                      + ("  [stale]" if n.get("stale") else ""))
+    print(f"{len(data['edges'])} links")
+    for err in data["errors"]:
+        print(f"WARNING: module {err['module']!r} failed: {err['error']}")
+    return 0
+
+
 def _checkpoints(args):
     ctx = _ctx(args)
     return ctx.module("checkpoints")
@@ -577,6 +600,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="who owes what: threads, decisions, declared owes")
     p.add_argument("--json", action="store_true", help="print the API's JSON")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("graph", help="the project as a graph: items, links and the map's "
+                                     "three measures")
+    p.add_argument("--json", action="store_true", help="the /api/map/graph object (without "
+                                                       "weights)")
+    p.add_argument("--dot", action="store_true", help="Graphviz dot")
+    p.set_defaults(func=cmd_graph)
 
     cli_edits.add_parser(sub)
     _add_checkpoint_parser(sub)
