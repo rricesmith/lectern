@@ -410,3 +410,23 @@ def test_the_runs_commands(example_project, capsys):
     assert main(root + ["runs", "status", KEY, "kept", "--as", "AB"]) == 0
     assert f"runs/{KEY} is now kept" in capsys.readouterr().out
     assert main(root + ["runs", "refresh"]) == 0
+
+
+def test_git_and_probes_never_open_a_console_window(monkeypatch, tmp_path):
+    # A server without a console (pythonw) makes Windows open a window for each console
+    # program it starts, unless the call asks for none.
+    flags = []
+
+    def run(argv, **options):
+        flags.append(options.get("creationflags"))
+        return subprocess.CompletedProcess(argv, 0, b"ok", b"")
+
+    monkeypatch.setattr(fingerprint, "NO_WINDOW", 0x08000000)
+    monkeypatch.setattr(fingerprint.subprocess, "run", run)
+    fingerprint.forget()
+    try:
+        fingerprint.git(tmp_path, "rev-parse", "HEAD")
+        fingerprint.run_probe("tool --version", tmp_path)
+    finally:
+        fingerprint.forget()
+    assert flags == [0x08000000, 0x08000000]

@@ -32,6 +32,9 @@ PROBE_TIMEOUT = 60
 PROBE_INLINE = 80          # a probe's single output line up to this length is kept as it is
 CHUNK = 1 << 20
 MEMO_SECONDS = 2.0
+# The launcher's servers run under `pythonw`, which has no console: without this flag Windows
+# opens a console window for every command they start. Zero, the default, everywhere else.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 _LOCK = threading.Lock()
 
@@ -148,7 +151,8 @@ def git(cwd: Path, *args: str) -> str:
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
     try:
         proc = subprocess.run(["git", "--no-optional-locks", *args], cwd=str(cwd), env=env,
-                              capture_output=True, timeout=GIT_TIMEOUT)
+                              capture_output=True, timeout=GIT_TIMEOUT,
+                              creationflags=NO_WINDOW)
     except FileNotFoundError:
         result = GitError("git is not installed")
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -222,7 +226,8 @@ def run_probe(command: str, cwd: Path) -> str:
     """The value of one probe command (split like a shell would, never run through one)."""
     try:
         argv = shlex.split(command, posix=os.name != "nt")
-        proc = subprocess.run(argv, cwd=str(cwd), capture_output=True, timeout=PROBE_TIMEOUT)
+        proc = subprocess.run(argv, cwd=str(cwd), capture_output=True, timeout=PROBE_TIMEOUT,
+                              creationflags=NO_WINDOW)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         return f"error: {type(exc).__name__}"
     out = proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
