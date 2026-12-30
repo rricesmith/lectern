@@ -402,9 +402,9 @@ export class ThreadPanel {
     cards.forEach((c) => group.appendChild(c));
   }
 
-  /* Resolved and archived cards start hidden behind one toggle per group, and a view's closed
-     cards behind one toggle per kind ("show reviewed (2)"). Each toggle names its kind in
-     data-for. */
+  /* Resolved and archived cards start hidden, with their highlights, behind one toggle per
+     group, and a view's closed cards behind one toggle per kind ("show reviewed (2)"). Each
+     toggle names its kind in data-for. */
   wireResolvedToggle(group) {
     const kinds = new Map([["resolved", [...group.querySelectorAll(
       ":scope > .thread.resolved, :scope > .thread.archived")]]]);
@@ -415,7 +415,7 @@ export class ThreadPanel {
     let after = group.querySelector(".thread-group-title");
     kinds.forEach((hidden, kind) => {
       if (!hidden.length) return;
-      hidden.forEach((t) => { t.classList.add("collapsed"); t.hidden = true; });
+      hidden.forEach((t) => this.setHidden(t, true));
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "show-resolved";
@@ -425,11 +425,24 @@ export class ThreadPanel {
       toggle.textContent = label();
       toggle.addEventListener("click", () => {
         shown = !shown;
-        hidden.forEach((t) => { t.hidden = !shown; t.classList.toggle("collapsed", !shown); });
+        hidden.forEach((t) => this.setHidden(t, !shown));
         toggle.textContent = label();
       });
       group.insertBefore(toggle, after ? after.nextSibling : group.firstChild);
       after = toggle;
+    });
+  }
+
+  /* Hide or show a card together with its highlights: text whose thread is hidden reads as
+     plain text. The span stays, as `hl-off` instead of `hl`, so it neither looks nor clicks
+     like a highlight, and a click or hover inside it reaches a shown highlight around it. */
+  setHidden(card, hidden) {
+    card.hidden = hidden;
+    card.classList.toggle("collapsed", hidden);
+    this.hlFor(card).forEach((h) => {
+      h.classList.toggle("hl", !hidden);
+      h.classList.toggle("hl-off", hidden);
+      if (hidden) h.classList.remove("focus", "flash");
     });
   }
 
@@ -456,20 +469,22 @@ export class ThreadPanel {
         card.classList.toggle("in-view", this.hlFor(card).some((h) => visible.has(h)));
       });
     });
-    document.querySelectorAll(".hl").forEach((h) => this.observer.observe(h));
+    document.querySelectorAll(".hl, .hl-off").forEach((h) => this.observer.observe(h));
   }
 
   cardFor(hl) {
     return this.root.querySelector(".thread" + byThreadId(hl.dataset.threadId || ""));
   }
 
+  /* A card's highlights, whether shown or hidden with it. */
   hlFor(card) {
-    return [...document.querySelectorAll(".hl" + byThreadId(card.dataset.threadId || ""))];
+    return [...document.querySelectorAll(
+      ":is(.hl, .hl-off)" + byThreadId(card.dataset.threadId || ""))];
   }
 
   /* ------------------------------------------------------------------ click sync */
 
-  /* Highlight -> card. A resolved or archived card is hidden behind its group's toggle. */
+  /* Highlight -> card. A card still hidden behind its group's toggle is shown first. */
   focusCard(card) {
     if (!card) return;
     if (card.hidden) {

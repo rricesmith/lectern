@@ -73,7 +73,7 @@ function captionCopy(group) {
     n.removeAttribute("data-thread-id");
     n.removeAttribute("id");
   });
-  copy.querySelectorAll(".hl, a").forEach((n) => n.replaceWith(...n.childNodes));
+  copy.querySelectorAll(".hl, .hl-off, a").forEach((n) => n.replaceWith(...n.childNodes));
   const label = el("div", "lb-label");
   label.append(...copy.childNodes);
   return label;

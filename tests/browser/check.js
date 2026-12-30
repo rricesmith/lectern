@@ -13,7 +13,7 @@
      (f) a new comment opens in document order, focused and visible
      (j) an orphan card says so, and a click goes to the item head
      (k) a paragraph-level card click scrolls to its paragraph
-     (l) clicking a resolved highlight reveals its card
+     (l) a resolved thread's highlight shows only while its card does, and clicking it finds the card
      (m) a drag-selection over a highlight does not move the panel; a plain click does
      (n) an open draft keeps its target and text, refuses a second draft, posts to its target
      (o) real mouse: drag-select, then click Comment
@@ -530,18 +530,31 @@ const CHECKS = [
     return { ok: flashed && detail.visible, detail };
   })()`, null],
 
-  ['(l) clicking a resolved highlight reveals its card', `(async () => {
+  ['(l) a resolved highlight shows only while its card does, and clicking it finds the card', `(async () => {
     const { gut, sleep, visibleIn, cardOf, sec } = __rc; __rc.reset(); await sleep(200);
-    const hl = sec(${S}).querySelector('.hl.resolved');
+    const hl = sec(${S}).querySelector('.resolved[data-thread-id]');
     if (!hl) return { ok: false, detail: 'no resolved highlight in the secondary item' };
+    const look = () => { const s = getComputedStyle(hl);
+      return { hl: hl.matches('.hl'), painted: s.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+               s.borderBottomStyle !== 'none', pointer: s.cursor === 'pointer' }; };
     const card = cardOf(hl);
     if (!card) return { ok: false, detail: 'no card for the resolved highlight' };
-    const hiddenBefore = card.hidden;
+    const hiddenBefore = card.hidden, off = look();
+    hl.click(); await sleep(450);
+    const inert = card.hidden;
+    const toggle = card.parentNode.querySelector('.show-resolved[data-for="resolved"]');
+    toggle.click(); await sleep(100);
+    const on = look();
     hl.click(); await sleep(450);
     const flashed = card.classList.contains('flash');
     await sleep(900);
-    const detail = { hiddenBefore, hiddenAfter: card.hidden, flashed, visible: visibleIn(gut, card) };
-    return { ok: hiddenBefore === true && card.hidden === false && flashed && detail.visible, detail };
+    const detail = { hiddenBefore, off, inert, on, hiddenAfter: card.hidden, flashed,
+                     visible: visibleIn(gut, card) };
+    toggle.click(); await sleep(100);
+    detail.offAgain = look();
+    const plain = (l) => !l.hl && !l.painted && !l.pointer;
+    return { ok: hiddenBefore && plain(off) && inert && on.hl && on.painted && on.pointer &&
+             !detail.hiddenAfter && flashed && detail.visible && plain(detail.offAgain), detail };
   })()`, null],
 
   ['(m) a drag-selection over a highlight does not move the panel (a plain click still does)', `(async () => {
