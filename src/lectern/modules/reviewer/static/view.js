@@ -1,7 +1,7 @@
 /* The reviewer view: every reviewer item on one page -- contents on the left, the document in
    the middle (collapsible items, typeset math, figure slots), threads in the shared panel. */
 import { NO_POSITION, SPAN_STATUSES, pidOrdinal } from "../../web/anchors.js";
-import { anchorFromSelection, blockAnchor, locateAnchor, sectionBlocks } from "../../web/text.js";
+import { anchorAt, anchorFromSelection, locateAnchor, sectionBlocks } from "../../web/text.js";
 import { FIGURE_CSS, manifestSlotHtml, missingSlotHtml, panelsSlotHtml, slotLabel,
          tableSlotHtml } from "../../web/figure.js";
 import { installTocSplitter } from "../../web/splitter.js";
@@ -303,10 +303,10 @@ const view = {
     });
   },
 
-  /* A double-click on a paragraph (nothing else) comments on the whole paragraph. A browser
-     selects the double-clicked word first, so drop that selection. An open draft with typed
-     text wins: the double-click was most likely to copy a word, so touch nothing; and so does
-     a double-click in the block editor. */
+  /* A double-click on a paragraph (nothing else) comments on the whole paragraph, or
+     in a list on that bullet. A browser selects the double-clicked word first, so drop that
+     selection. An open draft with typed text wins: the double-click was most likely to copy a
+     word, so touch nothing; and so does a double-click in the block editor. */
   wireDblclick(doc) {
     doc.addEventListener("dblclick", (ev) => {
       if (ev.target.closest(".block-editor")) return;
@@ -319,8 +319,9 @@ const view = {
       const block = ev.target.closest(".prose [data-pid]");
       const sec = block && block.closest("section.doc-item");
       if (!block || !sec) return;
-      panel.openDraft({ address: sec.dataset.address, anchor: blockAnchor(block),
-                        key: [this.ordinal(sec.dataset.address, block.dataset.pid), -1] });
+      const at = anchorAt(block, ev.target);
+      panel.openDraft({ address: sec.dataset.address, anchor: at.anchor,
+                        key: [this.ordinal(sec.dataset.address, block.dataset.pid), at.start] });
     });
   },
 

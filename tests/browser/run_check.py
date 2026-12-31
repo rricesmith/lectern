@@ -60,6 +60,26 @@ def add_thread(ctx, address, anchor, n, author):
                               text=f"Fixture thread {n} (browser check; not a real comment).")
 
 
+# Lists for the markdown example's copy (the LaTeX example has its own): tight with a nested
+# list, bold text and math, and loose, whose bullets hold paragraphs.
+LISTS = """
+- The first bullet names the shore cameras.
+- The second bullet has **bold words** and more text after them.
+- The third bullet holds $x + 1$ between its words.
+    - A nested bullet about batteries.
+    - Another nested bullet about lenses.
+- The fourth bullet closes the list.
+
+A paragraph between the two lists.
+
+1. The first loose item stands alone.
+
+2. The second loose item stands alone too.
+
+3. The third loose item ends the document.
+"""
+
+
 def build_threads(ctx, primary, secondary):
     author = ctx.config.reviewer.key
     module = ctx.module("reviewer")
@@ -183,6 +203,12 @@ def main(argv=None) -> int:
     try:
         project = tmp / "project"
         roots_override = copy_project(source, project, args.copy, args.config)
+        if args.project is None and args.example == "markdown":
+            doc = project / "docs" / "01-overview.md"
+            text = doc.read_text(encoding="utf-8")
+            at = text.index("## Notes to self")
+            doc.write_text(text[:at] + LISTS.lstrip("\n") + "\n" + text[at:], encoding="utf-8",
+                           newline="\n")
         ctx = load_context(project, roots_override=roots_override)
         build_threads(ctx, args.primary, args.secondary)
         url = serve(ctx)

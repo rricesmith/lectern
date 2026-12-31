@@ -10,6 +10,7 @@ import { toast } from "./api.js";
 import { NO_POSITION, blockLabel, compareSortKeys, defaultHeader, quoteIn } from "./anchors.js";
 import { diff, render as renderDiff } from "./diff.js";
 import { appendInline } from "./inline.js";
+import { wrapRange } from "./text.js";
 
 /* The scrollTop that centres targetRect in a scroll container; both rects viewport-relative
    {top, height}. A target taller than the container is top-aligned. Clamped at 0; the browser
@@ -380,14 +381,15 @@ export class ThreadPanel {
     card.querySelector(".thread-head").after(row);
   }
 
+  /* A highlight is one span, or several when the text runs over several bullets or cells. */
   paint(range, card, dashed) {
-    const span = document.createElement("span");
     const closed = card.classList.contains("resolved") || card.classList.contains("archived");
-    span.className = "hl" + (closed ? " resolved" : "") + (dashed ? " changed" : "");
-    span.dataset.threadId = card.dataset.threadId;
-    try { range.surroundContents(span); }
-    catch (e) { span.appendChild(range.extractContents()); range.insertNode(span); }
-    return span;
+    return wrapRange(range, () => {
+      const span = document.createElement("span");
+      span.className = "hl" + (closed ? " resolved" : "") + (dashed ? " changed" : "");
+      span.dataset.threadId = card.dataset.threadId;
+      return span;
+    });
   }
 
   keyOf(card) {

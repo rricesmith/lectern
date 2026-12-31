@@ -101,6 +101,11 @@
            card
      (10i) the show-edits switch hides the marks and bars, keeps the cards, and is remembered
      (10k) with editing off (the main copy): no Edit button, and the edit route refuses
+     (13a) a comment across bullets highlights them and leaves the list as it was
+     (13b) a triple-click on a bullet (real mouse) comments on that bullet
+     (13c) a double-click on a bullet (real mouse) comments on that bullet, not the list
+     (13d) tracked changes at a bullet boundary stay inside the bullets
+           (13a-13d: skipped where the page has no list)
      (g) under 760 px: one column, a card click scrolls the window
      (no uncaught page errors: reviewer, home, list and record pages)
 
@@ -2988,6 +2993,158 @@ async function checkLatex(cdp, report) {
   }
 }
 
+/* Comments on bullets. A list is one block, so its highlights cross element boundaries: every
+   way of picking text in one must quote what was picked, highlight exactly that after a
+   reload, and leave the list laid out as it was. */
+async function checkLists(cdp, report) {
+  const names = {
+    drag: '(13a) a comment across bullets highlights them and leaves the list as it was',
+    triple: '(13b) a triple-click on a bullet (real mouse) comments on that bullet',
+    double: '(13c) a double-click on a bullet (real mouse) comments on that bullet, not the list',
+    marks: '(13d) tracked changes at a bullet boundary stay inside the bullets',
+  };
+  const SHAPE = `(() => [...document.querySelectorAll('.prose > ul, .prose > ol')].map(el => ({
+    pid: el.dataset.pid,
+    children: [...el.querySelectorAll('ul, ol'), el].every(
+      l => [...l.children].every(c => c.tagName === 'LI')),
+    items: [...el.querySelectorAll('li')].map(li => {
+      const r = li.getBoundingClientRect(), t = el.getBoundingClientRect();
+      return [li.textContent, Math.round(r.top - t.top), Math.round(r.height)]; }) })))()`;
+  const mouse = async (at, clicks) => {
+    for (let n = 1; n <= clicks; n++) {
+      const ev = { x: at.x, y: at.y, button: 'left', clickCount: n };
+      await cdp.send('Input.dispatchMouseEvent', { ...ev, type: 'mousePressed', buttons: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { ...ev, type: 'mouseReleased', buttons: 0 });
+    }
+    await sleep(300);
+  };
+  const save = async () => {
+    const draft = await evaluate(cdp, `(() => {
+      const d = document.querySelector('.thread.draft');
+      if (!d) return false;
+      const ta = d.querySelector('textarea');
+      ta.value = 'a comment on a bullet'; ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return true; })()`);
+    if (!draft) throw new Error('no draft opened');
+    const before = await evaluate(cdp, IDS);
+    await loadAndPrepare(cdp, () => evaluate(cdp,
+      `(document.querySelector('.thread.draft .save').click(), true)`));
+    return evaluate(cdp, `(async () => {
+      const { threads } = await (await fetch('/api/threads')).json();
+      const t = threads.find(x => !${JSON.stringify(before)}.includes(x.thread_id));
+      if (!t) return null;
+      const norm = s => s.replace(/\\s+/g, ' ').trim();
+      const hls = [...document.querySelectorAll('.hl[data-thread-id="' +
+        CSS.escape(t.thread_id) + '"]')];
+      // Text inside math is not part of a quote.
+      const text = hls.map(e => { const c = e.cloneNode(true);
+        c.querySelectorAll('.math').forEach(m => m.remove()); return c.textContent; }).join(' ');
+      return { id: t.thread_id, quote: norm(t.anchor.quote), text: norm(text), spans: hls.length };
+    })()`);
+  };
+  const IDS = `fetch('/api/threads').then(r => r.json()).then(d => d.threads.map(t => t.thread_id))`;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const squash = (s) => s.replace(/\s+/g, '');
+  const point = (li) => `(() => {
+    const el = document.querySelectorAll('.prose > ul, .prose > ol')[${li[0]}];
+    const item = el.querySelectorAll('li')[${li[1]}];
+    item.scrollIntoView({ block: 'center' });
+    const w = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+    let n; while ((n = w.nextNode()) && !n.nodeValue.trim());
+    const at = n.nodeValue.search(/\\S/) + 6;
+    const r = document.createRange(); r.setStart(n, at); r.setEnd(n, at + 1);
+    const b = r.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`;
+  await go(cdp, '#/reviewer');
+  await ensureSettled(cdp);
+  const lists = await evaluate(cdp, SHAPE);
+  if (!lists.length) { console.log('SKIP  (13a)-(13d) no list on the page'); return; }
+  // Which [list, item] each way of picking is tried on.
+  const picks = lists.flatMap((l, n) => l.items.map((_, i) => [n, i]));
+  const attempt = async (name, tries) => {
+    const detail = [];
+    let ok = true;
+    for (const [label, pick, want] of tries) {
+      try {
+        const before = await evaluate(cdp, SHAPE);
+        await evaluate(cdp, `(__rc.reset(), true)`);
+        await pick();
+        const got = await save();
+        const shape = same(before, await evaluate(cdp, SHAPE));
+        const good = !!got && shape && got.spans > 0 && squash(got.text) === squash(got.quote) &&
+          (!want || want(got.quote));
+        ok = ok && good;
+        detail.push(good ? label : { label, shape, got });
+      } catch (e) { ok = false; detail.push({ label, error: String(e) }); }
+    }
+    report(name, { ok: ok && tries.length > 0, detail });
+  };
+  const button = async () => {
+    const shown = await evaluate(cdp, `(async () => {
+      const b = document.getElementById('comment-button');
+      if (b.hidden) return false;
+      b.click(); await __rc.sleep(200); return true; })()`);
+    if (!shown) throw new Error('no Comment button');
+  };
+  const drag = (n, a, b) => async () => {
+    await evaluate(cdp, `(() => {
+      const items = document.querySelectorAll('.prose > ul, .prose > ol')[${n}].querySelectorAll('li');
+      const texts = li => { const w = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
+        const out = []; let t; while ((t = w.nextNode())) if (t.nodeValue.trim()) out.push(t);
+        return out; };
+      const from = texts(items[${a}])[0], to = texts(items[${b}])[0];
+      const lead = to.nodeValue.search(/\\S/);
+      getSelection().setBaseAndExtent(from, from.nodeValue.search(/\\S/) + 4, to, lead + 8);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); return true; })()`);
+    await button();
+  };
+  const own = (n, i) => {
+    const text = squash(lists[n].items[i][0]);
+    return (q) => text.startsWith(squash(q).slice(0, 12)) &&
+      !lists[n].items.some((it, j) => j !== i && !text.includes(squash(it[0])) &&
+                           squash(q).includes(squash(it[0])));
+  };
+  const at = ([n, i], clicks) => async () => {
+    const p = await evaluate(cdp, point([n, i]));
+    await sleep(150);
+    await mouse(p, clicks);
+  };
+  const last = (n) => lists[n].items.length - 1;
+  await attempt(names.drag, lists.flatMap((_, n) => [
+    ['list ' + n + ', first two bullets', drag(n, 0, 1)],
+    ['list ' + n + ', first to last bullet', drag(n, 0, last(n))]]));
+  await shot(cdp, '13-lists.png');
+  // Text already highlighted takes no double-click comment: clear the slate between the two.
+  const clear = () => evaluate(cdp, `(document.querySelectorAll('.prose li .hl').forEach(h =>
+    h.replaceWith(...h.childNodes)), document.querySelectorAll('.prose li').forEach(li =>
+    li.normalize()), true)`);
+  await attempt(names.triple, picks.map((p) => ['bullet ' + p, async () => {
+    await clear(); await at(p, 3)(); await button(); }, own(...p)]));
+  await attempt(names.double, picks.map((p) => ['bullet ' + p, async () => {
+    await clear(); await at(p, 2)(); }, own(...p)]));
+  try {
+    const res = await evaluate(cdp, `(async () => {
+      const { paintMarks } = await import('/modules/reviewer/edit.js');
+      const box = document.createElement('div');
+      box.className = 'prose';
+      document.querySelector('.doc').appendChild(box);
+      const out = [];
+      const text = '\\nOne here.\\nTwo here.\\nThree here.\\n';
+      for (const at of [0, 1, 10, 11, 20, 21, 33, text.length]) {
+        box.innerHTML = '<ul>\\n<li>One here.</li>\\n<li>Two here.</li>\\n<li>Three here.</li>\\n</ul>';
+        const ul = box.firstChild;
+        paintMarks(ul, { deletions: [[at, 'gone ']], ranges: [[0, text.length]] });
+        out.push({ at, ok: [...ul.children].every(c => c.tagName === 'LI') &&
+          ul.querySelectorAll('li').length === 3 && ul.querySelectorAll('li .tc-del').length === 1 &&
+          ul.querySelectorAll('li .tc-ins').length === 3 });
+      }
+      box.remove();
+      return { ok: out.every(o => o.ok), detail: out.filter(o => !o.ok) };
+    })()`);
+    report(names.marks, res);
+  } catch (e) { report(names.marks, { ok: false, detail: String(e) }); }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const { proc, profile, wsUrl } = await launch();
@@ -3090,6 +3247,7 @@ async function checkLatex(cdp, report) {
       console.log('SKIP  (9a)-(9f), (10a)-(10j) revision rounds and editing run on the example ' +
                   'projects only');
     }
+    await checkLists(cdp, report);
     // Back to the reviewer, freshly loaded, for the dark screenshot and the narrow check.
     await go(cdp, '#/reviewer');
     await ensureSettled(cdp);

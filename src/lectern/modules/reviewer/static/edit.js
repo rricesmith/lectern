@@ -19,7 +19,7 @@
    panel (panelCards). */
 import { NO_POSITION, blockLabel } from "../../web/anchors.js";
 import { diff, render as renderDiff } from "../../web/diff.js";
-import { blockText } from "../../web/text.js";
+import { betweenBlocks, blockText } from "../../web/text.js";
 
 const CAPTION_PID = /-(fig|tab)\d+$/;
 const HIDE_DELAY = 400;     // ms: time to move the pointer from a block onto the button
@@ -131,12 +131,13 @@ function h(tag, cls, text) {
 }
 
 /* Wrap the text between offsets start and end of a block's text layer in elements make()
-   makes, one per text node it crosses, so that no element of the block is split. */
+   makes, one per text node it crosses, so that no element of the block is split. The space
+   between two bullets is left alone. */
 function wrapText(el, start, end, make) {
   for (const n of blockText(el).nodes) {
     const len = n.node.nodeValue.length;
     const a = Math.max(start, n.start), b = Math.min(end, n.start + len);
-    if (a >= b) continue;
+    if (a >= b || betweenBlocks(n.node)) continue;
     let node = n.node;
     if (b - n.start < len) node.splitText(b - n.start);
     if (a > n.start) node = node.splitText(a - n.start);
@@ -146,22 +147,26 @@ function wrapText(el, start, end, make) {
   }
 }
 
-/* Put `node` at offset `at` of a block's text layer, right after the text before it. */
+/* Put `node` at offset `at` of a block's text layer, right after the text before it; never
+   between two bullets, but at the start of the second. */
 function insertAt(el, at, node) {
+  let last = null;
   for (const n of blockText(el).nodes) {
+    if (betweenBlocks(n.node)) continue;
+    last = n.node;
     const len = n.node.nodeValue.length;
     if (at > n.start + len) continue;
     if (at === n.start + len) n.node.after(node);
-    else if (at === n.start) n.node.before(node);
+    else if (at <= n.start) n.node.before(node);
     else n.node.splitText(at - n.start).before(node);
     return;
   }
-  el.appendChild(node);
+  if (last) last.after(node); else el.appendChild(node);
 }
 
 /* Paint one block's marks (marksPlan), deletions first so that each lands before the text
    that replaced it. */
-function paintMarks(el, plan) {
+export function paintMarks(el, plan) {
   for (const [at, text] of plan.deletions) {
     const del = h("del", "tc-del", text);
     insertAt(el, at, del);

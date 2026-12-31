@@ -6,7 +6,7 @@
    blocks, so a comment anchors to the text alone. Writes post to the checkpoint routes, then
    re-render through ctx.refresh(); a 409 shows CONFLICT_TOAST and refreshes. */
 import { NO_POSITION, pidOrdinal, threadSortKey } from "../../web/anchors.js";
-import { anchorFromSelection, blockAnchor, locateAnchor, sectionBlocks } from "../../web/text.js";
+import { anchorAt, anchorFromSelection, locateAnchor, sectionBlocks } from "../../web/text.js";
 
 export const CONFLICT_TOAST = "This checkpoint changed on disk — showing the current version.";
 export const CSS_HREF = "/modules/checkpoints/view.css";
@@ -286,8 +286,9 @@ export class RecordView {
       if (ev.target.closest(".hl")) return;
       const block = ev.target.closest("[data-pid]");
       if (!block || !this.el.contains(block)) return;
-      panel.openDraft({ address: this.item.address, anchor: blockAnchor(block),
-                        key: [pidOrdinal(block.dataset.pid), -1] });
+      const at = anchorAt(block, ev.target);
+      panel.openDraft({ address: this.item.address, anchor: at.anchor,
+                        key: [pidOrdinal(block.dataset.pid), at.start] });
     });
   }
 

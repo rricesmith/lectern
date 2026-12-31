@@ -108,6 +108,9 @@ Never point a development run at an adopting project's own files.
 - KaTeX renders with `output: "html"` only; anchor text excludes rendered math, so selection
   offsets and server-side block text agree.
 - Never call `scrollIntoView` in the front end; scroll the specific pane (`scrollToCenter`).
+- A list or a table is one block, so a highlight or an edit mark may cross bullets and cells:
+  paint with `wrapRange` (`web/text.js`), which splits no element, never with
+  `Range.surroundContents` or `extractContents`.
 - Every `[data-pid]` element in the reviewer is a commentable block. Markup that points at a
   block uses `data-target-pid` / `data-target-fid`.
 - Never name a file after a Windows device (`aux`, `con`, `prn`, `nul`, `com1`…, `lpt1`…, with
